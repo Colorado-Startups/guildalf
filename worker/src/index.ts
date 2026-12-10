@@ -51,7 +51,7 @@ function htmlResponse(html: string, status = 200): Response {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'public, max-age=30',
       'content-security-policy':
-        "default-src 'self'; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        "default-src 'self'; style-src 'unsafe-inline'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       'x-content-type-options': 'nosniff',
     },
   });

@@ -26,7 +26,7 @@ flowchart LR
 | Database schema | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables for halls, topics, replies, spark events, kudos logs, and server-only `private_metric_usd` | Apache-2.0 |
 | Domain & Karma engine | [`worker/src/domain.ts`](worker/src/domain.ts) | Dual-track progression (`Revenue-Led` / `Capital-Led`), private-dollar redaction, anti-gaming kudos & welcome caps, HMAC verification | Apache-2.0 |
 | Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | Streamable HTTP `/mcp` discovery and JSON-RPC 2.0 tools (`list_halls`, `list_topics`, `get_founder_tiers`, `get_sparks_leaderboard`) | Apache-2.0 |
-| Brand Navy SSR UI | [`worker/src/html.ts`](worker/src/html.ts) | Character HUD strip (`L0`-`L5`, Track crest, 30d Sparks, hide toggle), 6 Region Halls, Leaderboard, `script-src 'none'` CSP | Apache-2.0 |
+| Brand Navy SSR UI | [`worker/src/html.ts`](worker/src/html.ts) | Character HUD strip (`L0`-`L5`, Track crest, 30d Sparks, hide toggle), 6 Region Halls, Leaderboard, tight CSP allowing only Cloudflare Web Analytics | Apache-2.0 |
 | Edge router & webhooks | [`worker/src/index.ts`](worker/src/index.ts) | HTML routes, JSON APIs, GitHub merged-PR webhook (`+25` Sparks), and Events check-in webhook (`+20` Sparks) | Apache-2.0 |
 
 ## Founder Tiers and Privacy
