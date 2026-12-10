@@ -166,14 +166,15 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
   });
 }
 
-export async function handleRequest(request: Request, env: WorkerEnv): Promise<Response> {
+export async function routeRequest(request: Request, env: WorkerEnv): Promise<Response> {
   const url = new URL(request.url);
   const mainSiteUrl = (env.MAIN_SITE_URL || 'https://coloradostartups.org').replace(/\/+$/, '');
   const hudHidden = url.searchParams.get('hud') === 'off';
+  const isRead = request.method === 'GET' || request.method === 'HEAD';
 
   try {
     if (url.pathname === '/health') {
-      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       return jsonResponse({
         status: 'ok',
         service: 'guildalf',
@@ -184,25 +185,25 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     }
 
     if (url.pathname === '/mcp') {
-      if (request.method === 'GET') return jsonResponse(buildMcpCard(env));
+      if (isRead) return jsonResponse(buildMcpCard(env));
       if (request.method === 'POST') return await handleMcpPost(request, env);
       return jsonResponse({ error: 'method_not_allowed' }, 405);
     }
 
     if (url.pathname === '/api/halls') {
-      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       const category = url.searchParams.get('category') || undefined;
       return jsonResponse({ halls: await listHalls(env, category), co_brand_line: CO_BRAND_LINE });
     }
 
     if (url.pathname === '/api/topics') {
-      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       const hallSlug = url.searchParams.get('hall') || undefined;
       return jsonResponse({ topics: await listTopics(env, { hallSlug }) });
     }
 
     if (url.pathname === '/api/tiers') {
-      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       return jsonResponse({
         tiers: CANONICAL_TIERS,
         regions: REGION_SPECS,
@@ -211,7 +212,7 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     }
 
     if (url.pathname === '/api/leaderboard') {
-      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       const days = Number.parseInt(url.searchParams.get('days') || '30', 10) || 30;
       return jsonResponse({
         window_days: days,
@@ -230,7 +231,7 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
       return await handleEventsWebhook(request, env);
     }
 
-    if (request.method === 'GET') {
+    if (isRead) {
       if (url.pathname === '/' || url.pathname === '') {
         const [stats, halls, topics] = await Promise.all([
           getOverviewStats(env),
@@ -276,6 +277,18 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
     console.error(JSON.stringify({ message: 'worker_unhandled_error', path: url.pathname, error: message }));
     return jsonResponse({ error: 'internal_server_error' }, 500);
   }
+}
+
+export async function handleRequest(request: Request, env: WorkerEnv): Promise<Response> {
+  const response = await routeRequest(request, env);
+  if (request.method === 'HEAD') {
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  }
+  return response;
 }
 
 export default {

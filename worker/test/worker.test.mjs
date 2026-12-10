@@ -398,3 +398,16 @@ test('POST /webhooks/events validates region and awards +20 Sparks on check-in',
   assert.equal(body.points, 20);
   assert.equal(body.region_id, 'space-peak');
 });
+
+test('HEAD requests return 200 with headers and an empty body on read routes', async () => {
+  for (const url of [
+    'https://community.coloradostartups.org/',
+    'https://community.coloradostartups.org/health',
+    'https://community.coloradostartups.org/mcp',
+    'https://community.coloradostartups.org/tiers',
+  ]) {
+    const res = await handleRequest(new Request(url, { method: 'HEAD' }), TEST_ENV);
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), '');
+  }
+});
