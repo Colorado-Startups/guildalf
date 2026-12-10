@@ -1,0 +1,40 @@
+GNU GENERAL PUBLIC LICENSE
+Version 2, June 1991
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Scope in Colorado-Startups/communitas:
+This notice applies specifically to the Discourse Ruby plugin (`plugin/`) and
+the Discourse Theme Component (`theme-component/`) in this repository, so they
+remain fully compatible with upstream Discourse (licensed under GPL-2.0).
+
+All other components in this repository (`worker/`, `scripts/`, `blueprints/`,
+workflows, and documentation) are licensed under the Apache License, Version 2.0
+(see the root `LICENSE` file).
+
+Copyright (C) 2026 Colorado Startups
+
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+The canonical complete text of the GNU General Public License, Version 2, is
+published by the Free Software Foundation at:
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+
+Summary of key GPL-2.0 terms for `plugin/` and `theme-component/`:
+1. You may copy and distribute verbatim copies of the source code as received,
+   provided that you retain all copyright notices, warranty disclaimers, and
+   this license notice.
+2. You may modify your copies and distribute modified works under the same
+   GPL-2.0 terms, with prominent notices stating that you changed the files and
+   the date of any change.
+3. Distribution in object or executable form must be accompanied by the
+   complete corresponding machine-readable source code or a written offer valid
+   for at least three years, as defined in Section 3 of GPL-2.0.
+4. No warranty is provided to the extent permitted by applicable law.

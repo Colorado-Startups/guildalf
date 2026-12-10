@@ -1,0 +1,11 @@
+{
+  "name": "Communitas HUD",
+  "component": true,
+  "license_url": "https://github.com/Colorado-Startups/communitas/blob/main/LICENSES/GPL-2.0.txt",
+  "about_url": "https://github.com/Colorado-Startups/communitas",
+  "authors": "Colorado Startups",
+  "theme_version": "0.1.0",
+  "minimum_discourse_version": "3.4.0",
+  "assets": {},
+  "color_schemes": {}
+}

@@ -1,0 +1,18 @@
+# Dependencies and build artifacts
+node_modules/
+dist/
+coverage/
+
+# Local Wrangler and environment secrets
+.wrangler/
+.dev.vars
+.env
+.env.*
+
+# Generated Discourse container configs (may hold runtime env values)
+containers/app.yml
+*.generated.yml
+
+# OS and editor artifacts
+.DS_Store
+*.log

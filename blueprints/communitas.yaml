@@ -1,0 +1,129 @@
+# Declarative blueprint for Colorado-Startups/communitas
+# License: Apache-2.0
+# Never place literal secrets or tokens in this file. Use environment placeholders only.
+
+project:
+  name: communitas
+  version: "0.1.0"
+  discourse_fork: false
+  plugin_repo: "https://github.com/Colorado-Startups/communitas.git"
+  gamification_repo: "https://github.com/discourse/discourse-gamification.git"
+  ai_repo: "https://github.com/discourse/discourse-ai.git"
+
+tiers:
+  privacy:
+    expose_financial_figures: false
+    private_field_name: communitas_private_metrics_json
+    public_fields: [tier_code, tier_name, track, region_id, sparks_30d]
+  tracks: [exploring, revenue_led, capital_led]
+  levels:
+    - code: L0
+      name: Trailhead
+      group: communitas_l0_trailhead
+      crest: trailhead
+      tracks: [exploring]
+    - code: L1
+      name: Basecamp
+      group: communitas_l1_basecamp
+      crest: basecamp
+      tracks: [revenue_led, capital_led]
+    - code: L2
+      name: Timberline
+      group: communitas_l2_timberline
+      crest: timberline
+      tracks: [revenue_led, capital_led]
+    - code: L3
+      name: Ridgeline
+      group: communitas_l3_ridgeline
+      crest: ridgeline
+      tracks: [revenue_led, capital_led]
+    - code: L4
+      name: Summit
+      group: communitas_l4_summit
+      crest: summit
+      tracks: [revenue_led, capital_led]
+    - code: L5
+      name: 14er
+      group: communitas_l5_14er
+      crest: fourteener
+      tracks: [revenue_led, capital_led]
+
+regions:
+  - id: aero-plateau
+    name: Aero Plateau
+    cities: [Centennial, Lone Tree, Greenwood Village]
+  - id: fusion-canyon
+    name: Fusion Canyon
+    cities: [Fort Collins, Loveland, Windsor]
+  - id: genome-basin
+    name: Genome Basin
+    cities: [Aurora, Glendale, Cherry Hills Village]
+  - id: photon-mountain
+    name: Photon Mountain
+    cities: [Boulder, Golden, Arvada, Denver]
+  - id: space-peak
+    name: Space Peak
+    cities: [Colorado Springs, Fountain]
+  - id: therma-mesa
+    name: Therma Mesa
+    cities: [Durango, Bayfield]
+
+karma:
+  currency_name: Sparks
+  reset_window_days: 30
+  weights:
+    accepted_solution: 15
+    peer_kudos: 10
+    region_event: 20
+    merged_oss_pr: 25
+    welcome_newcomer: 5
+  anti_gaming:
+    peer_kudos_daily_cap: 3
+    peer_kudos_pair_weekly_cap: 1
+    welcome_newcomer_diminishing_after: 5
+    welcome_newcomer_diminishing_weight: 2
+    welcome_newcomer_daily_cap: 10
+    self_award_blocked: true
+
+infrastructure:
+  vps_topology: hybrid_flat_rate
+  cache_engine: valkey
+  database_engine: postgresql_pgvector
+  pgvector_enabled: true
+  discourse_mcp_enabled: true
+  discourse_gamification_enabled: true
+  expose_ports: false
+
+cloudflare:
+  tunnel:
+    enabled: true
+    hostname: "${COMMUNITAS_HOSTNAME}"
+    tunnel_token_env: CLOUDFLARE_TUNNEL_TOKEN
+  r2:
+    enabled: true
+    region: auto
+    bucket: "${R2_BUCKET_NAME}"
+    endpoint: "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+    cdn_url: "${R2_PUBLIC_CDN_URL}"
+    access_key_id_env: R2_ACCESS_KEY_ID
+    secret_access_key_env: R2_SECRET_ACCESS_KEY
+  email_routing:
+    enabled: true
+    inbound_domain: "${EMAIL_INBOUND_DOMAIN}"
+    smtp_host: "${SMTP_RELAY_HOST}"
+    smtp_port: 587
+    smtp_user_env: SMTP_RELAY_USER
+    smtp_pass_env: SMTP_RELAY_PASS
+
+ai:
+  pgvector_enabled: true
+  embeddings_provider: cloudflare_workers_ai
+  embeddings_model: "@cf/baai/bge-m3"
+  moderation_model: "@cf/meta/llama-guard-3-8b"
+  chat_model: "@cf/qwen/qwen3-30b-a3b-fp8"
+  fast_model: "glm-4.7-flash"
+  local_fallback_provider: ollama
+  ollama_base_url_env: OLLAMA_BASE_URL
+  weights_registry: huggingface
+  allowed_mcp_clients: [gemini, claude, m365_copilot, antigravity, opencode, goose, zed]
+  disallowed_providers: [openai, chatgpt, grok, china_hosted_endpoints]

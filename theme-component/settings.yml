@@ -1,0 +1,12 @@
+communitas_region_games_url:
+  default: "/c/region-games"
+  type: string
+  description: "Link destination for the Region Games pill in the Communitas HUD."
+communitas_hud_default_visible:
+  default: true
+  type: bool
+  description: "Show the top Character HUD strip by default unless a member hides it."
+communitas_show_track_crest:
+  default: true
+  type: bool
+  description: "Display the Revenue-Led or Capital-Led track crest beside the tier badge."
