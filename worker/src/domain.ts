@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: Apache-2.0
+// Core Guildalf domain model, Decision 131 tiers, privacy filters, Sparks Karma rules, and HMAC helpers.
+
+export type TierCode = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5';
+export type FounderTrack = 'exploring' | 'revenue_led' | 'capital_led';
+export type KarmaEventType =
+  | 'accepted_solution'
+  | 'peer_kudos'
+  | 'region_event'
+  | 'merged_oss_pr'
+  | 'welcome_newcomer';
+
+export interface TierSpec {
+  code: TierCode;
+  name: string;
+  bandLabel: string;
+  minUsd: number;
+  hallSlug: string;
+  tracks: readonly FounderTrack[];
+}
+
+export interface RegionSpec {
+  id: string;
+  name: string;
+  cities: readonly string[];
+  summary: string;
+}
+
+export interface RawMemberRecord {
+  id?: number;
+  handle: string;
+  display_name: string;
+  tier_code: TierCode;
+  track: FounderTrack;
+  home_region: string;
+  private_metric_usd?: number | null;
+  hud_hidden?: number | boolean;
+  sparks_opt_out?: number | boolean;
+  is_ai_agent?: number | boolean;
+  sparks_30d?: number;
+  sparks_90d?: number;
+}
+
+export interface PublicMemberProfile {
+  handle: string;
+  displayName: string;
+  tierCode: TierCode;
+  tierName: string;
+  track: FounderTrack;
+  homeRegion: string;
+  sparks30d: number;
+  sparks90d: number;
+  isAiAgent: boolean;
+}
+
+export const SERVICE_VERSION = '0.2.0';
+
+export const CANONICAL_TIERS: readonly TierSpec[] = [
+  {
+    code: 'L0',
+    name: 'Trailhead',
+    bandLabel: '$0 to $10K',
+    minUsd: 0,
+    hallSlug: 'l0-trailhead',
+    tracks: ['exploring', 'revenue_led', 'capital_led'],
+  },
+  {
+    code: 'L1',
+    name: 'Foothills',
+    bandLabel: '$10K to $200K',
+    minUsd: 10_000,
+    hallSlug: 'l1-foothills',
+    tracks: ['revenue_led', 'capital_led'],
+  },
+  {
+    code: 'L2',
+    name: 'Basecamp',
+    bandLabel: '$200K to $1M',
+    minUsd: 200_000,
+    hallSlug: 'l2-basecamp',
+    tracks: ['revenue_led', 'capital_led'],
+  },
+  {
+    code: 'L3',
+    name: 'Timberline',
+    bandLabel: '$1M to $10M',
+    minUsd: 1_000_000,
+    hallSlug: 'l3-timberline',
+    tracks: ['revenue_led', 'capital_led'],
+  },
+  {
+    code: 'L4',
+    name: 'Alpine',
+    bandLabel: '$10M to $100M',
+    minUsd: 10_000_000,
+    hallSlug: 'l4-alpine',
+    tracks: ['revenue_led', 'capital_led'],
+  },
+  {
+    code: 'L5',
+    name: '14er',
+    bandLabel: '$100M+ / Exit',
+    minUsd: 100_000_000,
+    hallSlug: 'l5-14er',
+    tracks: ['revenue_led', 'capital_led'],
+  },
+] as const;
+
+export const REGION_SPECS: readonly RegionSpec[] = [
+  {
+    id: 'photon-mountain',
+    name: 'Photon Mountain',
+    cities: ['Boulder', 'Golden', 'Arvada', 'Denver'],
+    summary: 'Quantum, photonics, and software hubs across Boulder, Golden, Arvada, and Denver.',
+  },
+  {
+    id: 'space-peak',
+    name: 'Space Peak',
+    cities: ['Colorado Springs', 'Fountain'],
+    summary: 'Aerospace, defense, and orbital systems across Colorado Springs and Fountain.',
+  },
+  {
+    id: 'fusion-canyon',
+    name: 'Fusion Canyon',
+    cities: ['Fort Collins', 'Loveland', 'Windsor'],
+    summary: 'Clean-energy, hardware, and deep-tech hubs across Northern Colorado.',
+  },
+  {
+    id: 'genome-basin',
+    name: 'Genome Basin',
+    cities: ['Aurora', 'Glendale', 'Cherry Hills Village'],
+    summary: 'Biotech, health, and life sciences corridors anchored in Aurora and Glendale.',
+  },
+  {
+    id: 'aero-plateau',
+    name: 'Aero Plateau',
+    cities: ['Centennial', 'Lone Tree', 'Greenwood Village', 'Watkins'],
+    summary: 'Aviation, autonomous flight, and South Metro enterprise corridor.',
+  },
+  {
+    id: 'therma-mesa',
+    name: 'Therma Mesa',
+    cities: ['Durango', 'Pagosa Springs'],
+    summary: 'Geothermal, clean tech, and Southwest Colorado founders.',
+  },
+] as const;
+
+export const CANONICAL_REGIONS = REGION_SPECS.map((r) => r.id);
+
+export const CO_BRAND_LINE = 'Built jointly by Colorado Startups and Colorado Compute.';
+
+export const KARMA_WEIGHTS: Readonly<Record<KarmaEventType, number>> = {
+  accepted_solution: 15,
+  peer_kudos: 10,
+  region_event: 20,
+  merged_oss_pr: 25,
+  welcome_newcomer: 5,
+};
+
+export const ANTI_GAMING = {
+  peerKudosDailyCap: 3,
+  peerKudosPairWeeklyCap: 1,
+  welcomeNewcomerDiminishingAfter: 5,
+  welcomeNewcomerDiminishingWeight: 2,
+  welcomeNewcomerDailyCap: 10,
+  selfAwardBlocked: true,
+} as const;
+
+export const ALLOWED_AI_CLIENTS = [
+  'gemini',
+  'claude',
+  'copilot',
+  'm365_copilot',
+  'antigravity',
+  'opencode',
+  'goose',
+  'zed',
+] as const;
+
+export const MAX_REQUEST_BODY_BYTES = 256 * 1024;
+
+export async function readBoundedText(
+  request: Request
+): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength && Number.parseInt(contentLength, 10) > MAX_REQUEST_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'payload_too_large' };
+  }
+  const buffer = await request.arrayBuffer();
+  if (buffer.byteLength > MAX_REQUEST_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'payload_too_large' };
+  }
+  return { ok: true, text: new TextDecoder().decode(buffer) };
+}
+
+export function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const numeric = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.min(Math.max(min, numeric), max);
+}
+
+export function formatTrackLabel(track: string | undefined): string {
+  if (track === 'capital_led') return 'Capital-Led';
+  if (track === 'revenue_led') return 'Revenue-Led';
+  return 'Exploring';
+}
+
+export function getTierByCode(code: string | undefined): TierSpec {
+  const upper = (code || 'L0').toUpperCase();
+  return CANONICAL_TIERS.find((t) => t.code === upper) || CANONICAL_TIERS[0];
+}
+
+export function computeProgressionTier(
+  annualRevenueUsd: number,
+  totalCapitalUsd: number
+): { tier: TierSpec; track: FounderTrack } {
+  const rev = Math.max(0, Number.isFinite(annualRevenueUsd) ? annualRevenueUsd : 0);
+  const cap = Math.max(0, Number.isFinite(totalCapitalUsd) ? totalCapitalUsd : 0);
+  const metric = Math.max(rev, cap);
+
+  let chosen = CANONICAL_TIERS[0];
+  for (const tier of CANONICAL_TIERS) {
+    if (metric >= tier.minUsd) {
+      chosen = tier;
+    }
+  }
+
+  let track: FounderTrack = 'exploring';
+  if (metric > 0) {
+    track = rev >= cap ? 'revenue_led' : 'capital_led';
+  }
+  return { tier: chosen, track };
+}
+
+export function toPublicMember(row: RawMemberRecord): PublicMemberProfile {
+  const tier = getTierByCode(row.tier_code);
+  return {
+    handle: row.handle,
+    displayName: row.display_name,
+    tierCode: tier.code,
+    tierName: tier.name,
+    track: row.track,
+    homeRegion: row.home_region,
+    sparks30d: Number(row.sparks_30d || 0),
+    sparks90d: Number(row.sparks_90d || 0),
+    isAiAgent: Boolean(row.is_ai_agent),
+  };
+}
+
+export function evaluatePeerKudosAward(input: {
+  giverHandle: string;
+  receiverHandle: string;
+  giverCountToday: number;
+  pairCountPast7Days: number;
+  receiverOptedOut?: boolean;
+}): { allowed: boolean; points: number; reason?: string } {
+  if (!input.giverHandle || !input.receiverHandle) {
+    return { allowed: false, points: 0, reason: 'missing_handle' };
+  }
+  if (input.giverHandle === input.receiverHandle) {
+    return { allowed: false, points: 0, reason: 'self_award_blocked' };
+  }
+  if (input.receiverOptedOut) {
+    return { allowed: false, points: 0, reason: 'receiver_opted_out' };
+  }
+  if (input.giverCountToday >= ANTI_GAMING.peerKudosDailyCap) {
+    return { allowed: false, points: 0, reason: 'daily_giver_cap_reached' };
+  }
+  if (input.pairCountPast7Days >= ANTI_GAMING.peerKudosPairWeeklyCap) {
+    return { allowed: false, points: 0, reason: 'weekly_pair_cap_reached' };
+  }
+  return { allowed: true, points: KARMA_WEIGHTS.peer_kudos };
+}
+
+export function scoreWelcomeNewcomer(priorWelcomesToday: number): number {
+  const count = Math.max(0, Math.floor(priorWelcomesToday));
+  if (count >= ANTI_GAMING.welcomeNewcomerDailyCap) {
+    return 0;
+  }
+  if (count >= ANTI_GAMING.welcomeNewcomerDiminishingAfter) {
+    return ANTI_GAMING.welcomeNewcomerDiminishingWeight;
+  }
+  return KARMA_WEIGHTS.welcome_newcomer;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function signHmacSha256(secret: string, body: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(body));
+  return `sha256=${bytesToHex(new Uint8Array(sig))}`;
+}
+
+export async function verifyHmacSha256(
+  secret: string | undefined,
+  body: string,
+  providedHeader: string | null
+): Promise<boolean> {
+  if (!secret || !providedHeader) return false;
+  const expected = await signHmacSha256(secret, body);
+  const encoder = new TextEncoder();
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(providedHeader)),
+    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
+  ]);
+  const a = new Uint8Array(providedHash);
+  const b = new Uint8Array(expectedHash);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}

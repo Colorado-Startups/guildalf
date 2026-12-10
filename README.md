@@ -1,114 +1,79 @@
-# Communitas
+# Guildalf (`GILD-alf`)
 
-Open-source gamified community layer for upstream Discourse, Cloudflare Edge, and official Discourse MCP. Built by Colorado Startups with zero forks of Discourse core.
+[![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-005DE0.svg)](LICENSE)
+[![Cloudflare Free Edge](https://img.shields.io/badge/Stack-GitHub%20%2B%20Cloudflare%20%2B%20MCP-001970.svg)](worker/wrangler.jsonc)
+
+Open-source gamified founder community platform running 100% inside **three ecosystems** (`GitHub + Cloudflare + AI Desktop MCP`). Built for Colorado Startups with zero external VPS servers, zero third-party database accounts, and `$0` Free Tier deployability on Cloudflare Workers, D1, R2, and Email Routing.
+
+Live community instance: [`https://community.coloradostartups.org`](https://community.coloradostartups.org)
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph Edge["Cloudflare Edge"]
-    TUN["Cloudflare Tunnel"]
-    R2["Cloudflare R2 (S3, region: auto)"]
-    EMAIL["Cloudflare Email Routing"]
-    WORKER["Cloudflare Worker Bridge (/health, /mcp, /webhooks/*)"]
-  end
-
-  subgraph VPS["Hybrid Flat-Rate VPS (Upstream discourse_docker)"]
-    DISC["Discourse Core (No Core Fork)"]
-    VALKEY["Valkey Cache"]
-    PG["PostgreSQL + pgvector"]
-    PLUG["plugin/ (L0-L5 Group Sync + Karma Engine)"]
-    HUD["theme-component/ (Top Character HUD Strip)"]
-    MCP["Official Discourse MCP (/mcp)"]
-  end
-
-  subgraph Clients["Allowed AI Clients and Open-Weight Models"]
-    AI["Gemini, Claude, M365 Copilot, Antigravity, OpenCode, Goose, Zed"]
-    OW["Workers AI (Qwen3, Llama Guard 3, GLM-4.7-Flash), Ollama, Hugging Face"]
-  end
-
-  TUN --> DISC
-  DISC --> VALKEY
-  DISC --> PG
-  DISC --> R2
-  EMAIL --> DISC
-  PLUG --> DISC
-  HUD --> DISC
-  WORKER -->|"HMAC-verified score_events.json"| DISC
-  MCP --> AI
-  DISC --> OW
+  GH["1. GitHub Repo + Webhooks (+25 Sparks)"] --> W["2. Cloudflare Worker (Guildalf SSR + API + /mcp)"]
+  W --> D1["Cloudflare D1 (SQLite: Halls, Topics, Tiers, Sparks)"]
+  W --> R2["Cloudflare R2 (Media & Exports)"]
+  EM["Cloudflare Email Routing"] --> W
+  W --> MCP["3. Streamable HTTP /mcp -> AI Desktop Apps"]
 ```
 
-## Capabilities and Targets
+## Capabilities
 
 | Layer | Component | What It Ships | License |
 | --- | --- | --- | --- |
-| Declarative config | [`blueprints/communitas.yaml`](blueprints/communitas.yaml) | 6 `L0`-`L5` tiers (`Trailhead` to `14er`), 6 Colorado regions, 30-day Sparks Karma weights, anti-gaming caps, R2/Tunnel/Email Routing placeholders, open-weight AI settings | Apache-2.0 |
-| Config generator | [`scripts/generate-app-yml.mjs`](scripts/generate-app-yml.mjs) | Zero-dependency Node ESM generator building `app.yml` for upstream `discourse_docker` with Valkey, `pgvector`, R2 `region: auto`, and official Discourse MCP | Apache-2.0 |
-| Discourse plugin | [`plugin/`](plugin/plugin.rb) | `L0`-`L5` Discourse group sync, private-dollar protection (tier-only public JSON), peer Kudos anti-gaming caps, and `/communitas/score-event` bridge into Discourse Gamification | GPL-2.0 |
-| Theme HUD | [`theme-component/`](theme-component/about.json) | Top Character HUD strip showing Tier badge, Revenue-Led or Capital-Led crest, 30-day Sparks Karma, Home Region, Region Games link, and hide/opt-out toggle | GPL-2.0 |
-| Edge Worker | [`worker/`](worker/src/index.ts) | Cloudflare Worker for `/health`, `/mcp` metadata card, GitHub merged-PR webhook (`+25` Sparks), and Luma/Events region check-in webhook (`+20` Sparks) | Apache-2.0 |
-| CI checks | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Automated `node:test` verification for blueprint generation and Worker routes plus repository prose lint | Apache-2.0 |
+| Declarative config | [`blueprints/guildalf.yaml`](blueprints/guildalf.yaml) | Exact Decision 131 `L0`-`L5` tiers (`Trailhead` to `14er`), 6 Colorado regions, 30-day Sparks weights, anti-gaming caps | Apache-2.0 |
+| Database schema | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables for halls, topics, replies, spark events, kudos logs, and server-only `private_metric_usd` | Apache-2.0 |
+| Domain & Karma engine | [`worker/src/domain.ts`](worker/src/domain.ts) | Dual-track progression (`Revenue-Led` / `Capital-Led`), private-dollar redaction, anti-gaming kudos & welcome caps, HMAC verification | Apache-2.0 |
+| Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | Streamable HTTP `/mcp` discovery and JSON-RPC 2.0 tools (`list_halls`, `list_topics`, `get_founder_tiers`, `get_sparks_leaderboard`) | Apache-2.0 |
+| Brand Navy SSR UI | [`worker/src/html.ts`](worker/src/html.ts) | Character HUD strip (`L0`-`L5`, Track crest, 30d Sparks, hide toggle), 6 Region Halls, Leaderboard, `script-src 'none'` CSP | Apache-2.0 |
+| Edge router & webhooks | [`worker/src/index.ts`](worker/src/index.ts) | HTML routes, JSON APIs, GitHub merged-PR webhook (`+25` Sparks), and Events check-in webhook (`+20` Sparks) | Apache-2.0 |
 
 ## Founder Tiers and Privacy
 
-Communitas tracks founder progression across six mountain-climb tiers (`L0` Trailhead through `L5` 14er) on two tracks: **Revenue-Led** and **Capital-Led**. Self-attested dollar figures stay strictly private inside a server-only user custom field. Public endpoints, serializers, and the Character HUD expose only the tier label, track crest, 30-day Sparks Karma, and home region.
+Founders advance on `max(Annual Customer Revenue, Total Capital Raised)` across six mountain-climb levels (`L0` Trailhead through `L5` 14er). Self-reported financial metrics remain strictly private in `private_metric_usd`. Public halls, JSON APIs, leaderboard views, and `/mcp` tools expose tier crest and track only.
 
-| Code | Tier | Discourse Group | Track Options |
-| --- | --- | --- | --- |
-| `L0` | Trailhead | `communitas_l0_trailhead` | Exploring |
-| `L1` | Basecamp | `communitas_l1_basecamp` | Revenue-Led or Capital-Led |
-| `L2` | Timberline | `communitas_l2_timberline` | Revenue-Led or Capital-Led |
-| `L3` | Ridgeline | `communitas_l3_ridgeline` | Revenue-Led or Capital-Led |
-| `L4` | Summit | `communitas_l4_summit` | Revenue-Led or Capital-Led |
-| `L5` | 14er | `communitas_l5_14er` | Revenue-Led or Capital-Led |
+| Code | Tier | Band | Peer Hall | Tracks |
+| --- | --- | --- | --- | --- |
+| `L0` | Trailhead | `$0 to $10K` | `l0-trailhead` | Exploring / Revenue-Led / Capital-Led |
+| `L1` | Foothills | `$10K to $200K` | `l1-foothills` | Revenue-Led / Capital-Led |
+| `L2` | Basecamp | `$200K to $1M` | `l2-basecamp` | Revenue-Led / Capital-Led |
+| `L3` | Timberline | `$1M to $10M` | `l3-timberline` | Revenue-Led / Capital-Led |
+| `L4` | Alpine | `$10M to $100M` | `l4-alpine` | Revenue-Led / Capital-Led |
+| `L5` | 14er | `$100M+ / Exit` | `l5-14er` | Revenue-Led / Capital-Led |
 
 ## 30-Day Resetting Sparks Karma
 
-Sparks reset on a rolling 30-day window so newer contributors can rise alongside long-standing members.
-
 | Signal | Sparks | Anti-Gaming Guard |
 | --- | --- | --- |
-| Accepted Solution | `+15` | One award per accepted topic solution |
-| Peer Kudos | `+10` | Max `3/day` per giver, max `1/week` per giver-receiver pair, self-award blocked |
-| Region Event Check-In | `+20` | Verified HMAC webhook from Luma or Events against canonical Colorado regions |
-| Merged OSS PR | `+25` | Verified GitHub `pull_request` webhook (`action: closed`, `merged: true`) |
-| Welcome Newcomer | `+5` | Diminishes to `+2` after 5 welcomes per day, capped at 10 per day |
-
-## Zero Core Fork Design
-
-Communitas never forks Discourse core. Every installation runs upstream `discourse_docker` with standard templates (`postgres.template.yml`, Valkey cache, `web.template.yml`, `cloudflare.template.yml`) and installs `plugin/` alongside upstream `discourse-gamification` and `discourse-ai` through `after_code` hooks generated from [`blueprints/communitas.yaml`](blueprints/communitas.yaml). Security patches from upstream Discourse apply directly with standard container rebuilds.
+| Merged OSS PR | `+25` | Verified HMAC-SHA256 GitHub `pull_request` webhook (`action: closed`, `merged: true`) |
+| Colorado Region Event Check-In | `+20` | Verified HMAC-SHA256 Events webhook against canonical regions |
+| Accepted Solution | `+15` | One award per solved topic |
+| Peer Kudos | `+10` | Max `3/day` per giver, max `1/week` per pair, self-award blocked |
+| Welcome Newcomer | `+5` | Diminishes to `+2` after 5 welcomes/day, capped at 10/day |
 
 ## Quickstart
 
-Requirements: Node.js 24 or later (zero external npm packages required for generator and unit tests).
+Requirements: Node.js 24 or later and Wrangler CLI.
 
 ```bash
-# 1. Run all unit tests locally
-node --test scripts/*.test.mjs worker/test/*.test.mjs
+# 1. Run unit tests
+node --test worker/test/*.test.mjs
 
-# 2. Generate a discourse_docker app.yml from the declarative blueprint
-node scripts/generate-app-yml.mjs \
-  --blueprint blueprints/communitas.yaml \
-  --hostname forum.example.org \
-  --output containers/app.yml
-
-# 3. Configure Worker secrets via Wrangler (never commit secrets)
+# 2. Apply local D1 migrations and run locally
 cd worker
-wrangler secret put GITHUB_WEBHOOK_SECRET
-wrangler secret put EVENTS_WEBHOOK_SECRET
-wrangler secret put DISCOURSE_API_KEY
-wrangler secret put DISCOURSE_API_USERNAME
-wrangler deploy
+npx wrangler d1 migrations apply guildalf-db --local
+npx wrangler dev
+
+# 3. Deploy to Cloudflare Workers + D1 + R2
+npx wrangler d1 migrations apply guildalf-db --remote
+npx wrangler secret put GITHUB_WEBHOOK_SECRET
+npx wrangler secret put EVENTS_WEBHOOK_SECRET
+npx wrangler deploy
 ```
-
-## Licensing
-
-- [`LICENSE`](LICENSE): **Apache-2.0** applies to `worker/`, `scripts/`, `blueprints/`, CI workflows, and documentation.
-- [`LICENSES/GPL-2.0.txt`](LICENSES/GPL-2.0.txt): **GPL-2.0** applies to `plugin/` and `theme-component/` for full license compatibility with upstream Discourse.
 
 ## Contributing and AI Disclosure
 
-Contributions are welcome under the Developer Certificate of Origin (`git commit -s`). See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
+Contributions require DCO sign-off (`git commit -s`). See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
 
-AI coding agents assisted in authoring this repository, and the Communitas community keeper persona is an AI agent disclosed wherever it appears.
+AI coding agents assisted in authoring this repository, and Guildalf Steward AI accounts are explicitly labeled as AI agents wherever they appear.
