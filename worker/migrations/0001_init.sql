@@ -67,4 +67,5 @@ CREATE TABLE IF NOT EXISTS kudos_log (
 CREATE INDEX IF NOT EXISTS idx_topics_hall ON topics(hall_slug, pinned DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_replies_topic ON replies(topic_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_sparks_member_date ON spark_events(member_handle, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_spark_events_dedup ON spark_events(member_handle, event_type, source_ref) WHERE source_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_kudos_pair ON kudos_log(giver_handle, receiver_handle, awarded_on);

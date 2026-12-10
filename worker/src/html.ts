@@ -9,6 +9,7 @@ import {
   KARMA_WEIGHTS,
   REGION_SPECS,
   type PublicMemberProfile,
+  formatTrackLabel,
   getTierByCode,
 } from './domain.ts';
 import type { CommunityOverviewStats, HallSummary, ReplySummary, TopicSummary } from './db.ts';
@@ -190,12 +191,7 @@ function renderLayout(options: {
   body: string;
 }): string {
   const tier = getTierByCode(options.previewTier);
-  const trackLabel =
-    options.previewTrack === 'capital_led'
-      ? 'Capital-Led'
-      : options.previewTrack === 'revenue_led'
-        ? 'Revenue-Led'
-        : 'Exploring';
+  const trackLabel = formatTrackLabel(options.previewTrack);
 
   const baseCleanPath = options.pathWithQuery.split('?')[0] || '/';
   const hudToggleHref = options.hudHidden ? `${baseCleanPath}` : `${baseCleanPath}?hud=off`;
@@ -507,7 +503,7 @@ export function renderLeaderboardPage(input: {
               <td>#${idx + 1}</td>
               <td>${esc(m.displayName)}</td>
               <td>${esc(m.tierCode)} ${esc(m.tierName)}</td>
-              <td>${esc(m.track)}</td>
+              <td>${esc(formatTrackLabel(m.track))}</td>
               <td>${esc(m.homeRegion)}</td>
               <td><strong>${m.sparks30d}</strong></td>
               <td>${m.sparks90d}</td>

@@ -4,6 +4,7 @@
 import {
   CANONICAL_TIERS,
   REGION_SPECS,
+  clampInt,
   type KarmaEventType,
   type PublicMemberProfile,
   toPublicMember,
@@ -231,7 +232,7 @@ export async function listTopics(
   env: WorkerEnv,
   options: { hallSlug?: string; limit?: number } = {}
 ): Promise<TopicSummary[]> {
-  const limit = Math.min(Math.max(1, options.limit || 20), 50);
+  const limit = clampInt(options.limit, 20, 1, 50);
   if (!env.DB) {
     const filtered = options.hallSlug
       ? FALLBACK_TOPICS.filter((t) => t.hallSlug === options.hallSlug)
@@ -341,8 +342,8 @@ export async function listSparksLeaderboard(
   limit = 25
 ): Promise<PublicMemberProfile[]> {
   if (!env.DB) return [];
-  const days = Math.min(Math.max(7, windowDays), 90);
-  const clampedLimit = Math.min(Math.max(1, limit), 100);
+  const days = clampInt(windowDays, 30, 7, 90);
+  const clampedLimit = clampInt(limit, 25, 1, 100);
 
   // Never select private_metric_usd in leaderboard queries.
   const { results = [] } = await env.DB.prepare(
@@ -412,7 +413,7 @@ export async function recordSparkEvent(
     regionId?: string | null;
     sourceRef: string;
   }
-): Promise<{ status: 'awarded' | 'opted_out' | 'memory_only'; points: number }> {
+): Promise<{ status: 'awarded' | 'duplicate' | 'opted_out' | 'memory_only'; points: number }> {
   if (!env.DB) {
     return { status: 'memory_only', points: input.points };
   }
@@ -433,12 +434,16 @@ export async function recordSparkEvent(
     return { status: 'opted_out', points: 0 };
   }
 
-  await env.DB.prepare(
-    `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+  const insertResult = await env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
      VALUES (?1, ?2, ?3, ?4, ?5)`
   )
     .bind(input.handle, input.eventType, input.points, input.regionId || null, input.sourceRef)
     .run();
+
+  if (Number(insertResult.meta?.changes || 0) === 0) {
+    return { status: 'duplicate', points: 0 };
+  }
 
   return { status: 'awarded', points: input.points };
 }

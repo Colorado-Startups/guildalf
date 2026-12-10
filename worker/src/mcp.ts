@@ -10,6 +10,7 @@ import {
   KARMA_WEIGHTS,
   REGION_SPECS,
   SERVICE_VERSION,
+  readBoundedText,
 } from './domain.ts';
 import { listHalls, listSparksLeaderboard, listTopics, type WorkerEnv } from './db.ts';
 
@@ -104,16 +105,31 @@ function rpcError(id: unknown, code: number, message: string, httpStatus = 200):
   });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<Response> {
-  let payload: Record<string, unknown>;
+  const bodyResult = await readBoundedText(request);
+  if (!bodyResult.ok) {
+    return rpcError(null, -32600, bodyResult.error, bodyResult.status);
+  }
+
+  let parsed: unknown;
   try {
-    payload = (await request.json()) as Record<string, unknown>;
+    parsed = JSON.parse(bodyResult.text);
   } catch {
     return rpcError(null, -32700, 'Parse error', 400);
   }
+  if (!isPlainObject(parsed)) {
+    return rpcError(null, -32600, 'Invalid Request', 400);
+  }
 
-  const id = payload.id ?? null;
-  const method = typeof payload.method === 'string' ? payload.method : '';
+  const id = parsed.id ?? null;
+  const method = typeof parsed.method === 'string' ? parsed.method : '';
+  if (!method) {
+    return rpcError(id, -32600, 'Invalid Request', 400);
+  }
 
   if (method === 'initialize') {
     return rpcOk(id, {
@@ -132,9 +148,15 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
   }
 
   if (method === 'tools/call') {
-    const params = (payload.params || {}) as Record<string, unknown>;
+    if (parsed.params !== undefined && !isPlainObject(parsed.params)) {
+      return rpcError(id, -32602, 'Invalid params');
+    }
+    const params = isPlainObject(parsed.params) ? parsed.params : {};
     const toolName = typeof params.name === 'string' ? params.name : '';
-    const args = (params.arguments || {}) as Record<string, unknown>;
+    if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
+      return rpcError(id, -32602, 'Invalid tool arguments');
+    }
+    const args = isPlainObject(params.arguments) ? params.arguments : {};
 
     if (toolName === 'list_halls') {
       const cat = typeof args.category === 'string' ? args.category : undefined;

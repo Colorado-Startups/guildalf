@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import worker, {
   CANONICAL_TIERS,
   CO_BRAND_LINE,
@@ -213,8 +217,158 @@ test('POST /webhooks/github rejects bad signature and awards +25 Sparks on merge
   );
   assert.equal(okRes.status, 200);
   const okBody = await okRes.json();
-  assert.equal(okBody.status, 'awarded');
+  assert.equal(okBody.status, 'memory_only');
+  assert.equal(okBody.storage, 'memory');
   assert.equal(okBody.points, 25);
+});
+
+function createTestD1Env() {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
+
+  const db = {
+    prepare(query) {
+      let params = [];
+      const stmt = {
+        bind(...values) {
+          params = values;
+          return stmt;
+        },
+        async all() {
+          return { results: sqlite.prepare(query).all(...params) };
+        },
+        async first() {
+          return sqlite.prepare(query).get(...params) ?? null;
+        },
+        async run() {
+          const info = sqlite.prepare(query).run(...params);
+          return { success: true, meta: { changes: Number(info.changes || 0) } };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  return { sqlite, env: { ...TEST_ENV, DB: db } };
+}
+
+test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, and webhook deduplication', async () => {
+  const { sqlite, env } = createTestD1Env();
+  try {
+    // Seed a member with private revenue and verify SQL queries never expose private_metric_usd.
+    sqlite
+      .prepare(
+        `INSERT INTO members (handle, display_name, tier_code, track, home_region, private_metric_usd, sparks_opt_out, is_ai_agent)
+         VALUES (?, ?, ?, ?, ?, ?, 0, 0)`
+      )
+      .run('co-builder', 'Front Range Builder', 'L2', 'revenue_led', 'photon-mountain', 550000);
+
+    // 1. JSON API routes against live SQLite/D1 schema.
+    const hallsRes = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=level'), env);
+    assert.equal(hallsRes.status, 200);
+    const hallsBody = await hallsRes.json();
+    assert.equal(hallsBody.halls.length, 6);
+
+    const topicsRes = await handleRequest(new Request('https://community.coloradostartups.org/api/topics?hall=photon-mountain'), env);
+    assert.equal(topicsRes.status, 200);
+    const topicsBody = await topicsRes.json();
+    assert.equal(topicsBody.topics.length, 1);
+
+    const tiersRes = await handleRequest(new Request('https://community.coloradostartups.org/api/tiers'), env);
+    assert.equal(tiersRes.status, 200);
+    assert.equal((await tiersRes.json()).privacy.public_financial_figures, false);
+
+    // 2. Webhook awards +25 once and rejects replay with duplicate (0 points).
+    const prBody = JSON.stringify({
+      action: 'closed',
+      pull_request: { number: 99, merged: true, user: { login: 'co-builder' } },
+      repository: { full_name: 'Colorado-Startups/guildalf' },
+    });
+    const prSig = await signHmacSha256(TEST_ENV.GITHUB_WEBHOOK_SECRET, prBody);
+    const firstHook = await handleRequest(
+      new Request('https://community.coloradostartups.org/webhooks/github', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': prSig },
+        body: prBody,
+      }),
+      env
+    );
+    assert.equal((await firstHook.json()).status, 'awarded');
+
+    const replayHook = await handleRequest(
+      new Request('https://community.coloradostartups.org/webhooks/github', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-hub-signature-256': prSig },
+        body: prBody,
+      }),
+      env
+    );
+    const replayJson = await replayHook.json();
+    assert.equal(replayJson.status, 'duplicate');
+    assert.equal(replayJson.points, 0);
+
+    // 3. Leaderboard JSON and SSR format Revenue-Led cleanly and never leak private_metric_usd or 550000.
+    const lbRes = await handleRequest(new Request('https://community.coloradostartups.org/api/leaderboard'), env);
+    const lbText = await lbRes.text();
+    assert.equal(lbText.includes('private_metric_usd'), false);
+    assert.equal(lbText.includes('550000'), false);
+    const lbJson = JSON.parse(lbText);
+    assert.equal(lbJson.members[0].handle, 'co-builder');
+    assert.equal(lbJson.members[0].sparks30d, 25);
+
+    const lbHtmlRes = await handleRequest(new Request('https://community.coloradostartups.org/leaderboard'), env);
+    const lbHtml = await lbHtmlRes.text();
+    assert.match(lbHtml, /Revenue-Led/);
+
+    // 4. POST /mcp rejects null body cleanly and handles float limits / NaN days safely on SQLite.
+    const nullMcp = await handleRequest(
+      new Request('https://community.coloradostartups.org/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'null',
+      }),
+      env
+    );
+    assert.equal(nullMcp.status, 400);
+    assert.equal((await nullMcp.json()).error.code, -32600);
+
+    const floatTopicsMcp = await handleRequest(
+      new Request('https://community.coloradostartups.org/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 9,
+          method: 'tools/call',
+          params: { name: 'list_topics', arguments: { limit: 2.7 } },
+        }),
+      }),
+      env
+    );
+    assert.equal(floatTopicsMcp.status, 200);
+    const floatTopics = JSON.parse((await floatTopicsMcp.json()).result.content[0].text);
+    assert.equal(floatTopics.topics.length, 2);
+
+    const nanLbMcp = await handleRequest(
+      new Request('https://community.coloradostartups.org/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'tools/call',
+          params: { name: 'get_sparks_leaderboard', arguments: { window_days: null } },
+        }),
+      }),
+      env
+    );
+    assert.equal(nanLbMcp.status, 200);
+    assert.equal(JSON.parse((await nanLbMcp.json()).result.content[0].text).leaderboard[0].sparks30d, 25);
+  } finally {
+    sqlite.close();
+  }
 });
 
 test('POST /webhooks/events validates region and awards +20 Sparks on check-in', async () => {
@@ -239,7 +393,8 @@ test('POST /webhooks/events validates region and awards +20 Sparks on check-in',
   );
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.status, 'awarded');
+  assert.equal(body.status, 'memory_only');
+  assert.equal(body.storage, 'memory');
   assert.equal(body.points, 20);
   assert.equal(body.region_id, 'space-peak');
 });

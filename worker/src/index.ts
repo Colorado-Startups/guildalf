@@ -8,6 +8,7 @@ import {
   KARMA_WEIGHTS,
   REGION_SPECS,
   SERVICE_VERSION,
+  readBoundedText,
   verifyHmacSha256,
 } from './domain.ts';
 import {
@@ -33,8 +34,6 @@ export * from './domain.ts';
 export * from './db.ts';
 export * from './mcp.ts';
 
-const MAX_BODY_BYTES = 256 * 1024;
-
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -56,20 +55,6 @@ function htmlResponse(html: string, status = 200): Response {
       'x-content-type-options': 'nosniff',
     },
   });
-}
-
-async function readBoundedText(
-  request: Request
-): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
-  const contentLength = request.headers.get('content-length');
-  if (contentLength && Number.parseInt(contentLength, 10) > MAX_BODY_BYTES) {
-    return { ok: false, status: 413, error: 'payload_too_large' };
-  }
-  const buffer = await request.arrayBuffer();
-  if (buffer.byteLength > MAX_BODY_BYTES) {
-    return { ok: false, status: 413, error: 'payload_too_large' };
-  }
-  return { ok: true, text: new TextDecoder().decode(buffer) };
 }
 
 async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Response> {
@@ -123,7 +108,7 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Re
   );
 
   return jsonResponse({
-    status: recorded.status === 'opted_out' ? 'opted_out' : 'awarded',
+    status: recorded.status,
     event_type: 'merged_oss_pr',
     handle: login,
     points: recorded.points,
@@ -172,7 +157,7 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
   });
 
   return jsonResponse({
-    status: recorded.status === 'opted_out' ? 'opted_out' : 'awarded',
+    status: recorded.status,
     event_type: 'region_event',
     handle,
     region_id: regionId,

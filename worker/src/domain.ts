@@ -177,6 +177,33 @@ export const ALLOWED_AI_CLIENTS = [
   'zed',
 ] as const;
 
+export const MAX_REQUEST_BODY_BYTES = 256 * 1024;
+
+export async function readBoundedText(
+  request: Request
+): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength && Number.parseInt(contentLength, 10) > MAX_REQUEST_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'payload_too_large' };
+  }
+  const buffer = await request.arrayBuffer();
+  if (buffer.byteLength > MAX_REQUEST_BODY_BYTES) {
+    return { ok: false, status: 413, error: 'payload_too_large' };
+  }
+  return { ok: true, text: new TextDecoder().decode(buffer) };
+}
+
+export function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const numeric = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.min(Math.max(min, numeric), max);
+}
+
+export function formatTrackLabel(track: string | undefined): string {
+  if (track === 'capital_led') return 'Capital-Led';
+  if (track === 'revenue_led') return 'Revenue-Led';
+  return 'Exploring';
+}
+
 export function getTierByCode(code: string | undefined): TierSpec {
   const upper = (code || 'L0').toUpperCase();
   return CANONICAL_TIERS.find((t) => t.code === upper) || CANONICAL_TIERS[0];
