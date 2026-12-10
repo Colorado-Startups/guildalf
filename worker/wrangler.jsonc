@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "communitas-bridge",
+  "name": "guildalf",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-10",
   "compatibility_flags": ["nodejs_compat"],
@@ -15,15 +15,36 @@
       "head_sampling_rate": 0.1
     }
   },
+  "routes": [
+    {
+      "pattern": "community.coloradostartups.org",
+      "custom_domain": true
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "guildalf-db",
+      "database_id": "2aec799f-9baa-42ad-9015-995afd9c7de7",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "guildalf-media"
+    }
+  ],
   // Non-secret runtime config only.
   // Provision secrets via `wrangler secret put`:
   //   GITHUB_WEBHOOK_SECRET
   //   EVENTS_WEBHOOK_SECRET
-  //   DISCOURSE_API_KEY
-  //   DISCOURSE_API_USERNAME
+  //   GITHUB_CLIENT_ID
+  //   GITHUB_CLIENT_SECRET
   "vars": {
     "COMMUNITY_NAME": "Colorado Startups",
-    "DISCOURSE_BASE_URL": "https://forum.example.org",
+    "SITE_URL": "https://community.coloradostartups.org",
+    "MAIN_SITE_URL": "https://coloradostartups.org",
     "MCP_PROTOCOL_VERSION": "2025-06-18"
   }
 }

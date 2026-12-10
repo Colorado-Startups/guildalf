@@ -9,10 +9,6 @@ coverage/
 .env
 .env.*
 
-# Generated Discourse container configs (may hold runtime env values)
-containers/app.yml
-*.generated.yml
-
 # OS and editor artifacts
 .DS_Store
 *.log

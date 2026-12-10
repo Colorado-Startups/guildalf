@@ -4,7 +4,7 @@
 
 | Channel | Scope |
 | --- | --- |
-| [GitHub Private Vulnerability Reporting](https://github.com/Colorado-Startups/communitas/security/advisories/new) | Security vulnerabilities, secret leaks, or authentication bypasses in this repository |
+| [GitHub Private Vulnerability Reporting](https://github.com/Colorado-Startups/guildalf/security/advisories/new) | Security vulnerabilities, secret leaks, or authentication bypasses in this repository |
 
 Do not open a public issue, pull request, or commit for a suspected vulnerability.
 
@@ -20,13 +20,13 @@ Do not open a public issue, pull request, or commit for a suspected vulnerabilit
 
 | Control | Implementation |
 | --- | --- |
-| Private founder financials | `plugin/lib/communitas/karma_engine.rb` and `plugin/plugin.rb` strip all dollar metrics from public serializers and JSON endpoints |
-| Webhook authentication | `worker/src/index.ts` verifies HMAC-SHA256 signatures with constant-time comparison via `node:crypto` `timingSafeEqual` on SHA-256 digests |
-| Secret storage | Secrets live exclusively in Wrangler secrets (`wrangler secret put`) or server environment variables, never in `wrangler.jsonc`, `blueprints/communitas.yaml`, or git history |
-| Zero core fork | Discourse security patches apply directly via upstream `discourse_docker` rebuilds |
+| Private founder financials | `worker/src/domain.ts` (`toPublicMember`) and `worker/src/db.ts` exclude `private_metric_usd` from every public query, HTML view, API route, and `/mcp` payload |
+| Strict CSP | `worker/src/index.ts` serves SSR HTML with `script-src 'none'`, `object-src 'none'`, and `frame-ancestors 'none'` |
+| Webhook authentication | `worker/src/domain.ts` verifies HMAC-SHA256 signatures with constant-time SHA-256 digest comparison |
+| Secret storage | Secrets live exclusively in Wrangler secrets (`wrangler secret put`), never in `wrangler.jsonc`, `blueprints/guildalf.yaml`, or git history |
 
 ## Incident Response
 
-1. Rotate any exposed credential or webhook secret immediately.
-2. Audit webhook logs and Discourse Gamification score events for unauthorized awards.
+1. Rotate any exposed credential or webhook secret via `wrangler secret put` immediately.
+2. Audit `spark_events` in Cloudflare D1 for unauthorized awards.
 3. File a private advisory so maintainers can publish a fix and release notes cleanly.

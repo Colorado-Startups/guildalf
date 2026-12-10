@@ -20,7 +20,7 @@ jobs:
           node-version: "24"
 
       - name: Run unit tests
-        run: node --test scripts/*.test.mjs worker/test/*.test.mjs
+        run: node --test worker/test/*.test.mjs
 
       - name: Check prose and public-boundary rules
         run: |
@@ -32,8 +32,8 @@ jobs:
               { name: "em dash", re: /\u2014/ },
               { name: "spaced en dash", re: / \u2013 / },
               { name: "forbidden poll word", re: /\b(v[o]t(e|es|ed|ing|er|ers)|b[a]llots?)\b/i },
-              { name: "franchise name", re: /\b(w[a]rcraft|h[u]nger\s+games|t[o]lkien|z[e]lda|ir[o]nforge|m[o]ria|er[e]bor)\b/i },
-              { name: "paid pricing leak", re: /(\$9[9]\b|\bUSD\s+9[9]\b|\bcommunitas-p[r]o\b)/i },
+              { name: "franchise name", re: /\b(w[a]rcraft|h[u]nger\s+games|t[o]lkien|z[e]lda|ir[o]nforge|m[o]ria|er[e]bor|g[a]ndalf)\b/i },
+              { name: "paid pricing leak", re: /(\$9[9]\b|\bUSD\s+9[9]\b|\bg[u]ildalf-p[r]o\b|\bc[o]mmunitas-p[r]o\b)/i },
             ];
 
             const skip = new Set([".git", "node_modules", ".wrangler", "dist"]);

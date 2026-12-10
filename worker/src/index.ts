@@ -1,60 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
-// Communitas Cloudflare Worker bridge:
-// - GET  /health           : liveness check
-// - GET  /mcp              : official Discourse MCP metadata card
-// - POST /webhooks/github  : verified GitHub merged-PR -> +25 Sparks Karma
-// - POST /webhooks/events  : verified Luma/Events check-in -> +20 Sparks Karma
+// Guildalf Cloudflare Worker router (SSR Guild Halls, JSON APIs, /mcp, and HMAC webhooks on D1).
 
-import { timingSafeEqual } from 'node:crypto';
+import {
+  CANONICAL_REGIONS,
+  CANONICAL_TIERS,
+  CO_BRAND_LINE,
+  KARMA_WEIGHTS,
+  REGION_SPECS,
+  SERVICE_VERSION,
+  verifyHmacSha256,
+} from './domain.ts';
+import {
+  getHallBySlug,
+  getOverviewStats,
+  getTopicDetail,
+  listHalls,
+  listSparksLeaderboard,
+  listTopics,
+  recordSparkEvent,
+  type WorkerEnv,
+} from './db.ts';
+import {
+  renderHallPage,
+  renderHomePage,
+  renderLeaderboardPage,
+  renderTiersPage,
+  renderTopicPage,
+} from './html.ts';
+import { buildMcpCard, handleMcpPost } from './mcp.ts';
 
-export interface WorkerEnv {
-  COMMUNITY_NAME?: string;
-  DISCOURSE_BASE_URL?: string;
-  MCP_PROTOCOL_VERSION?: string;
-  GITHUB_WEBHOOK_SECRET?: string;
-  EVENTS_WEBHOOK_SECRET?: string;
-  DISCOURSE_API_KEY?: string;
-  DISCOURSE_API_USERNAME?: string;
-}
+export * from './domain.ts';
+export * from './db.ts';
+export * from './mcp.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
-const SERVICE_VERSION = '0.1.0';
-
-export const CANONICAL_REGIONS = [
-  'aero-plateau',
-  'fusion-canyon',
-  'genome-basin',
-  'photon-mountain',
-  'space-peak',
-  'therma-mesa',
-] as const;
-
-export const CANONICAL_TIERS = [
-  { code: 'L0', name: 'Trailhead' },
-  { code: 'L1', name: 'Basecamp' },
-  { code: 'L2', name: 'Timberline' },
-  { code: 'L3', name: 'Ridgeline' },
-  { code: 'L4', name: 'Summit' },
-  { code: 'L5', name: '14er' },
-] as const;
-
-export const KARMA_WEIGHTS = {
-  accepted_solution: 15,
-  peer_kudos: 10,
-  region_event: 20,
-  merged_oss_pr: 25,
-  welcome_newcomer: 5,
-} as const;
-
-export const ALLOWED_AI_CLIENTS = [
-  'gemini',
-  'claude',
-  'm365_copilot',
-  'antigravity',
-  'opencode',
-  'goose',
-  'zed',
-] as const;
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -66,35 +45,22 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+function htmlResponse(html: string, status = 200): Response {
+  return new Response(html, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=30',
+      'content-security-policy':
+        "default-src 'self'; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      'x-content-type-options': 'nosniff',
+    },
+  });
 }
 
-export async function signHmacSha256(secret: string, body: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(body));
-  return `sha256=${bytesToHex(new Uint8Array(sig))}`;
-}
-
-export async function verifyHmacSha256(secret: string | undefined, body: string, providedHeader: string | null): Promise<boolean> {
-  if (!secret || !providedHeader) return false;
-  const expected = await signHmacSha256(secret, body);
-  const encoder = new TextEncoder();
-  const [providedHash, expectedHash] = await Promise.all([
-    crypto.subtle.digest('SHA-256', encoder.encode(providedHeader)),
-    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
-  ]);
-  return timingSafeEqual(new Uint8Array(providedHash), new Uint8Array(expectedHash));
-}
-
-async function readBoundedText(request: Request): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+async function readBoundedText(
+  request: Request
+): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
   const contentLength = request.headers.get('content-length');
   if (contentLength && Number.parseInt(contentLength, 10) > MAX_BODY_BYTES) {
     return { ok: false, status: 413, error: 'payload_too_large' };
@@ -106,90 +72,16 @@ async function readBoundedText(request: Request): Promise<{ ok: true; text: stri
   return { ok: true, text: new TextDecoder().decode(buffer) };
 }
 
-interface ScoreEventDispatch {
-  discourseUserId?: number;
-  discourseUsername: string;
-  points: number;
-  eventType: keyof typeof KARMA_WEIGHTS;
-  description: string;
-  date: string;
-}
-
-async function dispatchDiscourseScoreEvent(
-  env: WorkerEnv,
-  event: ScoreEventDispatch,
-  fetchImpl: typeof fetch
-): Promise<{ ok: boolean; status: number; endpoint: string }> {
-  const baseUrl = (env.DISCOURSE_BASE_URL || '').replace(/\/+$/, '');
-  if (!baseUrl) {
-    throw new Error('DISCOURSE_BASE_URL is not configured');
-  }
-  const apiKey = env.DISCOURSE_API_KEY || '';
-  const apiUsername = env.DISCOURSE_API_USERNAME || 'system';
-  if (!apiKey) {
-    throw new Error('DISCOURSE_API_KEY secret is not configured');
-  }
-
-  const endpoint = `${baseUrl}/gamification/score_events.json`;
-  const payload = {
-    user_id: event.discourseUserId,
-    username: event.discourseUsername,
-    date: event.date,
-    points: event.points,
-    description: `communitas:${event.eventType}:${event.description}`,
-  };
-
-  const upstream = await fetchImpl(endpoint, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'Api-Key': apiKey,
-      'Api-Username': apiUsername,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  return { ok: upstream.ok, status: upstream.status, endpoint };
-}
-
-function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
-  const baseUrl = (env.DISCOURSE_BASE_URL || 'https://forum.example.org').replace(/\/+$/, '');
-  return {
-    service: 'communitas-bridge',
-    version: SERVICE_VERSION,
-    community: env.COMMUNITY_NAME || 'Colorado Startups',
-    mcp_protocol_version: env.MCP_PROTOCOL_VERSION || '2025-06-18',
-    discourse_mcp_endpoint: `${baseUrl}/mcp`,
-    auth: 'user_oauth_or_api_key',
-    privacy: {
-      public_financial_figures: false,
-      exposed_profile_fields: ['tier_code', 'tier_name', 'track', 'region_id', 'sparks_30d'],
-    },
-    tiers: CANONICAL_TIERS,
-    regions: CANONICAL_REGIONS,
-    karma: {
-      currency: 'Sparks',
-      reset_window_days: 30,
-      weights: KARMA_WEIGHTS,
-    },
-    allowed_ai_clients: ALLOWED_AI_CLIENTS,
-  };
-}
-
-async function handleGitHubWebhook(request: Request, env: WorkerEnv, fetchImpl: typeof fetch): Promise<Response> {
+async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Response> {
   const bodyResult = await readBoundedText(request);
-  if (!bodyResult.ok) {
-    return jsonResponse({ error: bodyResult.error }, bodyResult.status);
-  }
+  if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
 
   const valid = await verifyHmacSha256(
     env.GITHUB_WEBHOOK_SECRET,
     bodyResult.text,
     request.headers.get('x-hub-signature-256')
   );
-  if (!valid) {
-    return jsonResponse({ error: 'invalid_signature' }, 401);
-  }
+  if (!valid) return jsonResponse({ error: 'invalid_signature' }, 401);
 
   let payload: Record<string, unknown>;
   try {
@@ -207,63 +99,48 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv, fetchImpl: 
 
   const user = pr.user as Record<string, unknown> | undefined;
   const repo = payload.repository as Record<string, unknown> | undefined;
-  const login = typeof user?.login === 'string' ? user.login : '';
+  const login = typeof user?.login === 'string' ? user.login.trim() : '';
   const prNumber = typeof pr.number === 'number' ? pr.number : 0;
   const repoFullName = typeof repo?.full_name === 'string' ? repo.full_name : 'unknown/repo';
+  if (!login) return jsonResponse({ error: 'missing_pr_author' }, 400);
 
-  if (!login) {
-    return jsonResponse({ error: 'missing_pr_author' }, 400);
-  }
-
-  const today = new Date().toISOString().slice(0, 10);
-  const dispatch = await dispatchDiscourseScoreEvent(
-    env,
-    {
-      discourseUsername: login,
-      points: KARMA_WEIGHTS.merged_oss_pr,
-      eventType: 'merged_oss_pr',
-      description: `${repoFullName}#${prNumber}`,
-      date: today,
-    },
-    fetchImpl
-  );
-
-  if (!dispatch.ok) {
-    return jsonResponse({ error: 'discourse_upstream_error', upstream_status: dispatch.status }, 502);
-  }
+  const recorded = await recordSparkEvent(env, {
+    handle: login,
+    eventType: 'merged_oss_pr',
+    points: KARMA_WEIGHTS.merged_oss_pr,
+    sourceRef: `${repoFullName}#${prNumber}`,
+  });
 
   console.log(
     JSON.stringify({
-      message: 'awarded_merged_pr_karma',
-      username: login,
+      message: 'processed_merged_pr_karma',
+      handle: login,
       repo: repoFullName,
       pr: prNumber,
-      points: KARMA_WEIGHTS.merged_oss_pr,
+      status: recorded.status,
+      points: recorded.points,
     })
   );
 
   return jsonResponse({
-    status: 'awarded',
+    status: recorded.status === 'opted_out' ? 'opted_out' : 'awarded',
     event_type: 'merged_oss_pr',
-    username: login,
-    points: KARMA_WEIGHTS.merged_oss_pr,
+    handle: login,
+    points: recorded.points,
+    storage: env.DB ? 'd1' : 'memory',
   });
 }
 
-async function handleEventsWebhook(request: Request, env: WorkerEnv, fetchImpl: typeof fetch): Promise<Response> {
+async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Response> {
   const bodyResult = await readBoundedText(request);
-  if (!bodyResult.ok) {
-    return jsonResponse({ error: bodyResult.error }, bodyResult.status);
-  }
+  if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
 
   const valid = await verifyHmacSha256(
     env.EVENTS_WEBHOOK_SECRET,
     bodyResult.text,
-    request.headers.get('x-communitas-signature-256')
+    request.headers.get('x-guildalf-signature-256')
   );
-  if (!valid) {
-    return jsonResponse({ error: 'invalid_signature' }, 401);
-  }
+  if (!valid) return jsonResponse({ error: 'invalid_signature' }, 401);
 
   let payload: Record<string, unknown>;
   try {
@@ -273,86 +150,139 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv, fetchImpl: 
   }
 
   const checkedIn = payload.checked_in === true;
-  const username = typeof payload.discourse_username === 'string' ? payload.discourse_username.trim() : '';
+  const handle =
+    typeof payload.member_handle === 'string'
+      ? payload.member_handle.trim()
+      : typeof payload.handle === 'string'
+        ? payload.handle.trim()
+        : '';
   const regionId = typeof payload.region_id === 'string' ? payload.region_id.trim() : '';
   const eventId = typeof payload.event_id === 'string' ? payload.event_id.trim() : '';
 
-  if (!checkedIn) {
-    return jsonResponse({ status: 'skipped', reason: 'not_checked_in' }, 202);
-  }
-  if (!username || !eventId) {
-    return jsonResponse({ error: 'missing_required_fields' }, 400);
-  }
-  if (!(CANONICAL_REGIONS as readonly string[]).includes(regionId)) {
-    return jsonResponse({ error: 'unknown_region_id' }, 400);
-  }
+  if (!checkedIn) return jsonResponse({ status: 'skipped', reason: 'not_checked_in' }, 202);
+  if (!handle || !eventId) return jsonResponse({ error: 'missing_required_fields' }, 400);
+  if (!CANONICAL_REGIONS.includes(regionId)) return jsonResponse({ error: 'unknown_region_id' }, 400);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const dispatch = await dispatchDiscourseScoreEvent(
-    env,
-    {
-      discourseUsername: username,
-      points: KARMA_WEIGHTS.region_event,
-      eventType: 'region_event',
-      description: `${regionId}:${eventId}`,
-      date: today,
-    },
-    fetchImpl
-  );
-
-  if (!dispatch.ok) {
-    return jsonResponse({ error: 'discourse_upstream_error', upstream_status: dispatch.status }, 502);
-  }
-
-  console.log(
-    JSON.stringify({
-      message: 'awarded_region_event_karma',
-      username,
-      region_id: regionId,
-      event_id: eventId,
-      points: KARMA_WEIGHTS.region_event,
-    })
-  );
+  const recorded = await recordSparkEvent(env, {
+    handle,
+    eventType: 'region_event',
+    points: KARMA_WEIGHTS.region_event,
+    regionId,
+    sourceRef: `${regionId}:${eventId}`,
+  });
 
   return jsonResponse({
-    status: 'awarded',
+    status: recorded.status === 'opted_out' ? 'opted_out' : 'awarded',
     event_type: 'region_event',
-    username,
+    handle,
     region_id: regionId,
-    points: KARMA_WEIGHTS.region_event,
+    points: recorded.points,
+    storage: env.DB ? 'd1' : 'memory',
   });
 }
 
-export async function handleRequest(
-  request: Request,
-  env: WorkerEnv,
-  fetchImpl: typeof fetch = globalThis.fetch
-): Promise<Response> {
+export async function handleRequest(request: Request, env: WorkerEnv): Promise<Response> {
   const url = new URL(request.url);
+  const mainSiteUrl = (env.MAIN_SITE_URL || 'https://coloradostartups.org').replace(/\/+$/, '');
+  const hudHidden = url.searchParams.get('hud') === 'off';
+
   try {
     if (url.pathname === '/health') {
       if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
       return jsonResponse({
         status: 'ok',
-        service: 'communitas-bridge',
+        service: 'guildalf',
         version: SERVICE_VERSION,
+        storage: { d1: Boolean(env.DB), r2: Boolean(env.MEDIA) },
         timestamp: new Date().toISOString(),
       });
     }
 
     if (url.pathname === '/mcp') {
+      if (request.method === 'GET') return jsonResponse(buildMcpCard(env));
+      if (request.method === 'POST') return await handleMcpPost(request, env);
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
+    if (url.pathname === '/api/halls') {
       if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
-      return jsonResponse(buildMcpCard(env));
+      const category = url.searchParams.get('category') || undefined;
+      return jsonResponse({ halls: await listHalls(env, category), co_brand_line: CO_BRAND_LINE });
+    }
+
+    if (url.pathname === '/api/topics') {
+      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const hallSlug = url.searchParams.get('hall') || undefined;
+      return jsonResponse({ topics: await listTopics(env, { hallSlug }) });
+    }
+
+    if (url.pathname === '/api/tiers') {
+      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return jsonResponse({
+        tiers: CANONICAL_TIERS,
+        regions: REGION_SPECS,
+        privacy: { public_financial_figures: false },
+      });
+    }
+
+    if (url.pathname === '/api/leaderboard') {
+      if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const days = Number.parseInt(url.searchParams.get('days') || '30', 10) || 30;
+      return jsonResponse({
+        window_days: days,
+        members: await listSparksLeaderboard(env, days),
+        weights: KARMA_WEIGHTS,
+      });
     }
 
     if (url.pathname === '/webhooks/github') {
       if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
-      return await handleGitHubWebhook(request, env, fetchImpl);
+      return await handleGitHubWebhook(request, env);
     }
 
     if (url.pathname === '/webhooks/events') {
       if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
-      return await handleEventsWebhook(request, env, fetchImpl);
+      return await handleEventsWebhook(request, env);
+    }
+
+    if (request.method === 'GET') {
+      if (url.pathname === '/' || url.pathname === '') {
+        const [stats, halls, topics] = await Promise.all([
+          getOverviewStats(env),
+          listHalls(env),
+          listTopics(env, { limit: 12 }),
+        ]);
+        const tab = url.searchParams.get('tab') || 'all';
+        return htmlResponse(renderHomePage({ tab, hudHidden, mainSiteUrl, stats, halls, topics }));
+      }
+
+      if (url.pathname === '/tiers') {
+        const selectedTier = url.searchParams.get('level') || 'L0';
+        const selectedTrack = url.searchParams.get('track') || 'revenue_led';
+        return htmlResponse(renderTiersPage({ selectedTier, selectedTrack, hudHidden, mainSiteUrl }));
+      }
+
+      if (url.pathname === '/leaderboard') {
+        const members = await listSparksLeaderboard(env, 30, 50);
+        return htmlResponse(renderLeaderboardPage({ members, hudHidden, mainSiteUrl }));
+      }
+
+      if (url.pathname.startsWith('/halls/')) {
+        const slug = url.pathname.slice('/halls/'.length).replace(/\/+$/, '');
+        const hall = await getHallBySlug(env, slug);
+        if (!hall) return htmlResponse('<h1>Hall not found</h1><p><a href="/">Back to Guildalf</a></p>', 404);
+        const topics = await listTopics(env, { hallSlug: slug, limit: 25 });
+        return htmlResponse(renderHallPage({ hall, topics, hudHidden, mainSiteUrl }));
+      }
+
+      if (url.pathname.startsWith('/topics/')) {
+        const idNum = Number.parseInt(url.pathname.slice('/topics/'.length).replace(/\/+$/, ''), 10);
+        const detail = await getTopicDetail(env, idNum);
+        if (!detail) return htmlResponse('<h1>Topic not found</h1><p><a href="/">Back to Guildalf</a></p>', 404);
+        return htmlResponse(
+          renderTopicPage({ topic: detail.topic, replies: detail.replies, hudHidden, mainSiteUrl })
+        );
+      }
     }
 
     return jsonResponse({ error: 'not_found' }, 404);
@@ -365,6 +295,6 @@ export async function handleRequest(
 
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
-    return handleRequest(request, env, globalThis.fetch);
+    return handleRequest(request, env);
   },
 };

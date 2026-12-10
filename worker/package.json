@@ -1,6 +1,6 @@
 {
-  "name": "communitas-worker",
-  "version": "0.1.0",
+  "name": "guildalf-worker",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -10,6 +10,8 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "migrate:local": "wrangler d1 migrations apply guildalf-db --local",
+    "migrate:remote": "wrangler d1 migrations apply guildalf-db --remote"
   }
 }
