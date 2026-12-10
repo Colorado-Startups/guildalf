@@ -177,7 +177,10 @@ test('SSR pages render HTML cleanly with strict CSP, Character HUD, co-brand tex
   for (const path of ['/', '/?tab=region', '/tiers?level=L3&track=capital_led', '/leaderboard', '/halls/photon-mountain', '/topics/1', '/?hud=off']) {
     const res = await handleRequest(new Request(`https://community.coloradostartups.org${path}`), TEST_ENV);
     assert.equal(res.status, 200, `Expected 200 on ${path}`);
-    assert.match(res.headers.get('content-security-policy') || '', /script-src 'none'/);
+    const csp = res.headers.get('content-security-policy') || '';
+    assert.match(csp, /script-src https:\/\/static\.cloudflareinsights\.com/);
+    assert.match(csp, /connect-src 'self' https:\/\/cloudflareinsights\.com/);
+    assert.ok(!csp.includes("script-src 'none'"));
     const html = await res.text();
     assert.ok(!html.includes('\u2014'), `Found em dash on ${path}`);
     assert.ok(!html.includes(' \u2013 '), `Found spaced en dash on ${path}`);

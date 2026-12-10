@@ -21,7 +21,7 @@ Do not open a public issue, pull request, or commit for a suspected vulnerabilit
 | Control | Implementation |
 | --- | --- |
 | Private founder financials | `worker/src/domain.ts` (`toPublicMember`) and `worker/src/db.ts` exclude `private_metric_usd` from every public query, HTML view, API route, and `/mcp` payload |
-| Strict CSP | `worker/src/index.ts` serves SSR HTML with `script-src 'none'`, `object-src 'none'`, and `frame-ancestors 'none'` |
+| Strict CSP | `worker/src/index.ts` serves SSR HTML with `script-src https://static.cloudflareinsights.com`, `connect-src 'self' https://cloudflareinsights.com`, `object-src 'none'`, and `frame-ancestors 'none'` |
 | Webhook authentication | `worker/src/domain.ts` verifies HMAC-SHA256 signatures with constant-time SHA-256 digest comparison |
 | Secret storage | Secrets live exclusively in Wrangler secrets (`wrangler secret put`), never in `wrangler.jsonc`, `blueprints/guildalf.yaml`, or git history |
 
