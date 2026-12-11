@@ -414,3 +414,21 @@ test('HEAD requests return 200 with headers and an empty body on read routes', a
     assert.equal(await res.text(), '');
   }
 });
+
+test('POST /cdn-cgi/rum returns 204 with empty body and GET returns 405', async () => {
+  const postRes = await handleRequest(
+    new Request('https://community.coloradostartups.org/cdn-cgi/rum', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
+    TEST_ENV
+  );
+  assert.equal(postRes.status, 204);
+  assert.equal(postRes.headers.get('cache-control'), 'no-store');
+  assert.equal(await postRes.text(), '');
+
+  const getRes = await handleRequest(new Request('https://community.coloradostartups.org/cdn-cgi/rum'), TEST_ENV);
+  assert.equal(getRes.status, 405);
+  assert.equal(getRes.headers.get('allow'), 'POST');
+});
