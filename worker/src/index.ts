@@ -231,6 +231,13 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       return await handleEventsWebhook(request, env);
     }
 
+    if (url.pathname === '/cdn-cgi/rum') {
+      if (request.method === 'POST') {
+        return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+      }
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
     if (isRead) {
       if (url.pathname === '/' || url.pathname === '') {
         const [stats, halls, topics] = await Promise.all([
