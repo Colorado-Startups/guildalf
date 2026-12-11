@@ -430,4 +430,5 @@ test('POST /cdn-cgi/rum returns 204 with empty body and GET returns 405', async 
 
   const getRes = await handleRequest(new Request('https://community.coloradostartups.org/cdn-cgi/rum'), TEST_ENV);
   assert.equal(getRes.status, 405);
+  assert.equal(getRes.headers.get('allow'), 'POST');
 });

@@ -235,7 +235,9 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (request.method === 'POST') {
         return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
       }
-      return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+      response.headers.set('Allow', 'POST');
+      return response;
     }
 
     if (isRead) {
