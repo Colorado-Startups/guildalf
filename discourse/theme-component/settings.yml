@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+guildalf_region_games_url:
+  default: "/c/region-games"
+  type: string
+  description: "Link destination for the Region Games pill in the Guildalf Character HUD."
+guildalf_hud_default_visible:
+  default: true
+  type: bool
+  description: "Show the top Character HUD strip by default unless a member hides it."
+guildalf_show_track_crest:
+  default: true
+  type: bool
+  description: "Display the Revenue-Led or Capital-Led track crest beside the tier badge."
