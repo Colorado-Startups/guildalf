@@ -315,6 +315,11 @@ export async function handleGitHubCallback(
   return new Response(null, { status: 302, headers });
 }
 
+function wantsHtmlRedirect(request: Request): boolean {
+  const accept = request.headers.get('accept') || '';
+  return accept.includes('text/html') && !accept.includes('application/json');
+}
+
 export async function handleLogout(request: Request, env: WorkerEnv): Promise<Response> {
   if (!verifyCsrfOrigin(request, env)) {
     return jsonNoStore({ error: 'csrf_origin_mismatch' }, 403);
@@ -330,7 +335,17 @@ export async function handleLogout(request: Request, env: WorkerEnv): Promise<Re
     await deleteSessionRecord(env, tokenHash);
   }
 
-  return jsonNoStore({ ok: true }, 200, [formatSessionCookie('', 0)]);
+  const clearedCookie = formatSessionCookie('', 0);
+  if (wantsHtmlRedirect(request)) {
+    const headers = new Headers({
+      location: '/',
+      'cache-control': 'no-store',
+    });
+    headers.append('set-cookie', clearedCookie);
+    return new Response(null, { status: 303, headers });
+  }
+
+  return jsonNoStore({ ok: true }, 200, [clearedCookie]);
 }
 
 export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise<Response> {
@@ -349,6 +364,14 @@ export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise
     displayName: DEMO_GUEST_DISPLAY_NAME,
   });
   const sessionCookie = await issueMemberSessionCookie(env, DEMO_GUEST_HANDLE);
+  if (wantsHtmlRedirect(request)) {
+    const headers = new Headers({
+      location: '/',
+      'cache-control': 'no-store',
+    });
+    headers.append('set-cookie', sessionCookie);
+    return new Response(null, { status: 303, headers });
+  }
   const member = await getMemberProfile(env, DEMO_GUEST_HANDLE);
 
   return jsonNoStore({ ok: true, member }, 200, [sessionCookie]);
