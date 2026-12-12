@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window capabilities: core windows, scoped browser URL opener, notifications, clipboard, file save dialog, OS Keyring, Cloudflare PKCE deploy, and GitHub Device Flow.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://*" },
+        { "url": "http://127.0.0.1:*" },
+        { "url": "goose://extension*" }
+      ]
+    },
+    "notification:default",
+    "clipboard-manager:allow-write-text",
+    "dialog:allow-save",
+    "allow-secret-get",
+    "allow-secret-has",
+    "allow-secret-set",
+    "allow-secret-delete",
+    "allow-cf-connect",
+    "allow-cf-disconnect",
+    "allow-cf-accounts",
+    "allow-cf-deploy-guildalf",
+    "allow-gh-device-start",
+    "allow-gh-device-poll",
+    "allow-gh-disconnect",
+    "allow-gh-create-and-seed-repo",
+    "allow-save-download"
+  ]
+}

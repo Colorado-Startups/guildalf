@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wax Seal Approval</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="seal-body">
+  <main class="seal-shell">
+    <section class="card seal-card">
+      <p class="badge">Wax Seal &middot; SHA-256 Verified</p>
+      <h1>Approve Cloudflare Worker Deploy</h1>
+      <p class="muted">Nothing creates D1 databases or deploys to Cloudflare Workers until the SHA-256 digest matches and you click Seal &amp; Approve.</p>
+      <pre id="payloadOut" class="seal-pre">Loading deployment summary...</pre>
+      <div class="digest-box">
+        <span class="digest-label">SHA-256</span>
+        <code id="digestOut" class="digest-code">computing...</code>
+      </div>
+      <p id="sealStatus" class="status-line" aria-live="polite">Verifying payload digest...</p>
+      <div class="actions">
+        <button type="button" id="approveBtn" class="btn primary" disabled>Seal &amp; Approve</button>
+        <button type="button" id="cancelBtn" class="btn">Cancel</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./approve.js"></script>
+</body>
+</html>

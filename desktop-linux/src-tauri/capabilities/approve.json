@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "approve",
+  "description": "Wax Seal approval window permissions: listen for pending plain-text payload and answer approve_ready / approve_answer.",
+  "windows": ["approve-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-approve-ready",
+    "allow-approve-answer"
+  ]
+}

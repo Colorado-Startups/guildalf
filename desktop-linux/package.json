@@ -1,0 +1,14 @@
+{
+  "name": "guildalf-desktop-linux",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node prepare-bundle.mjs",
+    "test": "node --test test/*.test.ts"
+  }
+}
