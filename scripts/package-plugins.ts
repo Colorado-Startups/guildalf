@@ -63,13 +63,16 @@ export interface CheckOptions {
 
 const PRC_DOMAINS = [
   'deepseek.com',
-  'moonshot.cn',
   'moonshot.ai',
+  'moonshot.cn',
   'zhipuai.cn',
   'bigmodel.cn',
   'baichuan-ai.com',
   'minimax.chat',
   'minimaxi.com',
+  '01.ai',
+  'aliyun.com',
+  'alibabacloud.com',
   'aliyuncs.com',
   'volces.com',
   'bytedance.com',
@@ -80,7 +83,7 @@ const PRC_DOMAINS = [
 ] as const;
 
 const PRC_DOMAIN_PATTERN = new RegExp(
-  `(?:https?:\\/\\/|@|\\b[a-z0-9-]+(?:\\.[a-z0-9-]+)*)\\.(?:cn|${PRC_DOMAINS.map((d) =>
+  `(?:^|[^a-z0-9.-])(?:[a-z0-9-]+\\.)*(?:[a-z0-9-]+\\.cn|${PRC_DOMAINS.map((d) =>
     d.replaceAll('.', '\\.')
   ).join('|')})(?=$|[^a-z0-9-])`,
   'i'
@@ -119,7 +122,7 @@ export const SURFACE_REQUIRED_FILES: Readonly<Record<SurfaceId, readonly string[
   openai: ['.codex/config.toml', 'chatgpt-app.json', 'skills/guildalf/SKILL.md'],
   claude: ['.claude-plugin/plugin.json', '.mcp.json', 'skills/guildalf/SKILL.md'],
   'm365-copilot': ['m365-copilot-manifest.json', 'OAUTH-PKCE.md'],
-  antigravity: ['plugin.json', 'mcp_config.json', 'rules/AGENTS.md', 'skills/guildalf/SKILL.md'],
+  antigravity: ['plugin.json', 'mcp_config.json', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'],
   devin: ['mcp_config.json', 'skills/guildalf/SKILL.md'],
   opencode: ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'],
   'grok-build': ['mcp.json', 'skills/guildalf/SKILL.md'],
@@ -594,7 +597,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     },
     files
   );
-  emitFile(outDir, 'antigravity/rules/AGENTS.md', buildAntigravityRulesMarkdown(mcpUrl), files);
+  emitFile(outDir, 'antigravity/rules/guildalf.md', buildAntigravityRulesMarkdown(mcpUrl), files);
   emitFile(outDir, 'antigravity/skills/guildalf/SKILL.md', skillMarkdown, files);
 
   // 5) Devin Desktop
@@ -822,8 +825,8 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
     if (base === 'claude.md') {
       errors.push(`${relPath}: excluded CLAUDE.md leaked into bundle`);
     }
-    if (base === 'agents.md' && relPath !== 'antigravity/rules/AGENTS.md') {
-      errors.push(`${relPath}: excluded AGENTS.md leaked outside antigravity/rules/AGENTS.md`);
+    if (base === 'agents.md') {
+      errors.push(`${relPath}: excluded AGENTS.md leaked into bundle`);
     }
 
     const fullPath = join(resolvedOut, relPath);

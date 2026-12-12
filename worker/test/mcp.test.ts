@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { handleRequest } from '../src/index.ts';
 import {
   MCP_TOOLS,
   buildMcpCard,
@@ -82,4 +83,31 @@ test('buildMcpCard advertises protected resource discovery while keeping public_
   assert.equal(card.oauth_protected_resource, 'https://guild.example.org/.well-known/oauth-protected-resource');
   const privacy = card.privacy as { public_financial_figures: boolean };
   assert.equal(privacy.public_financial_figures, false);
+});
+
+test('GET and HEAD /.well-known/oauth-protected-resource and /mcp return RFC 9728 200 JSON', async () => {
+  const env = {
+    SITE_URL: 'https://guild.example.org',
+    COMMUNITY_NAME: 'Colorado Startups',
+  };
+
+  for (const path of [
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/mcp',
+  ]) {
+    const getRes = await handleRequest(new Request(`https://guild.example.org${path}`), env);
+    assert.equal(getRes.status, 200, `Expected 200 on GET ${path}`);
+    assert.match(getRes.headers.get('content-type') || '', /application\/json/);
+    const body = (await getRes.json()) as Record<string, unknown>;
+    assert.equal(body.resource, 'https://guild.example.org/mcp');
+    assert.deepEqual(body.authorization_servers, ['https://guild.example.org']);
+    assert.deepEqual(body.bearer_methods_supported, ['header']);
+
+    const headRes = await handleRequest(new Request(`https://guild.example.org${path}`, { method: 'HEAD' }), env);
+    assert.equal(headRes.status, 200, `Expected 200 on HEAD ${path}`);
+    assert.equal(await headRes.text(), '');
+
+    const postRes = await handleRequest(new Request(`https://guild.example.org${path}`, { method: 'POST' }), env);
+    assert.equal(postRes.status, 405, `Expected 405 on POST ${path}`);
+  }
 });

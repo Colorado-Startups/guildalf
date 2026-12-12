@@ -125,8 +125,9 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
       mcpServers: { guildalf: { serverUrl: string } };
     };
     assert.equal(agMcp.mcpServers.guildalf.serverUrl, customMcpUrl);
-    const agRules = readFileSync(join(outDir, 'antigravity/rules/AGENTS.md'), 'utf8');
+    const agRules = readFileSync(join(outDir, 'antigravity/rules/guildalf.md'), 'utf8');
     assert.ok(agRules.includes('~/.gemini/config/mcp_config.json'));
+    assert.equal(existsSync(join(outDir, 'antigravity/rules/AGENTS.md')), false);
 
     // 5) Devin Desktop
     const devinMcp = JSON.parse(readFileSync(join(outDir, 'devin/mcp_config.json'), 'utf8')) as {
@@ -199,17 +200,37 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
   });
 });
 
-test('PRC domain guardrail blocks .cn, deepseek.com, moonshot.cn, and zhipuai.cn everywhere', () => {
-  for (const blockedHost of ['api.deepseek.com', 'moonshot.cn', 'open.zhipuai.cn', 'gateway.example.cn']) {
+test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere', () => {
+  for (const blockedHost of [
+    'deepseek.com',
+    'api.deepseek.com',
+    'moonshot.ai',
+    'moonshot.cn',
+    'open.zhipuai.cn',
+    '01.ai',
+    'aliyun.com',
+    'alibabacloud.com',
+    'baidu.com',
+    'gateway.example.cn',
+  ]) {
     assert.equal(isBlockedPrcHost(blockedHost), true, `Expected PRC block for ${blockedHost}`);
     assert.throws(() => validateMcpUrl(`https://${blockedHost}/mcp`), /Blocked PRC-hosted domain/);
     assert.ok(
-      scanForbiddenContent(`endpoint: https://${blockedHost}/mcp`, 'test.json').some((e) =>
+      scanForbiddenContent(`https://${blockedHost}/mcp`, 'test.json').some((e) =>
         e.includes('PRC-hosted domain')
       ),
-      `Expected content scan to block ${blockedHost}`
+      `Expected content scan to block URL for ${blockedHost}`
+    );
+    assert.ok(
+      scanForbiddenContent(blockedHost, 'bare.txt').some((e) => e.includes('PRC-hosted domain')),
+      `Expected content scan to block bare host ${blockedHost}`
     );
   }
+  assert.ok(
+    scanForbiddenContent('contact user@baidu.com for details', 'email.txt').some((e) =>
+      e.includes('PRC-hosted domain')
+    )
+  );
 
   for (const allowedHost of [
     'community.coloradostartups.org',
@@ -243,7 +264,7 @@ test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catc
     assert.equal(existsSync(join(outDir, 'discourse')), false);
     assert.equal(existsSync(join(outDir, 'AGENTS.md')), false);
     assert.equal(existsSync(join(outDir, 'CLAUDE.md')), false);
-    const agRules = readFileSync(join(outDir, 'antigravity/rules/AGENTS.md'), 'utf8');
+    const agRules = readFileSync(join(outDir, 'antigravity/rules/guildalf.md'), 'utf8');
     assert.equal(agRules.includes('REPO_ONLY_AGENTS_SENTINEL'), false);
 
     // Inject forbidden files/content and ensure validateEmittedArtifacts catches every category.
@@ -251,7 +272,9 @@ test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catc
       { rel: 'discourse/plugin.rb', body: 'gpl', expectSubstr: 'discourse/' },
       { rel: 'claude/CLAUDE.md', body: 'leak', expectSubstr: 'CLAUDE.md' },
       { rel: 'openai/AGENTS.md', body: 'leak', expectSubstr: 'AGENTS.md' },
-      { rel: 'lmstudio/bad-prc.txt', body: 'https://api.deepseek.com/v1', expectSubstr: 'PRC-hosted domain' },
+      { rel: 'antigravity/rules/AGENTS.md', body: 'leak', expectSubstr: 'AGENTS.md' },
+      { rel: 'lmstudio/bad-prc-apex.txt', body: 'https://deepseek.com/mcp', expectSubstr: 'PRC-hosted domain' },
+      { rel: 'lmstudio/bad-prc-sub.txt', body: 'https://api.deepseek.com/v1', expectSubstr: 'PRC-hosted domain' },
       { rel: 'lmstudio/bad-price.txt', body: `Plan ${'$' + '9' + '9'}/mo`, expectSubstr: 'pricing or pro-repo leak' },
       { rel: 'lmstudio/bad-pro.txt', body: `See ${'guildalf-' + 'pro'}`, expectSubstr: 'pricing or pro-repo leak' },
       { rel: 'lmstudio/bad-secret.txt', body: `token=${'ghp_' + 'a'.repeat(36)}`, expectSubstr: 'secret pattern' },
