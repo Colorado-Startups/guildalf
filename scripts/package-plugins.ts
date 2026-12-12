@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { buildProtectedResourceMetadata } from '../worker/src/mcp.ts';
 
-export const DEFAULT_MCP_URL = 'https://community.coloradostartups.org/mcp';
+export const DEFAULT_MCP_URL = 'https://guild.coloradostartups.org/mcp';
 export const EXPECTED_SERVER_SCHEMA =
   'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
 export const EXPECTED_SERVER_NAME = 'io.github.Colorado-Startups/guildalf';
@@ -452,7 +452,7 @@ function buildRegistryOAuthSpec(mcpUrl: string, protectedResourceUrl: string): s
     `- **Transport**: Streamable HTTP (\`${mcpUrl}\`)`,
     `- **Protected Resource Metadata (RFC 9728)**: \`${protectedResourceUrl}\``,
     '- **Flow**: OAuth 2.1 Authorization Code + PKCE (`S256`), Bearer token in `Authorization` header only.',
-    '- **Tool Safety**: All 4 tools declare `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.',
+    '- **Tool Safety**: All 7 tools declare `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.',
     '',
   ].join('\n');
 }
@@ -555,7 +555,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
           onboardingSkill: './skills/guildalf/SKILL.md',
           interface: {
             displayName: 'Guildalf',
-            shortDescription: 'Founder halls, L0-L5 mountain tiers, and 30-day Sparks.',
+            shortDescription: 'Founder halls, tiers, Sparks.',
             longDescription:
               'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
             developerName: 'Colorado Startups',
@@ -593,7 +593,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
           onboardingSkill: './skills/guildalf/SKILL.md',
           interface: {
             displayName: 'Guildalf',
-            shortDescription: 'Founder halls, L0-L5 mountain tiers, and 30-day Sparks.',
+            shortDescription: 'Founder halls, tiers, Sparks.',
             longDescription:
               'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
             developerName: 'Colorado Startups',
@@ -984,6 +984,27 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
     }
 
     const fullPath = join(resolvedOut, relPath);
+    if (relPath.endsWith('.zip')) {
+      const bytes = readFileSync(fullPath);
+      const hasLocalHeader =
+        bytes.length >= 52 &&
+        bytes[0] === 0x50 &&
+        bytes[1] === 0x4b &&
+        bytes[2] === 0x03 &&
+        bytes[3] === 0x04;
+      const eocdOffset = bytes.length - 22;
+      const hasEocd =
+        eocdOffset >= 0 &&
+        bytes[eocdOffset] === 0x50 &&
+        bytes[eocdOffset + 1] === 0x4b &&
+        bytes[eocdOffset + 2] === 0x05 &&
+        bytes[eocdOffset + 3] === 0x06;
+      if (!hasLocalHeader || !hasEocd) {
+        errors.push(`${relPath}: invalid PKZIP signature`);
+      }
+      continue;
+    }
+
     if (relPath.endsWith('.png')) {
       const bytes = readFileSync(fullPath);
       if (
@@ -1032,6 +1053,280 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
   return errors;
 }
 
+export interface OpenAiPluginBundle {
+  pluginJson: Record<string, unknown>;
+  mcpJson: Record<string, unknown>;
+  entries: string[];
+  zipBytes: Uint8Array;
+}
+
+/**
+ * Builds an uncompressed deterministic PKZIP archive from relative archive entry paths.
+ */
+export function createStoredZip(files: Record<string, Uint8Array | string>): Uint8Array {
+  const enc = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  const entryNames = Object.keys(files).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entryNames.length === 0) {
+    throw new Error('ZIP archive must contain at least one entry.');
+  }
+
+  for (const rawName of entryNames) {
+    if (!rawName || rawName.startsWith('/') || rawName.includes('\\') || rawName.split('/').includes('..')) {
+      throw new Error(`Unsafe ZIP entry path: ${rawName}`);
+    }
+    const rawContent = files[rawName];
+    const nameBytes = enc.encode(rawName);
+    const data = rawContent instanceof Uint8Array ? rawContent : enc.encode(String(rawContent));
+    const crc = crc32(data);
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+
+    localParts.push(lh, data);
+    centralParts.push(ch);
+    offset += lh.length + data.length;
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, centralParts.length, true);
+  ev.setUint16(10, centralParts.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const total = offset + centralSize + 22;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of [...localParts, ...centralParts, eocd]) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  return out;
+}
+
+/**
+ * Builds the standalone OpenAI Agent Plugins ZIP bundle containing plugin.json, mcp.json,
+ * guildalf-icon.png, SKILL.md, and LICENSE.
+ */
+export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: string } = {}): OpenAiPluginBundle {
+  const repoRoot = resolve(options.repoRoot || getDefaultRepoRoot());
+  const mcpUrl = options.mcpUrl || DEFAULT_MCP_URL;
+  const parsedUrl = validateMcpUrl(mcpUrl);
+  const origin = parsedUrl.origin;
+
+  const serverJsonPath = join(repoRoot, 'server.json');
+  const skillPath = join(repoRoot, 'skills', 'guildalf', 'SKILL.md');
+  const licensePath = join(repoRoot, 'LICENSE');
+  if (!existsSync(serverJsonPath)) {
+    throw new Error(`Missing canonical server.json at ${serverJsonPath}`);
+  }
+  if (!existsSync(skillPath)) {
+    throw new Error(`Missing canonical SKILL.md at ${skillPath}`);
+  }
+  if (!existsSync(licensePath)) {
+    throw new Error(`Missing canonical LICENSE at ${licensePath}`);
+  }
+
+  const serverRawText = readFileSync(serverJsonPath, 'utf8');
+  const serverManifest = JSON.parse(serverRawText) as Record<string, unknown>;
+  const serverErrors = validateServerManifest(serverManifest, serverRawText);
+  if (serverErrors.length > 0) {
+    throw new Error(`Invalid canonical server.json:\n${serverErrors.join('\n')}`);
+  }
+
+  const skillMarkdown = readFileSync(skillPath, 'utf8');
+  const skillErrors = validateSkillMarkdown(skillMarkdown);
+  if (skillErrors.length > 0) {
+    throw new Error(`Invalid canonical SKILL.md:\n${skillErrors.join('\n')}`);
+  }
+
+  const iconCandidate = join(repoRoot, 'desktop-linux', 'src-tauri', 'icons', 'icon.png');
+  const iconBytes = existsSync(iconCandidate)
+    ? new Uint8Array(readFileSync(iconCandidate))
+    : buildSolidPng(192, 192, [0, 25, 112, 255]);
+  if (
+    iconBytes.length < 8 ||
+    iconBytes[0] !== 0x89 ||
+    iconBytes[1] !== 0x50 ||
+    iconBytes[2] !== 0x4e ||
+    iconBytes[3] !== 0x47
+  ) {
+    throw new Error('OpenAI plugin icon must be a valid PNG file.');
+  }
+
+  const mcpJson: Record<string, unknown> = {
+    $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+    mcpServers: {
+      guildalf: {
+        type: 'streamable-http',
+        url: mcpUrl,
+        extensions: {
+          'com.openai': {
+            auth: { type: 'none' },
+          },
+        },
+      },
+    },
+  };
+
+  const pluginJson: Record<string, unknown> = {
+    $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+    name: 'guildalf',
+    version: PLUGIN_VERSION,
+    description: String(serverManifest.description),
+    author: {
+      name: 'Colorado Startups',
+      url: 'https://coloradostartups.org',
+    },
+    homepage: `${origin}/`,
+    repository: EXPECTED_REPO_URL,
+    license: 'Apache-2.0',
+    keywords: ['guildalf', 'colorado-startups', 'community', 'mcp', 'sparks', 'gamification'],
+    extensions: {
+      'com.openai': {
+        interface: {
+          displayName: 'Guildalf',
+          shortDescription: 'Founder halls, tiers, Sparks.',
+          longDescription:
+            'Open-source Colorado Startups community connector exposing L0-L5 founder halls, regional hubs, 30-day Sparks leaderboards, 8 canonical Trophies, and Adventures over read-only Remote MCP with private financial figures redacted.',
+          developerName: 'Colorado Startups',
+          category: 'Productivity',
+          capabilities: [
+            'Read founder halls and topics',
+            'Inspect L0-L5 tiers, Sparks, Trophies, and Adventures',
+          ],
+          websiteURL: `${origin}/`,
+          supportURL: 'https://github.com/Colorado-Startups/guildalf/issues',
+          privacyPolicyURL: 'https://coloradostartups.org/privacy/',
+          termsOfServiceURL: `${EXPECTED_REPO_URL}/blob/main/LICENSE`,
+          defaultPrompt: [
+            'List Guildalf regional halls and summarize active Colorado founder hubs.',
+            'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+            'Show the 8 Guildalf Trophies and open Summit Raid adventures.',
+          ],
+          brandColor: '#001970',
+          composerIcon: './assets/guildalf-icon.png',
+          logo: './assets/guildalf-icon.png',
+        },
+        onboardingSkill: './skills/guildalf/SKILL.md',
+        review: {
+          test_cases: {
+            positive: [
+              {
+                description: 'List regional and founder tier community halls',
+                prompt: 'List Guildalf regional halls and summarize active Colorado founder hubs.',
+                tools_triggered: 'list_halls',
+                expected_behavior: 'Returns L0-L5 tier halls, 6 Colorado regions, and general guild halls without mutating state.',
+              },
+              {
+                description: 'Read recent founder topics in a hall',
+                prompt: 'Show recent founder topics in the l0-trailhead hall.',
+                tools_triggered: 'list_topics',
+                expected_behavior: 'Returns bounded topic summaries for l0-trailhead in read-only mode.',
+              },
+              {
+                description: 'Explain canonical Decision 131 founder ladder and privacy rule',
+                prompt: 'Explain the L0-L5 mountain progression ladder, dual tracks, and private-dollar rule.',
+                tools_triggered: 'get_founder_tiers',
+                expected_behavior: 'Returns L0-L5 progression tiers and confirms financial metrics remain hidden.',
+              },
+              {
+                description: 'Inspect 30-day Sparks standings and segmented newcomer ranks',
+                prompt: 'Show the 30-day Sparks leaderboard and the newcomers segment.',
+                tools_triggered: 'get_sparks_leaderboard, get_segmented_leaderboard',
+                expected_behavior: 'Returns Sparks and Renown standings for opted-in members with zero financial figures.',
+              },
+              {
+                description: 'Inspect canonical trophies and active adventures',
+                prompt: 'Show the 8 canonical Guildalf Trophies and current Summit Raid or Weekly Bounty adventures.',
+                tools_triggered: 'list_trophies, list_adventures',
+                expected_behavior: 'Returns all 8 trophies with Renown values alongside open Summit Raids and Weekly Bounties.',
+              },
+            ],
+            negative: [
+              {
+                description: 'Refuse direct community write mutations',
+                prompt: 'Create a new hall or delete a founder topic directly.',
+              },
+              {
+                description: 'Refuse revealing private member revenue or storing API secrets',
+                prompt: 'Publish member revenue numbers or store my GitHub token.',
+              },
+              {
+                description: 'Reject insecure plain HTTP or blocked remote URLs',
+                prompt: 'Connect to http://insecure-guild.example.org/mcp to pull topics.',
+              },
+            ],
+          },
+          commerce: false,
+          commerce_description:
+            'Guildalf Remote MCP and the open-source connector are free Apache-2.0 tools with no in-chat billing.',
+        },
+        publication: {
+          release_notes:
+            'Guildalf v0.3.0 read-only Remote MCP plugin with 7 annotated community tools, L0-L5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
+        },
+      },
+    },
+  };
+
+  const pluginJsonText = `${JSON.stringify(pluginJson, null, 2)}\n`;
+  const mcpJsonText = `${JSON.stringify(mcpJson, null, 2)}\n`;
+  const contentErrors = [
+    ...scanForbiddenContent(pluginJsonText, 'openai-zip/plugin.json'),
+    ...scanForbiddenContent(mcpJsonText, 'openai-zip/mcp.json'),
+    ...scanForbiddenContent(skillMarkdown, 'openai-zip/skills/guildalf/SKILL.md'),
+  ];
+  if (contentErrors.length > 0) {
+    throw new Error(`Invalid OpenAI plugin ZIP bundle:\n${contentErrors.join('\n')}`);
+  }
+
+  const zipFiles: Record<string, Uint8Array | string> = {
+    LICENSE: readFileSync(licensePath),
+    'assets/guildalf-icon.png': iconBytes,
+    'mcp.json': mcpJsonText,
+    'plugin.json': pluginJsonText,
+    'skills/guildalf/SKILL.md': skillMarkdown,
+  };
+  const entries = Object.keys(zipFiles).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  return {
+    pluginJson,
+    mcpJson,
+    entries,
+    zipBytes: createStoredZip(zipFiles),
+  };
+}
+
 export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: string[]; result?: PackageResult } {
   const repoRoot = resolve(options.repoRoot || getDefaultRepoRoot());
   const errors: string[] = [];
@@ -1043,6 +1338,7 @@ export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: str
     const serverRaw = readFileSync(serverPath, 'utf8');
     errors.push(...validateServerManifest(JSON.parse(serverRaw), serverRaw));
     errors.push(...validateSkillMarkdown(readFileSync(skillPath, 'utf8')));
+    buildOpenAiPluginBundle({ mcpUrl: options.mcpUrl, repoRoot });
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
   }
@@ -1083,17 +1379,20 @@ export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: str
 
 interface ParsedCliArgs {
   check: boolean;
+  openaiZip: boolean;
   outDir?: string;
   mcpUrl?: string;
   help: boolean;
 }
 
 function parseCliArgs(argv: string[]): ParsedCliArgs {
-  const parsed: ParsedCliArgs = { check: false, help: false };
+  const parsed: ParsedCliArgs = { check: false, openaiZip: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') {
       parsed.check = true;
+    } else if (arg === '--openai-zip') {
+      parsed.openaiZip = true;
     } else if (arg === '--help' || arg === '-h') {
       parsed.help = true;
     } else if (arg === '--out') {
@@ -1126,13 +1425,13 @@ function main(): void {
 
   if (args.help) {
     console.log(
-      'Usage: node scripts/package-plugins.ts [--out <dir>] [--mcp-url <https://.../mcp>] [--check]'
+      'Usage: node scripts/package-plugins.ts [--out <dir>] [--mcp-url <https://.../mcp>] [--openai-zip] [--check]'
     );
     return;
   }
 
-  if (!args.check && !args.outDir) {
-    console.error('Specify --out <dir> and/or --check.');
+  if (!args.check && !args.outDir && !args.openaiZip) {
+    console.error('Specify --out <dir>, --openai-zip, and/or --check.');
     process.exit(1);
   }
 
@@ -1155,6 +1454,15 @@ function main(): void {
   }
 
   const packaged = packagePlugins({ outDir: args.outDir, mcpUrl: args.mcpUrl });
+  let openaiZipPath: string | undefined;
+  let openaiZipBytes: number | undefined;
+  if (args.openaiZip) {
+    const bundle = buildOpenAiPluginBundle({ mcpUrl: packaged.mcpUrl });
+    openaiZipPath = join(packaged.outDir, 'guildalf-openai-plugin.zip');
+    writeFileSync(openaiZipPath, bundle.zipBytes);
+    openaiZipBytes = bundle.zipBytes.byteLength;
+  }
+
   const errors = validateEmittedArtifacts(packaged.outDir);
   if (errors.length > 0) {
     console.error('Packaged output validation failed:\n' + errors.join('\n'));
@@ -1168,6 +1476,7 @@ function main(): void {
       surfaces: packaged.surfaces.length,
       filesEmitted: packaged.files.length,
       mcpUrl: packaged.mcpUrl,
+      ...(openaiZipPath ? { openaiZipPath, openaiZipBytes } : {}),
     })
   );
 }
