@@ -441,3 +441,104 @@ test('Demo mode HUD renders Demo Sign-In when GITHUB_CLIENT_ID is absent and DEM
     sqlite.close();
   }
 });
+
+test('Review fixes: POST /tiers/profile security, step=any, HUD tier preview, guest query preservation, and segmentSparks', async () => {
+  const { sqlite, env } = createFullD1Harness();
+  try {
+    // 1. Guest HUD toggle preserves active search and leaderboard query params.
+    const guestSearch = await handleRequest(new Request(`${ORIGIN}/search?q=photon`), env);
+    const guestSearchHtml = await guestSearch.text();
+    assert.match(guestSearchHtml, /href="\/search\?q=photon&amp;hud=off"/);
+
+    const guestLb = await handleRequest(
+      new Request(`${ORIGIN}/leaderboard?segment=mentors&window=90`),
+      env
+    );
+    const guestLbHtml = await guestLb.text();
+    assert.match(guestLbHtml, /href="\/leaderboard\?segment=mentors&amp;window=90&amp;hud=off"/);
+
+    // 2. Signed-in member sees L5 preview on /tiers?level=L5&track=revenue_led and step="any" POST form.
+    const cookie = await seedMemberSession(sqlite, 'mentor-ui', 'Mentor Builder', {
+      tier: 'L3',
+      track: 'capital_led',
+      region: 'photon-mountain',
+      privateUsd: 2_000_000,
+    });
+    const tiersRes = await handleRequest(
+      new Request(`${ORIGIN}/tiers?level=L5&track=revenue_led`, { headers: { cookie } }),
+      env
+    );
+    const tiersHtml = await tiersRes.text();
+    assertStrictHtmlSecurityAndSeo(tiersHtml, tiersRes, '/tiers?level=L5&track=revenue_led');
+    assert.match(tiersHtml, /id="hud-tier">L5 14er</);
+    assert.match(tiersHtml, /id="hud-track">Revenue-Led Track</);
+    assert.match(tiersHtml, /<form method="post" action="\/tiers\/profile" data-js-form="update-profile">/);
+    assert.match(tiersHtml, /step="any"/);
+
+    // 3. POST /tiers/profile rejects partial financial calibration and accepts paired calibration via POST body.
+    const partialRes = await handleRequest(
+      new Request(`${ORIGIN}/tiers/profile`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: ORIGIN,
+          cookie,
+        },
+        body: new URLSearchParams({
+          display_name: 'Mentor Builder',
+          home_region: 'photon-mountain',
+          annual_revenue_usd: '10500',
+          total_capital_usd: '',
+        }).toString(),
+      }),
+      env
+    );
+    assert.equal(partialRes.status, 400);
+
+    const postProfileRes = await handleRequest(
+      new Request(`${ORIGIN}/tiers/profile`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          origin: ORIGIN,
+          cookie,
+        },
+        body: new URLSearchParams({
+          display_name: 'Mentor Builder Updated',
+          home_region: 'space-peak',
+          annual_revenue_usd: '10500',
+          total_capital_usd: '0',
+        }).toString(),
+      }),
+      env
+    );
+    assert.equal(postProfileRes.status, 303);
+    assert.equal(postProfileRes.headers.get('location'), '/tiers');
+    const row = sqlite
+      .prepare('SELECT tier_code, track, private_metric_usd, home_region FROM members WHERE handle = ?')
+      .get('mentor-ui') as { tier_code: string; track: string; private_metric_usd: number; home_region: string };
+    assert.equal(row.tier_code, 'L1');
+    assert.equal(row.track, 'revenue_led');
+    assert.equal(row.private_metric_usd, 10_500);
+    assert.equal(row.home_region, 'space-peak');
+
+    // 4. Mentors leaderboard displays segmentSparks alongside all-activity windowSparks.
+    sqlite
+      .prepare(
+        `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+         VALUES (?, 'accepted_solution', 15, 'space-peak', 'topic:901'),
+                (?, 'merged_oss_pr', 25, 'space-peak', 'repo/pr#901')`
+      )
+      .run('mentor-ui', 'mentor-ui');
+
+    const mentorLb = await handleRequest(
+      new Request(`${ORIGIN}/leaderboard?segment=mentors&window=30`, { headers: { cookie } }),
+      env
+    );
+    const mentorLbHtml = await mentorLb.text();
+    assert.match(mentorLbHtml, /Mentor Sparks \(30d\)/);
+    assert.match(mentorLbHtml, /<td><strong>15<\/strong><\/td>\s*<td>40<\/td>/);
+  } finally {
+    sqlite.close();
+  }
+});

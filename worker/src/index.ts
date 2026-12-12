@@ -991,7 +991,44 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       });
     }
 
+    if (url.pathname === '/tiers/profile') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const bodyResult = await readBoundedText(request);
+      if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
+      const formParams = new URLSearchParams(bodyResult.text);
+      const payload: Record<string, unknown> = {};
+      const displayNameRaw = formParams.get('display_name');
+      if (displayNameRaw !== null) payload.display_name = displayNameRaw;
+      const regionRaw = formParams.get('home_region');
+      if (regionRaw !== null) payload.home_region = regionRaw;
+      const revRaw = (formParams.get('annual_revenue_usd') || '').trim();
+      const capRaw = (formParams.get('total_capital_usd') || '').trim();
+      if ((revRaw !== '') !== (capRaw !== '')) {
+        return jsonResponse({ error: 'incomplete_stage_calibration' }, 400);
+      }
+      if (revRaw !== '' && capRaw !== '') {
+        payload.annual_revenue_usd = Number(revRaw);
+        payload.total_capital_usd = Number(capRaw);
+      }
+      payload.hud_hidden = formParams.has('hud_hidden');
+      payload.sparks_opt_out = formParams.has('sparks_opt_out');
+      const validated = buildProfileUpdateInput(payload);
+      if (!validated.ok) return jsonResponse({ error: validated.error }, 400);
+      const updated = await updateMemberProfile(env, auth.member.handle, validated.input);
+      if (!updated) return jsonResponse({ error: 'member_not_found' }, 404);
+      return new Response(null, {
+        status: 303,
+        headers: {
+          location: '/tiers',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
     if (isRead) {
+      const pathWithQuery = `${url.pathname}${url.search}`;
       if (url.pathname === '/' || url.pathname === '') {
         const [ctx, stats, halls, topics] = await Promise.all([
           loadViewerContext(request, env, url),
@@ -1001,7 +1038,16 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         ]);
         const tab = url.searchParams.get('tab') || 'all';
         return htmlResponse(
-          renderHomePage({ tab, hudHidden: ctx.hudHidden, mainSiteUrl, stats, halls, topics, viewer: ctx.viewer }),
+          renderHomePage({
+            tab,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            stats,
+            halls,
+            topics,
+            viewer: ctx.viewer,
+            pathWithQuery,
+          }),
           200,
           ctx.isPrivate
         );
@@ -1027,6 +1073,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
             hudHidden: ctx.hudHidden,
             mainSiteUrl,
             viewer: ctx.viewer,
+            pathWithQuery,
           }),
           200,
           ctx.isPrivate
@@ -1050,6 +1097,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
             hudHidden: ctx.hudHidden,
             mainSiteUrl,
             viewer: ctx.viewer,
+            pathWithQuery,
           }),
           200,
           ctx.isPrivate
@@ -1071,6 +1119,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
             hudHidden: ctx.hudHidden,
             mainSiteUrl,
             viewer: ctx.viewer,
+            pathWithQuery,
           }),
           200,
           ctx.isPrivate
@@ -1109,6 +1158,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
             hudHidden: ctx.hudHidden,
             mainSiteUrl,
             viewer: ctx.viewer,
+            pathWithQuery,
           }),
           200,
           ctx.isPrivate

@@ -137,9 +137,15 @@ export const APP_JS = `'use strict';
 
     document.querySelectorAll('[data-js-action="toggle-hud"]').forEach(function (btn) {
       btn.addEventListener('click', async function (e) {
-        if (!isSignedIn()) return;
-        e.preventDefault();
         var nextHidden = btn.getAttribute('data-hud-next') === 'off';
+        if (!isSignedIn()) {
+          e.preventDefault();
+          var guestUrl = new URL(window.location.href);
+          guestUrl.searchParams.set('hud', nextHidden ? 'off' : 'on');
+          window.location.assign(guestUrl.pathname + guestUrl.search);
+          return;
+        }
+        e.preventDefault();
         btn.setAttribute('aria-busy', 'true');
         try {
           await apiRequest('/api/me', 'POST', { hud_hidden: nextHidden });
@@ -466,7 +472,7 @@ export const APP_JS = `'use strict';
     if (!members || members.length === 0) {
       var emptyTr = makeEl('tr', '');
       var emptyTd = makeEl('td', '', 'No opted-in member scores recorded for this segment and window yet.');
-      emptyTd.setAttribute('colspan', '8');
+      emptyTd.setAttribute('colspan', '9');
       emptyTr.appendChild(emptyTd);
       tbody.appendChild(emptyTr);
       return;
@@ -488,10 +494,13 @@ export const APP_JS = `'use strict';
       tr.appendChild(makeEl('td', '', formatTrackLabel(m.track)));
       tr.appendChild(makeEl('td', '', String(m.homeRegion)));
 
-      var windowTd = makeEl('td', '');
-      windowTd.appendChild(makeEl('strong', '', String(m.windowSparks !== undefined ? m.windowSparks : m.sparks30d)));
-      tr.appendChild(windowTd);
+      var windowVal = m.windowSparks !== undefined ? m.windowSparks : m.sparks30d;
+      var segmentVal = m.segmentSparks !== undefined ? m.segmentSparks : windowVal;
+      var segTd = makeEl('td', '');
+      segTd.appendChild(makeEl('strong', '', String(segmentVal)));
+      tr.appendChild(segTd);
 
+      tr.appendChild(makeEl('td', '', String(windowVal || 0)));
       tr.appendChild(makeEl('td', '', String(m.sparks90d || 0)));
       tr.appendChild(makeEl('td', '', String(m.renown || 0)));
       tbody.appendChild(tr);
@@ -525,8 +534,17 @@ export const APP_JS = `'use strict';
           a.setAttribute('aria-current', Number(a.getAttribute('data-lb-window')) === activeWindow ? 'true' : 'false');
         });
 
+        var segHead = document.getElementById('lb-segment-col');
+        if (segHead) {
+          segHead.textContent =
+            activeSegment === 'mentors'
+              ? 'Mentor Sparks (' + String(activeWindow) + 'd)'
+              : activeSegment === 'builders'
+                ? 'PR Sparks (' + String(activeWindow) + 'd)'
+                : 'Rank Sparks (' + String(activeWindow) + 'd)';
+        }
         var windowHead = document.getElementById('lb-window-col');
-        if (windowHead) windowHead.textContent = String(activeWindow) + 'd Sparks';
+        if (windowHead) windowHead.textContent = 'All ' + String(activeWindow) + 'd';
 
         if (tbody) renderLeaderboardRows(tbody, data.members || []);
         var url = new URL(window.location.href);
@@ -806,20 +824,28 @@ export const APP_JS = `'use strict';
 
       var revEl = form.querySelector('input[name="annual_revenue_usd"]');
       var capEl = form.querySelector('input[name="total_capital_usd"]');
-      if (revEl && revEl.value.trim() !== '') {
+      var hasRev = Boolean(revEl && revEl.value.trim() !== '');
+      var hasCap = Boolean(capEl && capEl.value.trim() !== '');
+      if (hasRev !== hasCap) {
+        setStatus(
+          statusEl,
+          'To recalibrate your L0-L5 stage, enter both revenue and capital (enter 0 if none), or leave both blank.',
+          true
+        );
+        return;
+      }
+      if (hasRev && hasCap) {
         var revNum = Number(revEl.value);
+        var capNum = Number(capEl.value);
         if (!Number.isFinite(revNum) || revNum < 0) {
           setStatus(statusEl, 'Annual revenue must be a non-negative number.', true);
           return;
         }
-        payload.annual_revenue_usd = revNum;
-      }
-      if (capEl && capEl.value.trim() !== '') {
-        var capNum = Number(capEl.value);
         if (!Number.isFinite(capNum) || capNum < 0) {
           setStatus(statusEl, 'Total capital must be a non-negative number.', true);
           return;
         }
+        payload.annual_revenue_usd = revNum;
         payload.total_capital_usd = capNum;
       }
 

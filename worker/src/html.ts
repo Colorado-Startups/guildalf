@@ -384,6 +384,12 @@ function defaultViewer(mainSiteUrl: string): ViewerContext {
   };
 }
 
+function buildHudToggleHref(pathWithQuery: string, hudHidden: boolean): string {
+  const url = new URL(pathWithQuery || '/', 'https://guildalf.local');
+  url.searchParams.set('hud', hudHidden ? 'on' : 'off');
+  return `${url.pathname}${url.search}`;
+}
+
 function renderLayout(options: {
   title: string;
   description: string;
@@ -391,6 +397,7 @@ function renderLayout(options: {
   pathWithQuery: string;
   previewTier?: string;
   previewTrack?: string;
+  overrideHudPreview?: boolean;
   hudHidden?: boolean;
   mainSiteUrl: string;
   viewer?: ViewerContext;
@@ -398,13 +405,20 @@ function renderLayout(options: {
 }): string {
   const viewer = options.viewer ?? defaultViewer(options.mainSiteUrl);
   const member = viewer.member;
-  const tier = member ? getTierByCode(member.tierCode) : getTierByCode(options.previewTier);
-  const trackLabel = formatTrackLabel(member ? member.track : options.previewTrack);
+  const tier =
+    options.overrideHudPreview && options.previewTier
+      ? getTierByCode(options.previewTier)
+      : member
+        ? getTierByCode(member.tierCode)
+        : getTierByCode(options.previewTier);
+  const trackLabel =
+    options.overrideHudPreview && options.previewTrack
+      ? formatTrackLabel(options.previewTrack)
+      : formatTrackLabel(member ? member.track : options.previewTrack);
   const regionName = getRegionLabel(member ? member.homeRegion : 'photon-mountain');
   const sparks30d = member ? member.sparks30d : 0;
 
-  const baseCleanPath = options.pathWithQuery.split('?')[0] || '/';
-  const hudToggleHref = options.hudHidden ? `${baseCleanPath}?hud=on` : `${baseCleanPath}?hud=off`;
+  const hudToggleHref = buildHudToggleHref(options.pathWithQuery, Boolean(options.hudHidden));
   const authState = member ? 'signed-in' : 'guest';
   const shieldLabel = viewer.graceShieldAvailable ? 'Grace Shield: Ready' : 'Grace Shield: Used';
 
@@ -493,6 +507,7 @@ export function renderHomePage(input: {
   halls: readonly HallSummary[];
   topics: readonly TopicSummary[];
   viewer?: ViewerContext;
+  pathWithQuery?: string;
 }): string {
   const activeTab = ['all', 'level', 'region', 'guild'].includes(input.tab) ? input.tab : 'all';
 
@@ -577,7 +592,7 @@ export function renderHomePage(input: {
     description:
       'Join Colorado founders across L0-L5 stages and six Colorado regions with private financial metrics, 30-day Sparks Karma, and Streamable HTTP MCP.',
     activeNav: 'home',
-    pathWithQuery: '/',
+    pathWithQuery: input.pathWithQuery || (activeTab === 'all' ? '/' : `/?tab=${encodeURIComponent(activeTab)}`),
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer: input.viewer,
@@ -834,6 +849,7 @@ export function renderTiersPage(input: {
   hudHidden: boolean;
   mainSiteUrl: string;
   viewer?: ViewerContext;
+  pathWithQuery?: string;
 }): string {
   const viewer = input.viewer ?? defaultViewer(input.mainSiteUrl);
   const tier = getTierByCode(input.selectedTier);
@@ -863,8 +879,8 @@ export function renderTiersPage(input: {
   const profileCard = viewer.member
     ? `<section id="profile" class="card">
         <h2>Your Guild Profile and Private Stage Calibration</h2>
-        <p>Private revenue and funding metrics compute your L0-L5 crest on the server and remain strictly excluded from all public views, APIs, and MCP responses.</p>
-        <form data-js-form="update-profile">
+        <p>Private revenue and funding metrics compute your L0-L5 crest on the server and remain strictly excluded from all public views, APIs, and MCP responses. To recalibrate your stage, enter both revenue and capital (enter 0 if none), or leave both blank to update only name, region, or toggles.</p>
+        <form method="post" action="/tiers/profile" data-js-form="update-profile">
           <div class="field">
             <label for="profile-display-name">Public Display Name</label>
             <input id="profile-display-name" name="display_name" type="text" maxlength="80" value="${esc(viewer.member.displayName)}" required />
@@ -876,11 +892,11 @@ export function renderTiersPage(input: {
           <div class="inline-form">
             <div class="field">
               <label for="profile-revenue">Annual Customer Revenue (USD, private server-only)</label>
-              <input id="profile-revenue" name="annual_revenue_usd" type="number" min="0" step="1000" placeholder="Optional private figure" />
+              <input id="profile-revenue" name="annual_revenue_usd" type="number" min="0" step="any" placeholder="Optional private figure" />
             </div>
             <div class="field">
               <label for="profile-capital">Total Capital Raised (USD, private server-only)</label>
-              <input id="profile-capital" name="total_capital_usd" type="number" min="0" step="1000" placeholder="Optional private figure" />
+              <input id="profile-capital" name="total_capital_usd" type="number" min="0" step="any" placeholder="Optional private figure" />
             </div>
           </div>
           <div class="check-row">
@@ -926,9 +942,10 @@ export function renderTiersPage(input: {
     description:
       'Explore Decision 131 L0 Trailhead through L5 14er founder progression tiers, dual tracks, and private dollar guarantees.',
     activeNav: 'tiers',
-    pathWithQuery: '/tiers',
+    pathWithQuery: input.pathWithQuery || `/tiers?level=${encodeURIComponent(tier.code)}&track=${encodeURIComponent(track)}`,
     previewTier: tier.code,
     previewTrack: track,
+    overrideHudPreview: true,
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer,
@@ -943,9 +960,16 @@ export function renderLeaderboardPage(input: {
   hudHidden: boolean;
   mainSiteUrl: string;
   viewer?: ViewerContext;
+  pathWithQuery?: string;
 }): string {
   const segment = input.segment || 'overall';
   const windowDays = input.windowDays || 30;
+  const rankScoreHeader =
+    segment === 'mentors'
+      ? `Mentor Sparks (${windowDays}d)`
+      : segment === 'builders'
+        ? `PR Sparks (${windowDays}d)`
+        : `Rank Sparks (${windowDays}d)`;
 
   const segmentTabs: Array<{ id: string; label: string }> = [
     { id: 'overall', label: 'Overall' },
@@ -971,18 +995,20 @@ export function renderLeaderboardPage(input: {
 
   const rowsHtml =
     input.members.length === 0
-      ? `<tr><td colspan="8">No opted-in founder scores recorded for this segment and window yet. Complete Quest Board answers, regional events, or merged PRs to earn Sparks.</td></tr>`
+      ? `<tr><td colspan="9">No opted-in founder scores recorded for this segment and window yet. Complete Quest Board answers, regional events, or merged PRs to earn Sparks.</td></tr>`
       : input.members
           .map((m, idx) => {
             const renown = 'renown' in m ? m.renown : 0;
             const winSparks = 'windowSparks' in m ? m.windowSparks : m.sparks30d;
+            const segSparks = 'segmentSparks' in m ? m.segmentSparks : winSparks;
             return `<tr>
               <td>#${idx + 1}</td>
               <td>${esc(m.displayName)}${m.isAiAgent ? ' <span class="pill pill--ai">AI Agent</span>' : ''}</td>
               <td>${esc(m.tierCode)} ${esc(m.tierName)}</td>
               <td>${esc(formatTrackLabel(m.track))}</td>
               <td>${esc(m.homeRegion)}</td>
-              <td><strong>${winSparks}</strong></td>
+              <td><strong>${segSparks}</strong></td>
+              <td>${winSparks}</td>
               <td>${m.sparks90d}</td>
               <td>${renown}</td>
             </tr>`;
@@ -1009,7 +1035,8 @@ export function renderLeaderboardPage(input: {
               <th>Tier</th>
               <th>Track</th>
               <th>Region</th>
-              <th id="lb-window-col">${windowDays}d Sparks</th>
+              <th id="lb-segment-col">${esc(rankScoreHeader)}</th>
+              <th id="lb-window-col">All ${windowDays}d</th>
               <th>90d Sparks</th>
               <th>Renown</th>
             </tr>
@@ -1039,7 +1066,7 @@ export function renderLeaderboardPage(input: {
     description:
       'View segmented 30-day and 90-day Sparks Karma standings across newcomers, mentors, OSS builders, and six Colorado regions.',
     activeNav: 'leaderboard',
-    pathWithQuery: '/leaderboard',
+    pathWithQuery: input.pathWithQuery || `/leaderboard?segment=${encodeURIComponent(segment)}&window=${windowDays}`,
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer: input.viewer,
@@ -1071,6 +1098,7 @@ export function renderTrophiesPage(input: {
   hudHidden: boolean;
   mainSiteUrl: string;
   viewer?: ViewerContext;
+  pathWithQuery?: string;
 }): string {
   const viewer = input.viewer ?? defaultViewer(input.mainSiteUrl);
   const earnedMap = new Map(input.earnedBadges.map((b) => [b.slug, b]));
@@ -1130,7 +1158,7 @@ export function renderTrophiesPage(input: {
     description:
       'Inspect the 8 canonical Guildalf trophies, permanent Renown scores, and weekly Streak Forger Grace Shield status.',
     activeNav: 'trophies',
-    pathWithQuery: '/trophies',
+    pathWithQuery: input.pathWithQuery || '/trophies',
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer,
@@ -1231,6 +1259,7 @@ export function renderSearchPage(input: {
   hudHidden: boolean;
   mainSiteUrl: string;
   viewer?: ViewerContext;
+  pathWithQuery?: string;
 }): string {
   const resultContent =
     input.results.length === 0
@@ -1276,7 +1305,7 @@ export function renderSearchPage(input: {
     title: 'Search Guild Threads',
     description: 'Search Colorado Startups Guildalf discussions across stage halls and regional hubs with FTS5 full-text indexing.',
     activeNav: 'search',
-    pathWithQuery: '/search',
+    pathWithQuery: input.pathWithQuery || (input.query ? `/search?q=${encodeURIComponent(input.query)}` : '/search'),
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer: input.viewer,
