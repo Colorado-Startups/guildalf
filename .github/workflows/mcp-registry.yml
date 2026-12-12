@@ -1,0 +1,80 @@
+name: mcp-registry
+
+# Lists Colorado-Startups/guildalf in the Official MCP Registry (registry.modelcontextprotocol.io)
+# from server.json using keyless GitHub Actions OIDC authentication. Bump server.json "version"
+# before modifying metadata once a version is published.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "server.json"
+
+permissions: {}
+
+concurrency:
+  group: mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: mcp-registry
+    runs-on: ubuntu-latest
+    environment: mcp-registry
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Release published 2026-11-27 (>= 14 days old); bump deliberately after release inspection.
+      MCP_PUBLISHER_VERSION: v1.8.21
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Check if server.json version is already published
+        id: registry
+        run: |
+          set -euo pipefail
+          ver=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("server.json", "utf8")).version)')
+          name=$(node -e 'process.stdout.write(encodeURIComponent(JSON.parse(require("fs").readFileSync("server.json", "utf8")).name))')
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "https://registry.modelcontextprotocol.io/v0.1/servers/${name}/versions/${ver}")
+          if [ "$code" = "200" ]; then
+            echo "::notice::io.github.Colorado-Startups/guildalf@${ver} already exists in Official MCP Registry; bump server.json version to publish metadata changes."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in with GitHub OIDC
+        if: github.ref == 'refs/heads/main' && steps.registry.outputs.exists != 'true'
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to the MCP Registry
+        if: github.ref == 'refs/heads/main' && steps.registry.outputs.exists != 'true'
+        run: ./mcp-publisher publish
