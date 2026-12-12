@@ -489,3 +489,44 @@ test('POST /cdn-cgi/rum returns 204 with empty body and GET returns 405', async 
   assert.equal(getRes.status, 405);
   assert.equal(getRes.headers.get('allow'), 'POST');
 });
+
+test('worker/wrangler.demo.jsonc configures public Demo Mode sandbox with zero secrets or real UUIDs', async () => {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const rawJsonc = readFileSync(resolve(__dirname, '../wrangler.demo.jsonc'), 'utf8');
+  assert.equal(/\baccount_id\b/i.test(rawJsonc), false, 'wrangler.demo.jsonc must not contain account_id');
+  assert.equal(
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(rawJsonc),
+    false,
+    'wrangler.demo.jsonc must use placeholder D1 ID, never a real UUID'
+  );
+  assert.equal(/\b[0-9a-f]{32}\b/i.test(rawJsonc), false, 'wrangler.demo.jsonc must not contain 32-hex IDs or tokens');
+
+  const stripped = rawJsonc.replace(
+    /("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (_m, str: string | undefined) => str ?? ''
+  );
+  const cfg = JSON.parse(stripped) as {
+    name: string;
+    d1_databases: Array<{ binding: string; database_name: string; database_id: string }>;
+    vars: Record<string, string>;
+  };
+
+  assert.equal(cfg.name, 'guildalf-demo');
+  assert.equal(cfg.d1_databases[0].binding, 'DB');
+  assert.equal(cfg.d1_databases[0].database_name, 'guildalf-demo-db');
+  assert.equal(cfg.d1_databases[0].database_id, 'YOUR_DEMO_D1_DATABASE_ID');
+  assert.equal(cfg.vars.DEMO_MODE, 'true');
+  assert.equal(cfg.vars.COMMUNITY_NAME, 'Guildalf Open Demo');
+  assert.equal(cfg.vars.SITE_URL, 'https://guildalf-demo.coloradostartups.workers.dev');
+  assert.equal(cfg.vars.MAIN_SITE_URL, 'https://guildalf-demo.coloradostartups.workers.dev');
+  assert.equal(Object.hasOwn(cfg.vars, 'GITHUB_CLIENT_ID'), false);
+
+  const demoHome = await handleRequest(
+    new Request('https://guildalf-demo.coloradostartups.workers.dev/'),
+    cfg.vars as unknown as WorkerEnv
+  );
+  assert.equal(demoHome.status, 200);
+  const demoHtml = await demoHome.text();
+  assert.match(demoHtml, /Guildalf Open Demo/);
+  assert.match(demoHtml, /Demo Sign-In/);
+});

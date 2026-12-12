@@ -5,7 +5,11 @@
 
 Open-source gamified founder community platform running 100% inside **three ecosystems** (`GitHub + Cloudflare + AI Desktop MCP`). Built for Colorado Startups with zero external VPS servers, zero third-party database accounts, and `$0` Free Tier deployability on Cloudflare Workers, D1, R2, and Email Routing.
 
-Live community instance: [`https://community.coloradostartups.org`](https://community.coloradostartups.org)
+| Instance | URL | Notes |
+| --- | --- | --- |
+| Live community instance | [`https://community.coloradostartups.org`](https://community.coloradostartups.org) | Production Colorado Startups community |
+| Live public OSS demo | [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev) | Open sandbox with `Demo Sign-In` (`DEMO_MODE=true`) and `/mcp` |
+| Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Apache-2.0 `.AppImage` + `.deb` via [GitHub Releases](https://github.com/Colorado-Startups/guildalf/releases) |
 
 ## Architecture
 
@@ -31,6 +35,8 @@ flowchart LR
 | Brand Navy Web App UI | [`worker/src/html.ts`](worker/src/html.ts) | Interactive SSR views + external [`static-app.ts`](worker/src/static-app.ts) (`/app.js`), [`keeper-asset.ts`](worker/src/keeper-asset.ts) portrait & favicons, Character HUD, Trophies, Quests, FTS5 Search, and strict `script-src 'self'` CSP | Apache-2.0 |
 | Optional Discourse bridge | [`worker/src/discourse-bridge.ts`](worker/src/discourse-bridge.ts) | HMAC-SHA256 Discourse Adventure webhook Karma sync for the optional [`discourse/`](discourse/LICENSE-SCOPE.md) plugin | Apache-2.0 / GPL-2.0 (`discourse/`) |
 | Edge router & webhooks | [`worker/src/index.ts`](worker/src/index.ts) | HTML routes, JSON APIs, GitHub merged-PR webhook (`+25` Sparks), and Events check-in webhook (`+20` Sparks) | Apache-2.0 |
+| Public demo sandbox config | [`worker/wrangler.demo.jsonc`](worker/wrangler.demo.jsonc) | Sandbox Worker config (`guildalf-demo`, `DEMO_MODE=true`, `guildalf-demo-db` placeholder) with zero committed secrets | Apache-2.0 |
+| Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Tauri 2 shell (`ubuntu-22.04` `.AppImage` & `.deb`), OS Keyring write-only secrets, Wax Seal approvals, 13-surface MCP ZIP | Apache-2.0 |
 
 ## Founder Tiers and Privacy
 
@@ -75,6 +81,32 @@ npx wrangler secret put GITHUB_WEBHOOK_SECRET
 npx wrangler secret put EVENTS_WEBHOOK_SECRET
 npx wrangler deploy
 ```
+
+### Live Public Demo Sandbox (`worker/wrangler.demo.jsonc`)
+
+Deploy the public `DEMO_MODE` sandbox (`https://guildalf-demo.coloradostartups.workers.dev`) using [`worker/wrangler.demo.jsonc`](worker/wrangler.demo.jsonc) with `GITHUB_CLIENT_ID` unset so visitors can sign in with `Demo Sign-In`:
+
+```bash
+cd worker
+# Replace YOUR_DEMO_D1_DATABASE_ID locally after creating guildalf-demo-db (never commit real UUIDs)
+npx wrangler d1 migrations apply guildalf-demo-db --config wrangler.demo.jsonc --remote
+npx wrangler secret put SESSION_SECRET --config wrangler.demo.jsonc
+npx wrangler deploy --config wrangler.demo.jsonc
+```
+
+### Free Linux Desktop (`AppImage` and `.deb`)
+
+1. Download the `.AppImage`, `.deb`, and `SHA256SUMS` from [GitHub Releases](https://github.com/Colorado-Startups/guildalf/releases) (built on `ubuntu-22.04` with `NO_STRIP: true` by [`.github/workflows/linux-release.yml`](.github/workflows/linux-release.yml) on `linux-v*` tags or `workflow_dispatch`).
+2. Verify checksums and launch:
+
+```bash
+sha256sum -c SHA256SUMS
+chmod +x Guildalf-Desktop_*.AppImage && ./Guildalf-Desktop_*.AppImage
+# Or on Debian / Ubuntu:
+sudo apt install ./guildalf-desktop_*.deb
+```
+
+See [`desktop-linux/README.md`](desktop-linux/README.md) for source build instructions and `gh release create` notes.
 
 ## Contributing and AI Disclosure
 

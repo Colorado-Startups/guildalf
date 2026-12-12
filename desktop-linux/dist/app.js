@@ -154,6 +154,20 @@ export function resolveQ3CompletionInputs(raw
   };
 }
 
+export function shouldHydrateMcpFromKeyring(options   
+                       
+                        
+                        
+                         
+ )          {
+  if (!options.hydrateUrls || options.mcpUrlEdited) {
+    return false;
+  }
+  const current = options.currentMcpUrl.trim();
+  const hydrated = options.hydratedMcpUrl.trim();
+  return current === hydrated && hydrated === DEFAULT_MCP_URL;
+}
+
 export function resolveHydratedMcpUrl(state            , keyringWorkerUrl                )         {
   const q5Url = typeof state.completed.Q5?.summary?.mcpUrl === 'string' ? state.completed.Q5.summary.mcpUrl.trim() : '';
   if (q5Url && isValidMcpEndpoint(q5Url)) {
@@ -223,6 +237,10 @@ export function initApp()       {
   let pendingDeviceCode = '';
   let pollTimer                = null;
   let lastLogMessage = 'Ready. Free Apache-2.0 Linux desktop bridge initialized.';
+  let mcpUrlEdited = false;
+  let workerUrlEdited = false;
+  let repoUrlEdited = false;
+  let hydratedMcpUrl = DEFAULT_MCP_URL;
 
   const logOut = byId                ('activityLog');
   const setStatus = (msg        ) => {
@@ -319,6 +337,7 @@ export function initApp()       {
     }
 
     const resolvedMcp = resolveHydratedMcpUrl(state);
+    hydratedMcpUrl = resolvedMcp;
     setInputVal('mcpUrlInput', resolvedMcp);
     if (resolvedMcp.startsWith('https://') && inputVal('mcpModeSelect') === 'local_preview' && (state.deployedMcpUrl || q3?.workerUrl)) {
       setInputVal('mcpModeSelect', 'remote_https');
@@ -363,7 +382,7 @@ export function initApp()       {
     }
   };
 
-  const refreshKeyringIndicators = async () => {
+  const refreshKeyringIndicators = async (hydrateUrls = false) => {
     const tauri = getTauri();
     if (!tauri) {
       byId('runtimeChip').textContent = 'Browser Preview (No Tauri IPC)';
@@ -375,15 +394,30 @@ export function initApp()       {
 
     byId('runtimeChip').textContent = 'Tauri 2 Linux Bridge Active';
     try {
-      const workerUrl = await tauri.invoke               ('secret_get', { name: 'cf-worker-url' });
-      if (workerUrl) {
-        setInputVal('workerUrlOut', workerUrl);
-        setInputVal('mcpUrlInput', resolveHydratedMcpUrl(state, workerUrl));
-        updateBundlePreview();
-      }
-      const repoUrl = await tauri.invoke               ('secret_get', { name: 'gh-repo-url' });
-      if (repoUrl) {
-        setInputVal('repoUrlOut', repoUrl);
+      if (hydrateUrls) {
+        const workerUrl = await tauri.invoke               ('secret_get', { name: 'cf-worker-url' });
+        if (workerUrl) {
+          if (!workerUrlEdited && !inputVal('workerUrlOut')) {
+            setInputVal('workerUrlOut', workerUrl);
+          }
+          if (
+            shouldHydrateMcpFromKeyring({
+              hydrateUrls,
+              mcpUrlEdited,
+              currentMcpUrl: inputVal('mcpUrlInput'),
+              hydratedMcpUrl,
+            })
+          ) {
+            const nextMcpUrl = resolveHydratedMcpUrl(state, workerUrl);
+            hydratedMcpUrl = nextMcpUrl;
+            setInputVal('mcpUrlInput', nextMcpUrl);
+            updateBundlePreview();
+          }
+        }
+        const repoUrl = await tauri.invoke               ('secret_get', { name: 'gh-repo-url' });
+        if (repoUrl && !repoUrlEdited && !inputVal('repoUrlOut')) {
+          setInputVal('repoUrlOut', repoUrl);
+        }
       }
       for (const secretName of WRITE_ONLY_SECRETS) {
         const present = await tauri.invoke         ('secret_has', { name: secretName });
@@ -407,7 +441,7 @@ export function initApp()       {
     }
     await tauri.invoke('secret_set', { name, value: val });
     setInputVal(fieldId, '');
-    await refreshKeyringIndicators();
+    await refreshKeyringIndicators(false);
     setStatus(`Saved ${name} inside Linux OS Keyring (write-only; never echoed back over IPC).`);
   };
 
@@ -415,7 +449,7 @@ export function initApp()       {
     const tauri = getTauri();
     if (!tauri) return;
     await tauri.invoke('secret_delete', { name });
-    await refreshKeyringIndicators();
+    await refreshKeyringIndicators(false);
     setStatus(`Removed ${name} from OS Keyring.`);
   };
 
@@ -486,9 +520,13 @@ export function initApp()       {
   byId('mcpModeSelect').addEventListener('change', () => {
     const mode = inputVal('mcpModeSelect')           ;
     if (mode === 'local_preview' && !inputVal('mcpUrlInput').startsWith('http://127.0.0.1')) {
+      mcpUrlEdited = true;
       setInputVal('mcpUrlInput', 'http://127.0.0.1:8787/mcp');
+      updateBundlePreview();
     } else if (mode === 'remote_https' && inputVal('mcpUrlInput').startsWith('http://127.0.0.1')) {
+      mcpUrlEdited = true;
       setInputVal('mcpUrlInput', inputVal('workerUrlOut') ? `${inputVal('workerUrlOut')}/mcp` : DEFAULT_MCP_URL);
+      updateBundlePreview();
     }
   });
 
@@ -723,6 +761,7 @@ export function initApp()       {
       setInputVal('workerUrlOut', res.workerUrl);
       setInputVal('d1IdInput', res.d1DatabaseId);
       const deployedMcpUrl = `${res.workerUrl.replace(/\/+$/, '')}/mcp`;
+      hydratedMcpUrl = deployedMcpUrl;
       setInputVal('mcpModeSelect', 'remote_https');
       setInputVal('mcpUrlInput', deployedMcpUrl);
       state = { ...state, deployedMcpUrl };
@@ -764,6 +803,7 @@ export function initApp()       {
       const nextState = q1IsCustomLiveHost ? state : { ...state, deployedMcpUrl };
       state = completeQuest(nextState, 'Q3', q3Inputs);
       if (!q1IsCustomLiveHost) {
+        hydratedMcpUrl = deployedMcpUrl;
         setInputVal('mcpModeSelect', 'remote_https');
         setInputVal('mcpUrlInput', deployedMcpUrl);
       }
@@ -813,7 +853,22 @@ export function initApp()       {
     }
   });
 
-  for (const fieldId of ['mcpUrlInput', 'scriptNameInput', 'd1NameInput', 'forumModeSelect']) {
+  byId('mcpUrlInput').addEventListener('input', () => {
+    mcpUrlEdited = true;
+    updateBundlePreview();
+  });
+  byId('mcpUrlInput').addEventListener('change', () => {
+    mcpUrlEdited = true;
+    updateBundlePreview();
+  });
+  byId('workerUrlOut').addEventListener('input', () => {
+    workerUrlEdited = true;
+  });
+  byId('repoUrlOut').addEventListener('input', () => {
+    repoUrlEdited = true;
+  });
+
+  for (const fieldId of ['scriptNameInput', 'd1NameInput', 'forumModeSelect']) {
     byId(fieldId).addEventListener('change', updateBundlePreview);
   }
 
@@ -826,7 +881,7 @@ export function initApp()       {
   });
 
   renderProgress();
-  void refreshKeyringIndicators();
+  void refreshKeyringIndicators(true);
   setStatus(lastLogMessage);
 }
 
