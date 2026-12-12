@@ -1,0 +1,32 @@
+[package]
+name = "guildalf-desktop"
+version = "1.0.0"
+description = "Guildalf Desktop: open-source Linux Tauri shell to launch 3-ecosystem Cloudflare communities paired with 13 AI desktop surfaces via /mcp."
+authors = ["Colorado Startups"]
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "guildalf_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", features = ["tray-icon"] }
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-notification = "2.8.1"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+keyring = "4.2.0"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+base64 = "0.23"
+getrandom = "0.3"
+url = "2"
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros", "rt"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "form", "json"] }
+serde_json = "1"

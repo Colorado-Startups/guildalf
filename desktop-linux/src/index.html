@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Guildalf Desktop (Linux Open Source)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <p class="eyebrow">Apache-2.0 Open Source &middot; 3 Ecosystems (GitHub + Cloudflare + MCP)</p>
+        <h1>Guildalf Desktop</h1>
+      </div>
+      <div class="hud-cluster">
+        <span id="runtimeChip" class="chip">Initializing...</span>
+        <span id="xpBadge" class="chip gold">L0 Trailhead (0 / 800 XP)</span>
+        <span id="progressPct" class="chip">0% (0/5 Quests)</span>
+      </div>
+    </div>
+    <div class="progress-wrap">
+      <progress id="xpBar" max="800" value="0"></progress>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="card meta-card">
+      <div class="row-grid">
+        <label class="field">
+          <span>Community Name</span>
+          <input id="communityName" type="text" value="Colorado Founders" />
+        </label>
+        <label class="field">
+          <span>Live Worker URL (from OS Keyring)</span>
+          <input id="workerUrlOut" type="url" placeholder="https://my-guild.workers.dev" />
+        </label>
+        <label class="field">
+          <span>GitHub Guild Vault URL (from OS Keyring)</span>
+          <input id="repoUrlOut" type="url" placeholder="https://github.com/org/my-guild" />
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" id="resetProgressBtn" class="btn">Reset Quest XP</button>
+      </div>
+    </section>
+
+    <section class="card" data-quest="Q1">
+      <div class="quest-head">
+        <div>
+          <p class="quest-kicker">Quest 1 &middot; 1 min</p>
+          <h2>Awaken Your AI Companion First</h2>
+        </div>
+        <span id="badge-Q1" class="badge">Ready (+150 XP)</span>
+      </div>
+      <div class="row-grid">
+        <label class="field">
+          <span>MCP Mode</span>
+          <select id="mcpModeSelect">
+            <option value="remote_https">Remote HTTPS Worker (/mcp)</option>
+            <option value="local_preview">Local Preview (127.0.0.1:8787/mcp)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>MCP Endpoint URL</span>
+          <input id="mcpUrlInput" type="url" value="https://community.coloradostartups.org/mcp" />
+        </label>
+      </div>
+      <p class="muted">13 Verified AI Desktop Surfaces (checked surfaces included in Q1 summary; all 13 bundled into ZIP):</p>
+      <div id="surfaceGrid" class="check-grid"></div>
+      <div class="actions">
+        <button type="button" id="exportZipQ1Btn" class="btn">Export 13-Surface MCP ZIP</button>
+        <button type="button" id="copyMcpBtn" class="btn">Copy /mcp URL</button>
+        <button type="button" id="completeQ1Btn" class="btn primary">Complete Quest 1 (+150 XP)</button>
+      </div>
+    </section>
+
+    <section class="card" data-quest="Q2">
+      <div class="quest-head">
+        <div>
+          <p class="quest-kicker">Quest 2 &middot; 2 min</p>
+          <h2>Claim Your GitHub Guild Vault</h2>
+        </div>
+        <span id="badge-Q2" class="badge">Locked (Q1 first)</span>
+      </div>
+      <div class="row-grid">
+        <label class="field">
+          <span>GitHub Organization (optional; blank = personal)</span>
+          <input id="ghOrgName" type="text" placeholder="Colorado-Startups" />
+        </label>
+        <label class="field">
+          <span>Repository Name</span>
+          <input id="ghRepoName" type="text" value="my-guild" />
+        </label>
+        <label class="field check-inline">
+          <input id="ghPrivateRepo" type="checkbox" />
+          <span>Create private repository</span>
+        </label>
+      </div>
+      <p class="muted">GitHub Device Flow stores no embedded client secret. Seeding writes <code>guild.config.yaml</code>, <code>product.lock</code>, <code>wrangler.jsonc</code>, and <code>bump.yml</code>.</p>
+      <p id="ghDeviceCodeOut" class="status-line">Not signed in</p>
+      <div class="actions">
+        <button type="button" id="ghStartBtn" class="btn">1. Start GitHub Device Flow</button>
+        <button type="button" id="ghPollBtn" class="btn">2. Poll GitHub Auth</button>
+        <button type="button" id="ghSeedRepoBtn" class="btn">3. Create &amp; Seed Repo</button>
+        <button type="button" id="ghDisconnectBtn" class="btn">Disconnect</button>
+        <button type="button" id="completeQ2Btn" class="btn primary">Complete Quest 2 (+150 XP)</button>
+      </div>
+    </section>
+
+    <section class="card" data-quest="Q3">
+      <div class="quest-head">
+        <div>
+          <p class="quest-kicker">Quest 3 &middot; 3 min</p>
+          <h2>Light Your Cloudflare Edge &amp; D1 (Wax Seal Guarded)</h2>
+        </div>
+        <span id="badge-Q3" class="badge">Locked (Q2 first)</span>
+      </div>
+      <div class="row-grid">
+        <label class="field">
+          <span>Cloudflare Account</span>
+          <select id="cfAccountSelect">
+            <option value="">Click List Accounts after connecting...</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Account ID (32-hex)</span>
+          <input id="cfAccountIdInput" type="text" placeholder="0123456789abcdef0123456789abcdef" />
+        </label>
+        <label class="field">
+          <span>Worker Script Name</span>
+          <input id="scriptNameInput" type="text" value="my-guild" />
+        </label>
+        <label class="field">
+          <span>D1 Database Name</span>
+          <input id="d1NameInput" type="text" value="guildalf-db" />
+        </label>
+        <label class="field">
+          <span>Existing D1 UUID (optional)</span>
+          <input id="d1IdInput" type="text" placeholder="auto-create on $0 Free Tier" />
+        </label>
+        <label class="field">
+          <span>Optional R2 Bucket (cardless omit)</span>
+          <input id="r2BucketInput" type="text" placeholder="leave blank for $0 cardless tier" />
+        </label>
+      </div>
+      <label class="field check-inline">
+        <input id="allowOverwriteInput" type="checkbox" />
+        <span>Replace existing live Worker (preserve secrets via <code>keep_bindings</code>)</span>
+      </label>
+
+      <div class="keyring-grid">
+        <div class="keyring-row">
+          <input id="cfApiTokenInput" type="password" placeholder="Optional Cloudflare API token (fallback)" />
+          <button type="button" id="saveCfTokenBtn" class="btn">Save Token</button>
+          <button type="button" id="delCfTokenBtn" class="btn">Delete</button>
+          <span id="status-cf-api-token" class="muted">Checking...</span>
+        </div>
+        <div class="keyring-row">
+          <input id="webhookSecretInput" type="password" placeholder="GITHUB_WEBHOOK_SECRET (write-only)" />
+          <button type="button" id="saveWebhookSecretBtn" class="btn">Save Secret</button>
+          <span id="status-webhook-hmac-secret" class="muted">Checking...</span>
+        </div>
+        <div class="keyring-row">
+          <input id="eventsSecretInput" type="password" placeholder="EVENTS_WEBHOOK_SECRET (write-only)" />
+          <button type="button" id="saveEventsSecretBtn" class="btn">Save Secret</button>
+          <span id="status-events-hmac-secret" class="muted">Checking...</span>
+        </div>
+        <div class="keyring-row">
+          <input id="sessionSecretInput" type="password" placeholder="SESSION_SECRET (write-only)" />
+          <button type="button" id="saveSessionSecretBtn" class="btn">Save Secret</button>
+          <span id="status-session-secret" class="muted">Checking...</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="cfConnectBtn" class="btn">1. Connect Cloudflare PKCE</button>
+        <button type="button" id="cfAccountsBtn" class="btn">2. List Accounts</button>
+        <button type="button" id="cfDeployBtn" class="btn">3. Open Wax Seal &amp; Deploy</button>
+        <button type="button" id="cfDisconnectBtn" class="btn">Disconnect</button>
+        <button type="button" id="completeQ3Btn" class="btn primary">Complete Quest 3 (+200 XP)</button>
+      </div>
+    </section>
+
+    <section class="card" data-quest="Q4">
+      <div class="quest-head">
+        <div>
+          <p class="quest-kicker">Quest 4 &middot; 2 min</p>
+          <h2>Forge Levels, Karma, Trophies &amp; Forum Mode</h2>
+        </div>
+        <span id="badge-Q4" class="badge">Locked (Q3 first)</span>
+      </div>
+      <div class="row-grid">
+        <label class="field">
+          <span>30-Day Sparks Window (days)</span>
+          <input id="karmaWindowInput" type="number" min="7" max="365" value="30" />
+        </label>
+        <label class="field">
+          <span>Peer Kudos Daily Cap</span>
+          <input id="kudosCapInput" type="number" min="1" max="10" value="3" />
+        </label>
+        <label class="field">
+          <span>Forum Mode</span>
+          <select id="forumModeSelect">
+            <option value="cloudflare">Cloudflare-Native Halls</option>
+            <option value="hybrid_discourse">Hybrid Discourse Adventure Bridge</option>
+          </select>
+        </label>
+      </div>
+      <p class="muted">Privacy invariant enforced: <code>private_metric_usd</code> remains server-only; public APIs and <code>/mcp</code> expose L0-L5 tier crests only.</p>
+      <div class="actions">
+        <button type="button" id="completeQ4Btn" class="btn primary">Complete Quest 4 (+150 XP)</button>
+      </div>
+    </section>
+
+    <section class="card" data-quest="Q5">
+      <div class="quest-head">
+        <div>
+          <p class="quest-kicker">Quest 5 &middot; 1 min</p>
+          <h2>Choose Your Guild Adventures &amp; Ship MCP Bundle</h2>
+        </div>
+        <span id="badge-Q5" class="badge">Locked (Q4 first)</span>
+      </div>
+      <div id="adventureGrid" class="check-grid"></div>
+      <div class="actions">
+        <button type="button" id="exportZipQ5Btn" class="btn">Download Guildalf-MCP.zip (13 Surfaces)</button>
+        <button type="button" id="completeQ5Btn" class="btn primary">Complete Quest 5 (+150 XP)</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Bridge Activity Log</h2>
+      <pre id="activityLog" class="log-out" aria-live="polite">Ready.</pre>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
