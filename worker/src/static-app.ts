@@ -26,6 +26,18 @@ export const APP_JS = `'use strict';
     return 'Exploring';
   }
 
+  function formatRegionLabel(regionId) {
+    var names = {
+      'photon-mountain': 'Photon Mountain',
+      'space-peak': 'Space Peak',
+      'fusion-canyon': 'Fusion Canyon',
+      'genome-basin': 'Genome Basin',
+      'aero-plateau': 'Aero Plateau',
+      'therma-mesa': 'Therma Mesa'
+    };
+    return names[regionId] || regionId;
+  }
+
   function setStatus(el, text, isError) {
     if (!el) return;
     el.textContent = text || '';
@@ -139,12 +151,16 @@ export const APP_JS = `'use strict';
       btn.addEventListener('click', async function (e) {
         var nextHidden = btn.getAttribute('data-hud-next') === 'off';
         if (!isSignedIn()) {
-          e.preventDefault();
           var guestUrl = new URL(window.location.href);
           guestUrl.searchParams.set('hud', nextHidden ? 'off' : 'on');
-          window.location.assign(guestUrl.pathname + guestUrl.search);
+          var guestHref = guestUrl.pathname + guestUrl.search;
+          btn.setAttribute('href', guestHref);
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          window.location.assign(guestHref);
           return;
         }
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         btn.setAttribute('aria-busy', 'true');
         try {
@@ -866,7 +882,7 @@ export const APP_JS = `'use strict';
           var hudRegion = document.getElementById('hud-region');
           if (hudTier) hudTier.textContent = m.tierCode + ' ' + m.tierName;
           if (hudTrack) hudTrack.textContent = formatTrackLabel(m.track) + ' Track';
-          if (hudRegion) hudRegion.textContent = 'Region: ' + m.homeRegion;
+          if (hudRegion) hudRegion.textContent = 'Region: ' + formatRegionLabel(m.homeRegion);
           setStatus(
             statusEl,
             'Saved as ' + m.tierCode + ' ' + m.tierName + ' (' + formatTrackLabel(m.track) + '). Dollar metrics stay private.',

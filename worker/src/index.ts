@@ -456,6 +456,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
               hudHidden: ctx.hudHidden,
               mainSiteUrl,
               viewer: ctx.viewer,
+              pathWithQuery: `${url.pathname}${url.search}`,
             }),
             200,
             ctx.isPrivate
@@ -480,6 +481,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
           hudHidden: ctx.hudHidden,
           mainSiteUrl,
           viewer: ctx.viewer,
+          pathWithQuery: `${url.pathname}${url.search}`,
         }),
         200,
         ctx.isPrivate
@@ -955,13 +957,8 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
 
     const hallTopicFormMatch = /^\/halls\/([^/]+)\/topics$/.exec(url.pathname);
     if (hallTopicFormMatch && request.method === 'POST') {
-      const member = await readAuthenticatedMember(request, env);
-      if (!member) {
-        return jsonResponse({ error: 'unauthorized' }, 401);
-      }
-      if (!verifyCsrfOrigin(request, env)) {
-        return jsonResponse({ error: 'csrf_origin_mismatch' }, 403);
-      }
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
       let hallSlug = '';
       try {
         hallSlug = decodeURIComponent(hallTopicFormMatch[1]).trim();
@@ -977,7 +974,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (!topicBody || topicBody.length > 20_000) return jsonResponse({ error: 'invalid_topic_body' }, 400);
       const created = await createTopic(env, {
         hallSlug,
-        authorHandle: member.handle,
+        authorHandle: auth.member.handle,
         title,
         body: topicBody,
       });

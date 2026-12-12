@@ -1318,6 +1318,7 @@ export function renderMcpPage(input: {
   hudHidden: boolean;
   mainSiteUrl: string;
   viewer?: ViewerContext;
+  pathWithQuery?: string;
 }): string {
   const mcpUrl = `${input.siteUrl.replace(/\/+$/, '')}/mcp`;
   const clientButtons = ALLOWED_AI_CLIENTS.map(
@@ -1376,7 +1377,7 @@ export function renderMcpPage(input: {
     description:
       'Connect ChatGPT Codex, Claude, Antigravity, Devin, OpenCode, and 8 more AI apps to Guildalf via Streamable HTTP MCP.',
     activeNav: 'mcp',
-    pathWithQuery: '/mcp',
+    pathWithQuery: input.pathWithQuery || '/mcp',
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer: input.viewer,

@@ -538,6 +538,12 @@ test('Review fixes: POST /tiers/profile security, step=any, HUD tier preview, gu
     const mentorLbHtml = await mentorLb.text();
     assert.match(mentorLbHtml, /Mentor Sparks \(30d\)/);
     assert.match(mentorLbHtml, /<td><strong>15<\/strong><\/td>\s*<td>40<\/td>/);
+
+    // 5. /mcp?format=html and /mcp/setup preserve path and query in guest HUD toggle.
+    const mcpFormatHtml = await (await handleRequest(new Request(`${ORIGIN}/mcp?format=html`), env)).text();
+    assert.match(mcpFormatHtml, /href="\/mcp\?format=html&amp;hud=off"/);
+    const mcpSetupHtml = await (await handleRequest(new Request(`${ORIGIN}/mcp/setup`), env)).text();
+    assert.match(mcpSetupHtml, /href="\/mcp\/setup\?hud=off"/);
   } finally {
     sqlite.close();
   }
