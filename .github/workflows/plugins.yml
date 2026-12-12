@@ -1,0 +1,39 @@
+name: Plugins and MCP
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-plugins-and-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "worker/package-lock.json"
+
+      - name: Install worker dependencies
+        run: npm ci --prefix worker
+
+      - name: Typecheck TypeScript
+        run: npm run typecheck --prefix worker
+
+      - name: Validate 13-surface MCP plugin packager
+        run: node scripts/package-plugins.ts --check
+
+      - name: Run packager unit tests
+        run: node --test scripts/package-plugins.test.ts
+
+      - name: Run MCP unit tests
+        run: node --test worker/test/mcp.test.ts
