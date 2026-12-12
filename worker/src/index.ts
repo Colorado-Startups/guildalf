@@ -191,7 +191,7 @@ function buildProfileUpdateInput(
 }
 
 const HTML_CSP =
-  "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com";
+  "default-src 'self'; style-src 'self'; script-src 'self' https://static.cloudflareinsights.com; img-src 'self'; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com";
 
 function htmlResponse(html: string, status = 200, isPrivate = false): Response {
   return new Response(html, {

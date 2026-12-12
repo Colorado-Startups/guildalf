@@ -136,7 +136,7 @@ function assertSequentialHeadings(html: string, route: string): void {
 
 function assertStrictHtmlSecurityAndSeo(html: string, res: Response, route: string): string {
   const csp = res.headers.get('content-security-policy') || '';
-  assert.match(csp, /script-src 'self'/, `Missing script-src 'self' on ${route}`);
+  assert.match(csp, /script-src 'self' https:\/\/static\.cloudflareinsights\.com/, `Missing Cloudflare Insights script-src on ${route}`);
   assert.match(csp, /style-src 'self'/, `Missing style-src 'self' on ${route}`);
   assert.match(csp, /object-src 'none'/, `Missing object-src 'none' on ${route}`);
   assert.match(csp, /base-uri 'self'/, `Missing base-uri 'self' on ${route}`);
