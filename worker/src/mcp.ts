@@ -31,6 +31,23 @@ const READ_ONLY_TOOL_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 
+const TOOL_TITLE_LIST = {
+  list_halls: 'List Community Halls',
+  list_topics: 'List Hall Topics',
+  get_founder_tiers: 'Get Founder Tiers',
+  get_sparks_leaderboard: 'Get Sparks Leaderboard',
+  list_trophies: 'List Guild Trophies',
+  list_adventures: 'List Guild Adventures',
+  get_segmented_leaderboard: 'Get Segmented Leaderboard',
+} as const;
+
+function readOnlyAnnotations(title: string) {
+  return {
+    title,
+    ...READ_ONLY_TOOL_ANNOTATIONS,
+  } as const;
+}
+
 export interface ProtectedResourceMetadata {
   resource: string;
   authorization_servers: string[];
@@ -57,7 +74,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.list_halls),
   },
   {
     name: 'list_topics',
@@ -70,13 +87,13 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.list_topics),
   },
   {
     name: 'get_founder_tiers',
     description: 'Return the canonical Decision 131 L0-L5 mountain progression ladder, dual tracks, and private-dollar policy.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.get_founder_tiers),
   },
   {
     name: 'get_sparks_leaderboard',
@@ -89,7 +106,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.get_sparks_leaderboard),
   },
   {
     name: 'list_trophies',
@@ -104,7 +121,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.list_trophies),
   },
   {
     name: 'list_adventures',
@@ -128,7 +145,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.list_adventures),
   },
   {
     name: 'get_segmented_leaderboard',
@@ -155,7 +172,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    annotations: readOnlyAnnotations(TOOL_TITLE_LIST.get_segmented_leaderboard),
   },
 ] as const;
 

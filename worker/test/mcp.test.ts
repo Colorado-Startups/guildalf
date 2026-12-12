@@ -30,7 +30,10 @@ test('every MCP tool declares read-only, non-destructive, idempotent, closed-wor
   ]);
 
   for (const tool of MCP_TOOLS) {
-    assert.deepEqual(tool.annotations, EXPECTED_ANNOTATIONS, `Unexpected annotations for ${tool.name}`);
+    assert.equal(typeof tool.annotations.title, 'string');
+    assert.ok(tool.annotations.title.trim().length > 0, `Missing annotations.title for ${tool.name}`);
+    const { title: _title, ...hintFlags } = tool.annotations;
+    assert.deepEqual(hintFlags, EXPECTED_ANNOTATIONS, `Unexpected annotations for ${tool.name}`);
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
   }
@@ -50,13 +53,18 @@ test('POST /mcp tools/list includes annotations on every returned tool', async (
   const payload = (await response.json()) as {
     jsonrpc: string;
     id: string;
-    result: { tools: Array<{ name: string; annotations: typeof EXPECTED_ANNOTATIONS }> };
+    result: {
+      tools: Array<{ name: string; annotations: typeof EXPECTED_ANNOTATIONS & { title?: string } }>;
+    };
   };
   assert.equal(payload.jsonrpc, '2.0');
   assert.equal(payload.id, 'mcp-tools-1');
   assert.equal(payload.result.tools.length, 7);
   for (const tool of payload.result.tools) {
-    assert.deepEqual(tool.annotations, EXPECTED_ANNOTATIONS);
+    assert.equal(typeof tool.annotations.title, 'string');
+    assert.ok((tool.annotations.title ?? '').trim().length > 0);
+    const { title: _title, ...hintFlags } = tool.annotations;
+    assert.deepEqual(hintFlags, EXPECTED_ANNOTATIONS);
   }
 });
 
