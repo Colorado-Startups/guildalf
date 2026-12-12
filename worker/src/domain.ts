@@ -54,6 +54,8 @@ export interface PublicMemberProfile {
 }
 
 export const SERVICE_VERSION = '0.2.0';
+export const DEFAULT_COMMUNITY_NAME = 'My Guild';
+export const DEFAULT_SITE_URL = 'https://guild.example.org';
 
 export const CANONICAL_TIERS: readonly TierSpec[] = [
   {
@@ -166,15 +168,21 @@ export const ANTI_GAMING = {
   selfAwardBlocked: true,
 } as const;
 
+// Verified non-PRC AI desktop and CLI MCP surfaces (OpenAI/ChatGPT Codex and Grok Build permitted; PRC-hosted clients excluded).
 export const ALLOWED_AI_CLIENTS = [
-  'gemini',
+  'chatgpt_codex',
   'claude',
-  'copilot',
   'm365_copilot',
   'antigravity',
+  'devin',
   'opencode',
+  'grok_build',
+  'lm_studio',
+  'anythingllm',
   'goose',
   'zed',
+  'copilot_cli',
+  'enterprise_oauth',
 ] as const;
 
 export const MAX_REQUEST_BODY_BYTES = 256 * 1024;

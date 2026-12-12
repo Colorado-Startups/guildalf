@@ -18,9 +18,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "worker/package-lock.json"
+
+      - name: Install worker dependencies
+        run: npm ci --prefix worker
+
+      - name: Typecheck TypeScript
+        run: npm run typecheck --prefix worker
 
       - name: Run unit tests
-        run: node --test worker/test/*.test.mjs
+        run: node --test worker/test/*.test.ts
 
       - name: Check prose and public-boundary rules
         run: |

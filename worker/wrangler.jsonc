@@ -15,36 +15,39 @@
       "head_sampling_rate": 0.1
     }
   },
-  "routes": [
-    {
-      "pattern": "community.coloradostartups.org",
-      "custom_domain": true
-    }
-  ],
+  // Optional custom domain route (uncomment and replace with your own domain):
+  // "routes": [
+  //   {
+  //     "pattern": "guild.example.org",
+  //     "custom_domain": true
+  //   }
+  // ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "guildalf-db",
-      "database_id": "2aec799f-9baa-42ad-9015-995afd9c7de7",
+      "database_id": "YOUR_D1_DATABASE_ID",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
-    {
-      "binding": "MEDIA",
-      "bucket_name": "guildalf-media"
-    }
-  ],
+  // Optional R2 bucket for media uploads and exports (uncomment after enabling R2 in Cloudflare Dashboard):
+  // "r2_buckets": [
+  //   {
+  //     "binding": "MEDIA",
+  //     "bucket_name": "YOUR_R2_BUCKET_NAME"
+  //   }
+  // ],
   // Non-secret runtime config only.
   // Provision secrets via `wrangler secret put`:
+  //   SESSION_SECRET
   //   GITHUB_WEBHOOK_SECRET
   //   EVENTS_WEBHOOK_SECRET
   //   GITHUB_CLIENT_ID
   //   GITHUB_CLIENT_SECRET
   "vars": {
-    "COMMUNITY_NAME": "Colorado Startups",
-    "SITE_URL": "https://community.coloradostartups.org",
-    "MAIN_SITE_URL": "https://coloradostartups.org",
+    "COMMUNITY_NAME": "My Guild",
+    "SITE_URL": "https://guild.example.org",
+    "MAIN_SITE_URL": "https://example.org",
     "MCP_PROTOCOL_VERSION": "2025-06-18"
   }
 }
