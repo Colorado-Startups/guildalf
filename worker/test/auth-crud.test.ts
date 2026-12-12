@@ -956,3 +956,189 @@ test('Steward accept, expired sessions, PATCH /api/me CSRF, and opted-out kudos 
     sqlite.close();
   }
 });
+
+test('Concurrent POST /api/kudos strictly enforces 1/7d pair cap and 3/day daily cap', async () => {
+  const { sqlite, env } = createD1Harness();
+  try {
+    const giverCookie = await createMemberWithSession(sqlite, env, 'race-giver', 'Race Giver');
+    for (let i = 1; i <= 5; i++) {
+      sqlite
+        .prepare(
+          `INSERT INTO members (handle, display_name, tier_code, track, home_region)
+           VALUES (?, ?, 'L0', 'exploring', 'photon-mountain')`
+        )
+        .run(`race-recv-${i}`, `Receiver ${i}`);
+    }
+
+    // 5 concurrent kudos to the SAME receiver -> strictly 1 succeeds (201), 4 return 429.
+    const samePairResponses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/kudos`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+            body: JSON.stringify({ receiver_handle: 'race-recv-1' }),
+          }),
+          env
+        )
+      )
+    );
+    const samePairStatuses = samePairResponses.map((r) => r.status).sort((a, b) => a - b);
+    assert.deepEqual(samePairStatuses, [201, 429, 429, 429, 429]);
+
+    // 4 more concurrent kudos to DIFFERENT receivers -> only 2 more succeed (total 3/day), 2 return 429.
+    const distinctResponses = await Promise.all(
+      ['race-recv-2', 'race-recv-3', 'race-recv-4', 'race-recv-5'].map((handle) =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/kudos`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+            body: JSON.stringify({ receiver_handle: handle }),
+          }),
+          env
+        )
+      )
+    );
+    const distinctStatuses = distinctResponses.map((r) => r.status).sort((a, b) => a - b);
+    assert.deepEqual(distinctStatuses, [201, 201, 429, 429]);
+
+    const totalRows = sqlite
+      .prepare('SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = ?')
+      .get('race-giver') as { c: number };
+    assert.equal(totalRows.c, 3);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Concurrent POST /api/welcome enforces 10/day cap atomically and returns 409 on duplicate', async () => {
+  const { sqlite, env } = createD1Harness();
+  try {
+    const welcomerCookie = await createMemberWithSession(sqlite, env, 'race-welcomer', 'Race Welcomer');
+    for (let i = 1; i <= 14; i++) {
+      sqlite
+        .prepare(
+          `INSERT INTO members (handle, display_name, tier_code, track, home_region)
+           VALUES (?, ?, 'L0', 'exploring', 'photon-mountain')`
+        )
+        .run(`race-newcomer-${i}`, `Newcomer ${i}`);
+    }
+
+    // 3 concurrent welcomes for the same newcomer -> 1 succeeds (200), 2 return 409.
+    const dupResponses = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/welcome`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: welcomerCookie },
+            body: JSON.stringify({ newcomer_handle: 'race-newcomer-1' }),
+          }),
+          env
+        )
+      )
+    );
+    assert.deepEqual(
+      dupResponses.map((r) => r.status).sort((a, b) => a - b),
+      [200, 409, 409]
+    );
+
+    // 13 more concurrent welcomes (newcomer-2 .. newcomer-14) -> strictly 9 more succeed (10 total), 4 return 429.
+    const batchResponses = await Promise.all(
+      Array.from({ length: 13 }, (_, idx) =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/welcome`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: welcomerCookie },
+            body: JSON.stringify({ newcomer_handle: `race-newcomer-${idx + 2}` }),
+          }),
+          env
+        )
+      )
+    );
+    const batchStatuses = batchResponses.map((r) => r.status).sort((a, b) => a - b);
+    assert.deepEqual(batchStatuses, [
+      200, 200, 200, 200, 200, 200, 200, 200, 200, 429, 429, 429, 429,
+    ]);
+
+    const summary = sqlite
+      .prepare(
+        `SELECT COUNT(*) AS c, COALESCE(SUM(points), 0) AS total
+         FROM spark_events
+         WHERE member_handle = ? AND event_type = 'welcome_newcomer'`
+      )
+      .get('race-welcomer') as { c: number; total: number };
+    assert.equal(summary.c, 10);
+    assert.equal(summary.total, 35);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('GitHub OAuth callback blocks reserved handles and is_ai_agent accounts with 403', async () => {
+  const { sqlite, env } = createD1Harness({
+    githubClientId: 'gh_client_id',
+    githubClientSecret: 'gh_client_secret',
+  });
+  const originalFetch = globalThis.fetch;
+
+  try {
+    sqlite
+      .prepare(
+        `INSERT INTO members (handle, display_name, tier_code, track, home_region, is_ai_agent)
+         VALUES ('helper-ai-bot', 'Helper Bot (AI)', 'L0', 'exploring', 'photon-mountain', 1)`
+      )
+      .run();
+
+    for (const blockedLogin of [
+      'guildalf-steward',
+      'Guildalf-Steward',
+      'demo-founder',
+      'Demo-Founder',
+      'helper-ai-bot',
+      'Helper-AI-Bot',
+    ]) {
+      const startRes = await handleRequest(new Request(`${ORIGIN}/auth/github`), env);
+      assert.equal(startRes.status, 302);
+      const authUrl = new URL(startRes.headers.get('location') || '');
+      const state = authUrl.searchParams.get('state') || '';
+      const stateCookie = cookiePair(findSetCookie(startRes, OAUTH_STATE_COOKIE_NAME));
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (target === 'https://github.com/login/oauth/access_token') {
+          return new Response(JSON.stringify({ access_token: 'gho_mock' }), { status: 200 });
+        }
+        if (target === 'https://api.github.com/user') {
+          return new Response(JSON.stringify({ login: blockedLogin, name: 'Spoofed Name' }), {
+            status: 200,
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${target}`);
+      }) as typeof fetch;
+
+      const cbRes = await handleRequest(
+        new Request(`${ORIGIN}/auth/callback?code=ok&state=${encodeURIComponent(state)}`, {
+          headers: { cookie: stateCookie },
+        }),
+        env
+      );
+      assert.equal(cbRes.status, 403, `Expected 403 for blocked login ${blockedLogin}`);
+      const setCookies = cbRes.headers.getSetCookie();
+      assert.equal(
+        setCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)),
+        false,
+        `Must not issue session cookie for ${blockedLogin}`
+      );
+    }
+
+    const sessionCount = sqlite.prepare('SELECT COUNT(*) AS c FROM sessions').get() as { c: number };
+    assert.equal(sessionCount.c, 0);
+    const demoRow = sqlite
+      .prepare('SELECT handle FROM members WHERE LOWER(handle) = ?')
+      .get('demo-founder');
+    assert.equal(demoRow, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});

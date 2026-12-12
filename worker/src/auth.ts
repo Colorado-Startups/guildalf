@@ -8,6 +8,7 @@ import {
   createSessionRecord,
   deleteSessionRecord,
   getMemberProfile,
+  isAiAgentMemberHandle,
   readSessionMember,
   upsertMemberFromOAuth,
 } from './db.ts';
@@ -21,6 +22,7 @@ export const DEMO_GUEST_DISPLAY_NAME = 'Demo Founder';
 
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const GITHUB_HANDLE_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/;
+const RESERVED_OAUTH_HANDLES = new Set(['guildalf-steward', DEMO_GUEST_HANDLE]);
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -293,6 +295,9 @@ export async function handleGitHubCallback(
   const login = typeof profilePayload.login === 'string' ? profilePayload.login.trim() : '';
   if (!GITHUB_HANDLE_RE.test(login)) {
     return jsonNoStore({ error: 'invalid_github_handle' }, 400, [clearStateCookie]);
+  }
+  if (RESERVED_OAUTH_HANDLES.has(login.toLowerCase()) || (await isAiAgentMemberHandle(env, login))) {
+    return jsonNoStore({ error: 'reserved_or_agent_handle_forbidden' }, 403, [clearStateCookie]);
   }
 
   const rawName = typeof profilePayload.name === 'string' ? profilePayload.name.trim() : '';

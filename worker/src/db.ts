@@ -2,13 +2,13 @@
 // D1 data access layer for Guildalf with static fallback when running without a DB binding.
 
 import {
+  ANTI_GAMING,
   CANONICAL_TIERS,
   KARMA_WEIGHTS,
   REGION_SPECS,
   clampInt,
   computeProgressionTier,
   evaluatePeerKudosAward,
-  scoreWelcomeNewcomer,
   type KarmaEventType,
   type PublicMemberProfile,
   toPublicMember,
@@ -500,6 +500,16 @@ function mapAuthenticatedMemberRow(row: Record<string, unknown>): AuthenticatedM
   };
 }
 
+export async function isAiAgentMemberHandle(env: WorkerEnv, handle: string): Promise<boolean> {
+  if (!env.DB) return false;
+  const row = await env.DB.prepare(
+    'SELECT is_ai_agent FROM members WHERE LOWER(handle) = LOWER(?1) LIMIT 1'
+  )
+    .bind(handle)
+    .first<{ is_ai_agent: number }>();
+  return Boolean(row && Number(row.is_ai_agent) === 1);
+}
+
 export async function upsertMemberFromOAuth(
   env: WorkerEnv,
   input: { handle: string; displayName: string }
@@ -838,55 +848,73 @@ export async function givePeerKudos(
     }
   }
 
-  const [todayRow, pairRow] = await Promise.all([
-    env.DB.prepare(
-      `SELECT COUNT(*) AS c FROM kudos_log
-       WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')`
-    )
-      .bind(input.giverHandle)
-      .first<{ c: number }>(),
-    env.DB.prepare(
-      `SELECT COUNT(*) AS c FROM kudos_log
-       WHERE giver_handle = ?1
-         AND receiver_handle = ?2
-         AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')`
-    )
-      .bind(input.giverHandle, input.receiverHandle)
-      .first<{ c: number }>(),
-  ]);
-
-  const evaluation = evaluatePeerKudosAward({
+  const precheck = evaluatePeerKudosAward({
     giverHandle: input.giverHandle,
     receiverHandle: input.receiverHandle,
-    giverCountToday: Number(todayRow?.c || 0),
-    pairCountPast7Days: Number(pairRow?.c || 0),
+    giverCountToday: 0,
+    pairCountPast7Days: 0,
     receiverOptedOut: Boolean(receiver.sparks_opt_out),
   });
-
-  if (!evaluation.allowed) {
-    const status =
-      evaluation.reason === 'daily_giver_cap_reached' || evaluation.reason === 'weekly_pair_cap_reached'
-        ? 429
-        : 400;
-    return { ok: false, status, error: evaluation.reason || 'kudos_rejected' };
+  if (!precheck.allowed) {
+    return { ok: false, status: 400, error: precheck.reason || 'kudos_rejected' };
   }
 
+  // Enforce daily and 7-day pair caps atomically inside the INSERT statement so concurrent requests cannot race.
   const inserted = await env.DB.prepare(
     `INSERT INTO kudos_log (giver_handle, receiver_handle, topic_id, awarded_on)
-     VALUES (?1, ?2, ?3, strftime('%Y-%m-%d', 'now'))
+     SELECT ?1, ?2, ?3, strftime('%Y-%m-%d', 'now')
+     WHERE (
+       SELECT COUNT(*) FROM kudos_log
+       WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')
+     ) < ?4
+     AND (
+       SELECT COUNT(*) FROM kudos_log
+       WHERE giver_handle = ?1
+         AND receiver_handle = ?2
+         AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
+     ) < ?5
      RETURNING id, awarded_on`
   )
-    .bind(input.giverHandle, input.receiverHandle, input.topicId ?? null)
+    .bind(
+      input.giverHandle,
+      input.receiverHandle,
+      input.topicId ?? null,
+      ANTI_GAMING.peerKudosDailyCap,
+      ANTI_GAMING.peerKudosPairWeeklyCap
+    )
     .first<{ id: number; awarded_on: string }>();
 
   if (!inserted) {
-    return { ok: false, status: 500, error: 'kudos_insert_failed' };
+    const [todayRow, pairRow] = await Promise.all([
+      env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM kudos_log
+         WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')`
+      )
+        .bind(input.giverHandle)
+        .first<{ c: number }>(),
+      env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM kudos_log
+         WHERE giver_handle = ?1
+           AND receiver_handle = ?2
+           AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')`
+      )
+        .bind(input.giverHandle, input.receiverHandle)
+        .first<{ c: number }>(),
+    ]);
+    const diag = evaluatePeerKudosAward({
+      giverHandle: input.giverHandle,
+      receiverHandle: input.receiverHandle,
+      giverCountToday: Number(todayRow?.c || 0),
+      pairCountPast7Days: Number(pairRow?.c || 0),
+      receiverOptedOut: Boolean(receiver.sparks_opt_out),
+    });
+    return { ok: false, status: 429, error: diag.reason || 'kudos_cap_reached' };
   }
 
   const award = await recordSparkEvent(env, {
     handle: input.receiverHandle,
     eventType: 'peer_kudos',
-    points: evaluation.points,
+    points: precheck.points,
     regionId: receiver.home_region,
     sourceRef: `kudos:${Number(inserted.id)}`,
   });
@@ -922,44 +950,84 @@ export async function recordWelcomeNewcomer(
   }
 
   const sourceRef = `welcome:${input.newcomerHandle}`;
-  const existing = await env.DB.prepare(
-    `SELECT id FROM spark_events
-     WHERE member_handle = ?1 AND event_type = 'welcome_newcomer' AND source_ref = ?2`
+  // Atomically enforce opt-out, per-newcomer deduplication, diminishing tier, and 10/day cap.
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+     SELECT
+       ?1,
+       'welcome_newcomer',
+       CASE
+         WHEN (
+           SELECT COUNT(*) FROM spark_events
+           WHERE member_handle = ?1
+             AND event_type = 'welcome_newcomer'
+             AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+         ) >= ?4 THEN ?5
+         ELSE ?6
+       END,
+       ?2,
+       ?3
+     WHERE (
+       SELECT sparks_opt_out FROM members WHERE handle = ?1
+     ) = 0
+     AND (
+       SELECT COUNT(*) FROM spark_events
+       WHERE member_handle = ?1
+         AND event_type = 'welcome_newcomer'
+         AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+     ) < ?7
+     RETURNING id, points`
   )
-    .bind(input.welcomerHandle, sourceRef)
-    .first<{ id: number }>();
-  if (existing) {
-    return { ok: false, status: 409, error: 'already_welcomed_member' };
-  }
+    .bind(
+      input.welcomerHandle,
+      input.regionId ?? null,
+      sourceRef,
+      ANTI_GAMING.welcomeNewcomerDiminishingAfter,
+      ANTI_GAMING.welcomeNewcomerDiminishingWeight,
+      KARMA_WEIGHTS.welcome_newcomer,
+      ANTI_GAMING.welcomeNewcomerDailyCap
+    )
+    .first<{ id: number; points: number }>();
 
-  const countRow = await env.DB.prepare(
-    `SELECT COUNT(*) AS c FROM spark_events
-     WHERE member_handle = ?1
-       AND event_type = 'welcome_newcomer'
-       AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'`
-  )
-    .bind(input.welcomerHandle)
-    .first<{ c: number }>();
-
-  const priorCountToday = Number(countRow?.c || 0);
-  const points = scoreWelcomeNewcomer(priorCountToday);
-  if (points <= 0) {
+  if (!inserted) {
+    const [welcomerRow, existingRow] = await Promise.all([
+      env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
+        .bind(input.welcomerHandle)
+        .first<{ sparks_opt_out: number }>(),
+      env.DB.prepare(
+        `SELECT id FROM spark_events
+         WHERE member_handle = ?1 AND event_type = 'welcome_newcomer' AND source_ref = ?2`
+      )
+        .bind(input.welcomerHandle, sourceRef)
+        .first<{ id: number }>(),
+    ]);
+    if (!welcomerRow) {
+      return { ok: false, status: 404, error: 'member_not_found' };
+    }
+    if (Number(welcomerRow.sparks_opt_out) === 1) {
+      return { ok: true, points: 0, status: 'opted_out', priorCountToday: 0 };
+    }
+    if (existingRow) {
+      return { ok: false, status: 409, error: 'already_welcomed_member' };
+    }
     return { ok: false, status: 429, error: 'daily_welcome_cap_reached' };
   }
 
-  const award = await recordSparkEvent(env, {
-    handle: input.welcomerHandle,
-    eventType: 'welcome_newcomer',
-    points,
-    regionId: input.regionId ?? null,
-    sourceRef,
-  });
+  const priorRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS c FROM spark_events
+     WHERE member_handle = ?1
+       AND event_type = 'welcome_newcomer'
+       AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+       AND id < ?2`
+  )
+    .bind(input.welcomerHandle, Number(inserted.id))
+    .first<{ c: number }>();
 
   return {
     ok: true,
-    points: award.points,
-    status: award.status,
-    priorCountToday,
+    points: Number(inserted.points),
+    status: 'awarded',
+    priorCountToday: Number(priorRow?.c || 0),
   };
 }
 

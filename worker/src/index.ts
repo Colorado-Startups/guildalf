@@ -480,6 +480,9 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         regionId: auth.member.homeRegion,
       });
       if (!result.ok) return jsonResponse({ error: result.error }, result.status);
+      if (result.status === 'duplicate') {
+        return jsonResponse({ error: 'already_welcomed_member', status: 'duplicate', points: 0 }, 409);
+      }
       return jsonResponse({
         ok: true,
         handle: auth.member.handle,
