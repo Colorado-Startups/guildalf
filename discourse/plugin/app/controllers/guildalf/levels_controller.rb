@@ -16,6 +16,7 @@ module Guildalf
     def show
       user = User.find_by_username(params[:username].to_s)
       raise Discourse::NotFound if user.nil?
+      guardian.ensure_can_see_profile!(user)
 
       render json: {
         username: user.username,
@@ -77,57 +78,84 @@ module Guildalf
       event_type = params.require(:event_type).to_s
       description = params.fetch(:description, event_type).to_s
       receiver_opted_out = boolean_cast(receiver.custom_fields["guildalf_sparks_opt_out"])
-      now = Time.now.utc
+      lock_key = "guildalf:score_event:#{giver&.id || receiver.id}"
 
-      recent_events = load_recent_events_for_award(
-        event_type: event_type,
-        giver_id: giver&.id,
-        receiver_id: receiver.id,
-        now: now
-      )
+      outcome = with_score_event_lock(lock_key) do
+        with_db_transaction do
+          now = Time.now.utc
+          recent_events = load_recent_events_for_award(
+            event_type: event_type,
+            giver_id: giver&.id,
+            receiver_id: receiver.id,
+            now: now
+          )
 
-      evaluation = Guildalf::KarmaEngine.evaluate_award(
-        event_type: event_type,
-        giver_id: giver&.id,
-        receiver_id: receiver.id,
-        recent_events: recent_events,
-        receiver_opted_out: receiver_opted_out,
-        now: now,
-        daily_kudos_cap: SiteSetting.guildalf_peer_kudos_daily_cap,
-        pair_weekly_kudos_cap: SiteSetting.guildalf_peer_kudos_pair_weekly_cap,
-        welcome_diminishing_after: SiteSetting.guildalf_welcome_diminishing_after,
-        welcome_daily_cap: SiteSetting.guildalf_welcome_daily_cap
-      )
+          evaluation = Guildalf::KarmaEngine.evaluate_award(
+            event_type: event_type,
+            giver_id: giver&.id,
+            receiver_id: receiver.id,
+            recent_events: recent_events,
+            receiver_opted_out: receiver_opted_out,
+            now: now,
+            daily_kudos_cap: SiteSetting.guildalf_peer_kudos_daily_cap,
+            pair_weekly_kudos_cap: SiteSetting.guildalf_peer_kudos_pair_weekly_cap,
+            welcome_diminishing_after: SiteSetting.guildalf_welcome_diminishing_after,
+            welcome_daily_cap: SiteSetting.guildalf_welcome_daily_cap
+          )
 
-      unless evaluation[:allowed]
-        return render json: { status: "rejected", reason: evaluation[:reason] }, status: :unprocessable_entity
+          unless evaluation[:allowed]
+            next { ok: false, reason: evaluation[:reason] }
+          end
+
+          payload = Guildalf::KarmaEngine.build_gamification_payload(
+            user_id: receiver.id,
+            event_type: event_type,
+            points: evaluation[:points],
+            description: description,
+            date: now.to_date
+          )
+
+          if defined?(::DiscourseGamification::GamificationScoreEvent)
+            ::DiscourseGamification::GamificationScoreEvent.create!(
+              user_id: payload[:user_id],
+              date: Date.parse(payload[:date]),
+              points: payload[:points],
+              description: payload[:description]
+            )
+          end
+
+          if event_type == "peer_kudos" && giver
+            record_peer_kudos_event!(giver_id: giver.id, receiver_id: receiver.id, now: now)
+          end
+
+          { ok: true, payload: payload }
+        end
       end
 
-      payload = Guildalf::KarmaEngine.build_gamification_payload(
-        user_id: receiver.id,
-        event_type: event_type,
-        points: evaluation[:points],
-        description: description,
-        date: now.to_date
-      )
-
-      if defined?(::DiscourseGamification::GamificationScoreEvent)
-        ::DiscourseGamification::GamificationScoreEvent.create!(
-          user_id: payload[:user_id],
-          date: Date.parse(payload[:date]),
-          points: payload[:points],
-          description: payload[:description]
-        )
+      unless outcome[:ok]
+        return render json: { status: "rejected", reason: outcome[:reason] }, status: :unprocessable_entity
       end
 
-      if event_type == "peer_kudos" && giver
-        record_peer_kudos_event!(giver_id: giver.id, receiver_id: receiver.id, now: now)
-      end
-
-      render json: { status: "awarded", score_event: payload }, status: :created
+      render json: { status: "awarded", score_event: outcome[:payload] }, status: :created
     end
 
     private
+
+    def with_score_event_lock(lock_key, &block)
+      if defined?(::DistributedMutex)
+        ::DistributedMutex.synchronize(lock_key, &block)
+      else
+        yield
+      end
+    end
+
+    def with_db_transaction(&block)
+      if defined?(::ActiveRecord::Base)
+        ::ActiveRecord::Base.transaction(&block)
+      else
+        yield
+      end
+    end
 
     def boolean_cast(value)
       if defined?(::ActiveModel::Type::Boolean)

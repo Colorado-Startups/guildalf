@@ -207,7 +207,7 @@ module Guildalf
     end
 
     def self.rolling_sparks_for_user(user)
-      return 0 unless defined?(::DiscourseGamification::GamificationScore)
+      return 0 unless defined?(::DiscourseGamification::GamificationScoreEvent)
 
       window_days =
         if defined?(::SiteSetting)
@@ -216,10 +216,11 @@ module Guildalf
           DEFAULT_KARMA_WINDOW_DAYS
         end
       cutoff = Date.today - window_days
-      ::DiscourseGamification::GamificationScore
+      ::DiscourseGamification::GamificationScoreEvent
         .where(user_id: user.id)
         .where("date >= ?", cutoff)
-        .sum(:score)
+        .where("description LIKE ?", "guildalf:%")
+        .sum(:points)
         .to_i
     rescue StandardError
       0
@@ -230,22 +231,21 @@ module Guildalf
       normalized_code = tier_code.to_s.upcase
       raise ArgumentError, "Unknown tier code: #{tier_code}" unless valid_tier?(normalized_code)
 
+      return nil unless defined?(::Group)
+
       target_group_name = TIERS[normalized_code][:group]
+      target_group = ::Group.find_by(name: target_group_name)
+      return nil if target_group.nil?
+
       all_group_names = TIERS.values.map { |entry| entry[:group] }
+      all_group_names.each do |group_name|
+        next if group_name == target_group_name
 
-      if defined?(::Group)
-        all_group_names.each do |group_name|
-          group = ::Group.find_by(name: group_name)
-          next unless group
-
-          if group_name == target_group_name
-            group.add(user) unless group.users.exists?(id: user.id)
-          elsif group.users.exists?(id: user.id)
-            group.remove(user)
-          end
-        end
+        group = ::Group.find_by(name: group_name)
+        group.remove(user) if group && group.users.exists?(id: user.id)
       end
 
+      target_group.add(user) unless target_group.users.exists?(id: user.id)
       target_group_name
     end
 

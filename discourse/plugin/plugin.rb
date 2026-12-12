@@ -30,6 +30,13 @@ after_initialize do
   # Server-only private metric field (private_metric_usd): never allowlist in public user custom fields.
   register_user_custom_field_type("guildalf_private_metric_usd", :integer)
 
+  Rails.application.config.filter_parameters |= %i[
+    annual_revenue_usd
+    total_capital_usd
+    private_metric_usd
+    guildalf_private_metric_usd
+  ]
+
   Guildalf::Engine.routes.draw do
     get "/levels/:username" => "levels#show"
     put "/levels/self" => "levels#update_self"

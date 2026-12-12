@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   buildDiscourseMcpConfig,
+  buildDiscourseMcpProfileTemplate,
   buildDiscourseWebhookConfig,
   extractBlueprintRegions,
   generateAppYml,
@@ -141,7 +142,7 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
   assert.equal(firstRun, secondRun, 'Generated app.yml must be byte-for-byte reproducible');
 
   assert.match(firstRun, /templates\/postgres\.template\.yml/);
-  assert.match(firstRun, /templates\/valkey\.template\.yml/);
+  assert.match(firstRun, /templates\/redis\.template\.yml/);
   assert.match(firstRun, /templates\/cloudflare\.template\.yml/);
   assert.match(firstRun, /DISCOURSE_HOSTNAME: "forum\.coloradostartups\.org"/);
   assert.match(firstRun, /DISCOURSE_FORCE_HTTPS: true/);
@@ -154,11 +155,13 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
   assert.match(firstRun, /DISCOURSE_SOLVED_ENABLED: true/);
   assert.match(firstRun, /CREATE EXTENSION IF NOT EXISTS vector;/);
   assert.match(firstRun, /@discourse\/mcp@latest/);
+  assert.match(firstRun, /auth_pairs/);
   assert.match(firstRun, /GUILDALF_WEBHOOK_URL: "https:\/\/community\.coloradostartups\.org\/webhooks\/discourse"/);
   assert.match(firstRun, /GUILDALF_WEBHOOK_SECRET: "\$\{DISCOURSE_WEBHOOK_SECRET\}"/);
   assert.match(firstRun, /GUILDALF_WEBHOOK_EVENTS: "topic_solved,user_badge_granted,post_created"/);
   assert.match(firstRun, /GUILDALF_EXPOSE_FINANCIAL_FIGURES: false/);
-  assert.match(firstRun, /git clone --depth 1 'https:\/\/github\.com\/Colorado-Startups\/guildalf\.git' guildalf-src/);
+  assert.match(firstRun, /test -d discourse-solved \|\| git clone --depth 1/);
+  assert.match(firstRun, /test -d guildalf-src \|\| git clone --depth 1 'https:\/\/github\.com\/Colorado-Startups\/guildalf\.git' guildalf-src/);
   assert.match(firstRun, /discourse\/plugin \$home\/plugins\/discourse-guildalf/);
   const leakPattern = new RegExp(
     '\\u2014| \\u2013 |\\$' + '9' + '9\\b|guildalf' + '-pro|communitas',
@@ -184,6 +187,47 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
     '--read-only',
   ]);
   assert.equal(mcpConfig.mcpServers.discourse.env.DISCOURSE_API_KEY, '${DISCOURSE_MCP_API_KEY}');
+
+  const mcpConfigWithProfile = buildDiscourseMcpConfig({
+    hostname: 'forum.coloradostartups.org',
+    profilePath: '~/.config/discourse-mcp.json',
+  });
+  assert.deepEqual(mcpConfigWithProfile.mcpServers.discourse.args, [
+    '-y',
+    '@discourse/mcp@latest',
+    '--site',
+    'https://forum.coloradostartups.org',
+    '--profile',
+    '~/.config/discourse-mcp.json',
+    '--read-only',
+  ]);
+  const mcpProfile = buildDiscourseMcpProfileTemplate({ hostname: 'forum.coloradostartups.org' });
+  assert.deepEqual(mcpProfile, {
+    auth_pairs: [
+      {
+        site: 'https://forum.coloradostartups.org',
+        api_key: '${DISCOURSE_MCP_API_KEY}',
+        api_username: '${DISCOURSE_MCP_API_USERNAME}',
+      },
+    ],
+  });
+
+  // Literal ~ in HTTPS repository URL paths and quoted ": " scalars in YAML block lists succeed cleanly.
+  const tildeBlueprint = structuredClone(genericBlueprint);
+  tildeBlueprint.project = {
+    ...tildeBlueprint.project,
+    plugin_repo: 'https://git.example.org/~team/guildalf.git',
+  };
+  const tildeYml = generateAppYml(tildeBlueprint, { hostname: 'forum.guild.example.org' });
+  assert.match(tildeYml, /'https:\/\/git\.example\.org\/~team\/guildalf\.git'/);
+
+  const quotedListYaml = readFileSync(resolve(REPO_ROOT, 'blueprints/guildalf.yaml'), 'utf8').replace(
+    'locations: [Your City]',
+    'locations:\n        - "Denver: Downtown"'
+  );
+  const parsedQuoted = parseBlueprintYaml(quotedListYaml);
+  assert.equal(validateBlueprint(parsedQuoted), true);
+  assert.deepEqual(extractBlueprintRegions(parsedQuoted)[5].locations, ['Denver: Downtown']);
 
   const webhookConfig = buildDiscourseWebhookConfig(coloradoBlueprint);
   assert.equal(webhookConfig.payloadUrl, 'https://community.coloradostartups.org/webhooks/discourse');
@@ -370,10 +414,15 @@ test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma 
   assert.match(karmaEngineRb, new RegExp(`DEFAULT_WELCOME_DIMINISHED_POINTS = ${ANTI_GAMING.welcomeNewcomerDiminishingWeight}\\b`));
   assert.match(karmaEngineRb, new RegExp(`DEFAULT_WELCOME_DAILY_CAP = ${ANTI_GAMING.welcomeNewcomerDailyCap}\\b`));
 
-  // Verify private_metric_usd redaction, real PluginStore/ScoreEvent history in LevelsController, and Brand Navy HUD component.
+  // Verify private_metric_usd redaction, log parameter filtering, guardian profile checks, locks, and HUD defaults.
   assert.match(pluginRb, /guildalf_private_metric_usd/);
+  assert.match(pluginRb, /filter_parameters \|=/);
   assert.match(karmaEngineRb, /redact_private_fields/);
+  assert.match(karmaEngineRb, /GamificationScoreEvent/);
   assert.match(karmaEngineRb, /missing_giver/);
+  assert.match(controllerRb, /ensure_can_see_profile!/);
+  assert.match(controllerRb, /DistributedMutex\.synchronize/);
+  assert.match(controllerRb, /ActiveRecord::Base\.transaction/);
   assert.match(controllerRb, /private_metric_usd/);
   assert.match(controllerRb, /PluginStore/);
   assert.match(controllerRb, /GamificationScoreEvent/);
@@ -394,7 +443,7 @@ test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma 
   assert.match(hudGjs, /@glimmer\/component/);
   assert.match(hudGjs, /currentUser\?\.guildalf/);
   assert.match(hudGjs, /sanitizeRegionGamesUrl/);
-  assert.match(hudGjs, /DEFAULT_REGION_GAMES_URL = "\/halls"/);
+  assert.match(hudGjs, /DEFAULT_REGION_GAMES_URL = "\/c\/region-games"/);
   assert.match(hudGjs, /readRawHiddenPreference\(\) === null/);
   assert.match(hudGjs, /hideHud/);
   assert.match(hudGjs, /showHud/);

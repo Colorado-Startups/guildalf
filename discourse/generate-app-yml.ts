@@ -136,6 +136,14 @@ export interface DiscourseMcpConnectorConfig {
   };
 }
 
+export interface DiscourseMcpProfileTemplate {
+  auth_pairs: Array<{
+    site: string;
+    api_key: string;
+    api_username: string;
+  }>;
+}
+
 export interface DiscourseWebhookConfig {
   payloadUrl: string;
   contentType: 'application/json';
@@ -370,7 +378,7 @@ function validateHttpsUrlValue(
   const allowPlaceholders = Boolean(options.allowPlaceholder || options.allowTemplatePlaceholders);
   const substituted = assertNoUnsafeDollarOutsidePlaceholders(trimmed, label, allowPlaceholders);
 
-  if (options.strictShellSafe && /[*?[\]!~{}]/.test(trimmed)) {
+  if (options.strictShellSafe && /[*?[\]!{}]/.test(trimmed)) {
     throw new Error(`${label} contains shell glob or expansion metacharacters`);
   }
   if (!substituted.toLowerCase().startsWith('https://') || substituted.toLowerCase() === 'https://') {
@@ -518,18 +526,35 @@ function splitInlineItems(inner: string): string[] {
   return items;
 }
 
-function splitKeyValue(text: string): [string, string] {
+function trySplitKeyValue(text: string): [string, string] | null {
   let inSingle = false;
   let inDouble = false;
+  let escaped = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inDouble && ch === '\\') {
+      escaped = true;
+      continue;
+    }
     if (ch === "'" && !inDouble) inSingle = !inSingle;
     else if (ch === '"' && !inSingle) inDouble = !inDouble;
     else if (ch === ':' && !inSingle && !inDouble && (i === text.length - 1 || /\s/.test(text[i + 1]))) {
       return [text.slice(0, i).trim(), text.slice(i + 1).trim()];
     }
   }
-  throw new Error(`Invalid YAML mapping line: ${text}`);
+  return null;
+}
+
+function splitKeyValue(text: string): [string, string] {
+  const parsed = trySplitKeyValue(text);
+  if (!parsed) {
+    throw new Error(`Invalid YAML mapping line: ${text}`);
+  }
+  return parsed;
 }
 
 /**
@@ -569,8 +594,9 @@ export function parseBlueprintYaml(yamlText: string): GuildalfBlueprint {
         items.push(parseBlock(listIndent + 2));
         continue;
       }
-      if (rest.includes(': ') || rest.endsWith(':')) {
-        const [k, v] = splitKeyValue(rest);
+      const mappingEntry = trySplitKeyValue(rest);
+      if (mappingEntry) {
+        const [k, v] = mappingEntry;
         const obj: Record<string, YamlValue> = {};
         if (v === '') {
           obj[k] = index < tokens.length ? parseBlock(tokens[index].indent) : {};
@@ -821,25 +847,52 @@ function resolveWorkerSiteUrl(blueprint: GuildalfBlueprint, options: GenerateApp
   return 'https://guild.example.org';
 }
 
+function resolveMcpSiteUrl(hostname?: string | null): string {
+  if (hostname === undefined || hostname === null) {
+    return 'https://forum.example.org';
+  }
+  const trimmed = assertNonEmptyString(hostname, 'options.hostname');
+  if (trimmed.toLowerCase().startsWith('http://')) {
+    throw new Error('options.hostname must use https:// (http:// is disallowed)');
+  }
+  if (trimmed.toLowerCase().startsWith('https://')) {
+    return validateHttpsUrlValue(trimmed, 'options.hostname', { allowTemplatePlaceholders: true });
+  }
+  const host = validateHostnameValue(trimmed, 'options.hostname', { allowPlaceholder: true });
+  return `https://${host}`;
+}
+
+/** Builds a @discourse/mcp auth_pairs profile template with placeholder env tokens only. */
+export function buildDiscourseMcpProfileTemplate(options: {
+  hostname?: string | null;
+} = {}): DiscourseMcpProfileTemplate {
+  const site = resolveMcpSiteUrl(options.hostname);
+  return {
+    auth_pairs: [
+      {
+        site,
+        api_key: '${DISCOURSE_MCP_API_KEY}',
+        api_username: '${DISCOURSE_MCP_API_USERNAME}',
+      },
+    ],
+  };
+}
+
 /** Builds the official @discourse/mcp client connector JSON for HTTPS Discourse instances. */
 export function buildDiscourseMcpConfig(options: {
   hostname?: string | null;
+  profilePath?: string | null;
   readOnly?: boolean;
 } = {}): DiscourseMcpConnectorConfig {
-  let siteUrl = 'https://forum.example.org';
-  if (options.hostname !== undefined && options.hostname !== null) {
-    const trimmed = assertNonEmptyString(options.hostname, 'options.hostname');
-    if (trimmed.toLowerCase().startsWith('http://')) {
-      throw new Error('options.hostname must use https:// (http:// is disallowed)');
-    }
-    if (trimmed.toLowerCase().startsWith('https://')) {
-      siteUrl = validateHttpsUrlValue(trimmed, 'options.hostname', { allowTemplatePlaceholders: true });
-    } else {
-      const host = validateHostnameValue(trimmed, 'options.hostname', { allowPlaceholder: true });
-      siteUrl = `https://${host}`;
-    }
-  }
+  const siteUrl = resolveMcpSiteUrl(options.hostname);
   const args = ['-y', '@discourse/mcp@latest', '--site', siteUrl];
+  if (options.profilePath !== undefined && options.profilePath !== null) {
+    const profilePath = assertNonEmptyString(options.profilePath, 'options.profilePath');
+    if (CONTROL_WHITESPACE_SHELL_PATTERN.test(profilePath) || profilePath.includes('$')) {
+      throw new Error('options.profilePath contains unsafe characters');
+    }
+    args.push('--profile', profilePath);
+  }
   if (options.readOnly !== false) {
     args.push('--read-only');
   }
@@ -1002,7 +1055,8 @@ export function generateAppYml(
 
   const templates: string[] = [
     '  - "templates/postgres.template.yml"',
-    '  - "templates/valkey.template.yml"',
+    '  # Stock discourse_docker ships redis.template.yml (Valkey-compatible via DISCOURSE_REDIS_* and DISCOURSE_CACHE_ENGINE).',
+    '  - "templates/redis.template.yml"',
     '  - "templates/web.template.yml"',
     '  - "templates/web.ratelimited.template.yml"',
   ];
@@ -1084,8 +1138,12 @@ export function generateAppYml(
     '  GUILDALF_EXPOSE_FINANCIAL_FIGURES: false',
     `  GUILDALF_AI_MODELS: ${quoteYamlString(aiModels)}`,
     '',
-    '  # Official @discourse/mcp connector reference (run via npx -y @discourse/mcp@latest):',
+    '  # Official @discourse/mcp connector reference (pass --profile ~/.config/discourse-mcp.json with auth_pairs for authenticated reads):',
     ...JSON.stringify(mcpConfig, null, 2)
+      .split('\n')
+      .map((line) => `  # ${line}`),
+    '  # Sample @discourse/mcp profile template (auth_pairs):',
+    ...JSON.stringify(buildDiscourseMcpProfileTemplate({ hostname }), null, 2)
       .split('\n')
       .map((line) => `  # ${line}`),
     '',
@@ -1106,10 +1164,10 @@ export function generateAppYml(
     '    - exec:',
     '        cd: $home/plugins',
     '        cmd:',
-    `          - git clone --depth 1 ${shellSingleQuote(solvedRepo)}`,
-    `          - git clone --depth 1 ${shellSingleQuote(gamificationRepo)}`,
-    `          - git clone --depth 1 ${shellSingleQuote(aiRepo)}`,
-    `          - git clone --depth 1 ${shellSingleQuote(pluginRepo)} guildalf-src && ln -sfn $home/plugins/guildalf-src/discourse/plugin $home/plugins/discourse-guildalf`,
+    `          - test -d discourse-solved || git clone --depth 1 ${shellSingleQuote(solvedRepo)}`,
+    `          - test -d discourse-gamification || git clone --depth 1 ${shellSingleQuote(gamificationRepo)}`,
+    `          - test -d discourse-ai || git clone --depth 1 ${shellSingleQuote(aiRepo)}`,
+    `          - test -d guildalf-src || git clone --depth 1 ${shellSingleQuote(pluginRepo)} guildalf-src && ln -sfn $home/plugins/guildalf-src/discourse/plugin $home/plugins/discourse-guildalf`,
     '',
   ];
 

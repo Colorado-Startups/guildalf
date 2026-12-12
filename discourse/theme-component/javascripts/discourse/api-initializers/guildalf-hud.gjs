@@ -9,7 +9,7 @@ import { service } from "@ember/service";
 import { apiInitializer } from "discourse/lib/api";
 
 const HUD_STORAGE_KEY = "guildalf_hud_hidden";
-const DEFAULT_REGION_GAMES_URL = "/halls";
+const DEFAULT_REGION_GAMES_URL = "/c/region-games";
 
 const REGION_LABELS = {
   "photon-mountain": "Photon Mountain",
