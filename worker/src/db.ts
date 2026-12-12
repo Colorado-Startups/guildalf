@@ -2,9 +2,13 @@
 // D1 data access layer for Guildalf with static fallback when running without a DB binding.
 
 import {
+  ANTI_GAMING,
   CANONICAL_TIERS,
+  KARMA_WEIGHTS,
   REGION_SPECS,
   clampInt,
+  computeProgressionTier,
+  evaluatePeerKudosAward,
   type KarmaEventType,
   type PublicMemberProfile,
   toPublicMember,
@@ -37,6 +41,36 @@ export interface WorkerEnv {
   EVENTS_WEBHOOK_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  SESSION_SECRET?: string;
+  DEMO_MODE?: string;
+}
+
+export interface AuthenticatedMember extends PublicMemberProfile {
+  hudHidden: boolean;
+  sparksOptOut: boolean;
+}
+
+export interface TopicSearchMatch extends TopicSummary {
+  rank: number;
+}
+
+export interface ModerationFlagRecord {
+  id: number;
+  targetType: 'topic' | 'reply';
+  targetId: number;
+  reporterHandle: string;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
+export interface UpdateMemberProfileInput {
+  displayName?: string;
+  homeRegion?: string;
+  annualRevenueUsd?: number;
+  totalCapitalUsd?: number;
+  hudHidden?: boolean;
+  sparksOptOut?: boolean;
 }
 
 export interface HallSummary {
@@ -446,4 +480,684 @@ export async function recordSparkEvent(
   }
 
   return { status: 'awarded', points: input.points };
+}
+
+function mapAuthenticatedMemberRow(row: Record<string, unknown>): AuthenticatedMember {
+  const pub = toPublicMember({
+    handle: String(row.handle),
+    display_name: String(row.display_name),
+    tier_code: String(row.tier_code) as PublicMemberProfile['tierCode'],
+    track: String(row.track) as PublicMemberProfile['track'],
+    home_region: String(row.home_region),
+    is_ai_agent: Number(row.is_ai_agent || 0),
+    sparks_30d: Number(row.sparks_30d || 0),
+    sparks_90d: Number(row.sparks_90d || 0),
+  });
+  return {
+    ...pub,
+    hudHidden: Boolean(row.hud_hidden),
+    sparksOptOut: Boolean(row.sparks_opt_out),
+  };
+}
+
+export async function isAiAgentMemberHandle(env: WorkerEnv, handle: string): Promise<boolean> {
+  if (!env.DB) return false;
+  const row = await env.DB.prepare(
+    'SELECT is_ai_agent FROM members WHERE LOWER(handle) = LOWER(?1) LIMIT 1'
+  )
+    .bind(handle)
+    .first<{ is_ai_agent: number }>();
+  return Boolean(row && Number(row.is_ai_agent) === 1);
+}
+
+export async function upsertMemberFromOAuth(
+  env: WorkerEnv,
+  input: { handle: string; displayName: string }
+): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.prepare(
+    `INSERT INTO members (handle, display_name, tier_code, track, home_region, private_metric_usd, hud_hidden, sparks_opt_out, is_ai_agent)
+     VALUES (?1, ?2, 'L0', 'exploring', 'photon-mountain', 0, 0, 0, 0)
+     ON CONFLICT(handle) DO UPDATE SET display_name = CASE
+       WHEN members.display_name = members.handle AND excluded.display_name != excluded.handle
+       THEN excluded.display_name
+       ELSE members.display_name
+     END`
+  )
+    .bind(input.handle, input.displayName)
+    .run();
+}
+
+export async function createSessionRecord(
+  env: WorkerEnv,
+  input: { tokenHash: string; memberHandle: string; expiresAt: string }
+): Promise<void> {
+  if (!env.DB) throw new Error('database_unavailable');
+  await env.DB.prepare(
+    `INSERT INTO sessions (token_hash, member_handle, expires_at)
+     VALUES (?1, ?2, ?3)`
+  )
+    .bind(input.tokenHash, input.memberHandle, input.expiresAt)
+    .run();
+}
+
+export async function deleteSessionRecord(env: WorkerEnv, tokenHash: string): Promise<void> {
+  if (!env.DB) return;
+  await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?1').bind(tokenHash).run();
+}
+
+export async function readSessionMember(
+  env: WorkerEnv,
+  tokenHash: string
+): Promise<AuthenticatedMember | null> {
+  if (!env.DB) return null;
+  // Never select private_metric_usd in session or public profile queries.
+  const row = await env.DB.prepare(
+    `SELECT m.handle, m.display_name, m.tier_code, m.track, m.home_region,
+            m.hud_hidden, m.sparks_opt_out, m.is_ai_agent,
+            COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days') THEN se.points ELSE 0 END), 0) AS sparks_30d,
+            COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-90 days') THEN se.points ELSE 0 END), 0) AS sparks_90d
+     FROM sessions s
+     JOIN members m ON m.handle = s.member_handle
+     LEFT JOIN spark_events se ON se.member_handle = m.handle
+     WHERE s.token_hash = ?1
+       AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+     GROUP BY m.handle`
+  )
+    .bind(tokenHash)
+    .first<Record<string, unknown>>();
+  return row ? mapAuthenticatedMemberRow(row) : null;
+}
+
+export async function getMemberProfile(
+  env: WorkerEnv,
+  handle: string
+): Promise<AuthenticatedMember | null> {
+  if (!env.DB) return null;
+  // Never select private_metric_usd in profile queries.
+  const row = await env.DB.prepare(
+    `SELECT m.handle, m.display_name, m.tier_code, m.track, m.home_region,
+            m.hud_hidden, m.sparks_opt_out, m.is_ai_agent,
+            COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days') THEN se.points ELSE 0 END), 0) AS sparks_30d,
+            COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-90 days') THEN se.points ELSE 0 END), 0) AS sparks_90d
+     FROM members m
+     LEFT JOIN spark_events se ON se.member_handle = m.handle
+     WHERE m.handle = ?1
+     GROUP BY m.handle`
+  )
+    .bind(handle)
+    .first<Record<string, unknown>>();
+  return row ? mapAuthenticatedMemberRow(row) : null;
+}
+
+export async function updateMemberProfile(
+  env: WorkerEnv,
+  handle: string,
+  input: UpdateMemberProfileInput
+): Promise<AuthenticatedMember | null> {
+  if (!env.DB) return null;
+
+  const assignments: string[] = [];
+  const params: unknown[] = [];
+
+  if (input.displayName !== undefined) {
+    params.push(input.displayName);
+    assignments.push(`display_name = ?${params.length}`);
+  }
+  if (input.homeRegion !== undefined) {
+    params.push(input.homeRegion);
+    assignments.push(`home_region = ?${params.length}`);
+  }
+  if (input.annualRevenueUsd !== undefined || input.totalCapitalUsd !== undefined) {
+    const rev = Math.max(0, input.annualRevenueUsd ?? 0);
+    const cap = Math.max(0, input.totalCapitalUsd ?? 0);
+    const { tier, track } = computeProgressionTier(rev, cap);
+    const privateMetricUsd = Math.trunc(Math.max(rev, cap));
+
+    params.push(tier.code);
+    assignments.push(`tier_code = ?${params.length}`);
+    params.push(track);
+    assignments.push(`track = ?${params.length}`);
+    params.push(privateMetricUsd);
+    assignments.push(`private_metric_usd = ?${params.length}`);
+  }
+  if (input.hudHidden !== undefined) {
+    params.push(input.hudHidden ? 1 : 0);
+    assignments.push(`hud_hidden = ?${params.length}`);
+  }
+  if (input.sparksOptOut !== undefined) {
+    params.push(input.sparksOptOut ? 1 : 0);
+    assignments.push(`sparks_opt_out = ?${params.length}`);
+  }
+
+  if (assignments.length > 0) {
+    params.push(handle);
+    await env.DB.prepare(
+      `UPDATE members SET ${assignments.join(', ')} WHERE handle = ?${params.length}`
+    )
+      .bind(...params)
+      .run();
+  }
+
+  return getMemberProfile(env, handle);
+}
+
+export async function createTopic(
+  env: WorkerEnv,
+  input: { hallSlug: string; authorHandle: string; title: string; body: string }
+): Promise<{ ok: true; topic: TopicSummary } | { ok: false; status: number; error: string }> {
+  if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
+
+  const hall = await env.DB.prepare('SELECT slug, title FROM halls WHERE slug = ?1')
+    .bind(input.hallSlug)
+    .first<{ slug: string; title: string }>();
+  if (!hall) {
+    return { ok: false, status: 400, error: 'unknown_hall_slug' };
+  }
+
+  const inserted = await env.DB.prepare(
+    `INSERT INTO topics (hall_slug, author_handle, title, body)
+     VALUES (?1, ?2, ?3, ?4)
+     RETURNING id, hall_slug, author_handle, title, body, pinned, created_at`
+  )
+    .bind(input.hallSlug, input.authorHandle, input.title, input.body)
+    .first<Record<string, unknown>>();
+
+  if (!inserted) {
+    return { ok: false, status: 500, error: 'topic_create_failed' };
+  }
+
+  const author = await env.DB.prepare('SELECT display_name, is_ai_agent FROM members WHERE handle = ?1')
+    .bind(input.authorHandle)
+    .first<{ display_name: string; is_ai_agent: number }>();
+
+  return {
+    ok: true,
+    topic: {
+      id: Number(inserted.id),
+      hallSlug: String(inserted.hall_slug),
+      hallTitle: String(hall.title),
+      authorHandle: String(inserted.author_handle),
+      authorDisplayName: author ? String(author.display_name) : input.authorHandle,
+      authorIsAiAgent: Boolean(author?.is_ai_agent),
+      title: String(inserted.title),
+      body: String(inserted.body),
+      pinned: Boolean(inserted.pinned),
+      replyCount: 0,
+      createdAt: String(inserted.created_at),
+    },
+  };
+}
+
+export async function createReply(
+  env: WorkerEnv,
+  input: { topicId: number; authorHandle: string; body: string }
+): Promise<{ ok: true; reply: ReplySummary } | { ok: false; status: number; error: string }> {
+  if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
+
+  const topic = await env.DB.prepare('SELECT id FROM topics WHERE id = ?1')
+    .bind(input.topicId)
+    .first<{ id: number }>();
+  if (!topic) {
+    return { ok: false, status: 404, error: 'topic_not_found' };
+  }
+
+  const inserted = await env.DB.prepare(
+    `INSERT INTO replies (topic_id, author_handle, body)
+     VALUES (?1, ?2, ?3)
+     RETURNING id, topic_id, author_handle, body, is_accepted, created_at`
+  )
+    .bind(input.topicId, input.authorHandle, input.body)
+    .first<Record<string, unknown>>();
+
+  if (!inserted) {
+    return { ok: false, status: 500, error: 'reply_create_failed' };
+  }
+
+  const author = await env.DB.prepare('SELECT display_name, is_ai_agent FROM members WHERE handle = ?1')
+    .bind(input.authorHandle)
+    .first<{ display_name: string; is_ai_agent: number }>();
+
+  return {
+    ok: true,
+    reply: {
+      id: Number(inserted.id),
+      topicId: Number(inserted.topic_id),
+      authorHandle: String(inserted.author_handle),
+      authorDisplayName: author ? String(author.display_name) : input.authorHandle,
+      authorIsAiAgent: Boolean(author?.is_ai_agent),
+      body: String(inserted.body),
+      isAccepted: Boolean(inserted.is_accepted),
+      createdAt: String(inserted.created_at),
+    },
+  };
+}
+
+export async function acceptReply(
+  env: WorkerEnv,
+  input: { replyId: number; actorHandle: string }
+): Promise<
+  | {
+      ok: true;
+      topicId: number;
+      replyId: number;
+      replyAuthorHandle: string;
+      award: { status: string; points: number };
+    }
+  | { ok: false; status: number; error: string }
+> {
+  if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
+
+  const row = await env.DB.prepare(
+    `SELECT r.id AS reply_id, r.topic_id, r.author_handle AS reply_author_handle, r.is_accepted,
+            t.author_handle AS topic_author_handle, t.accepted_reply_id,
+            m.home_region AS reply_author_region
+     FROM replies r
+     JOIN topics t ON t.id = r.topic_id
+     JOIN members m ON m.handle = r.author_handle
+     WHERE r.id = ?1`
+  )
+    .bind(input.replyId)
+    .first<Record<string, unknown>>();
+
+  if (!row) {
+    return { ok: false, status: 404, error: 'reply_not_found' };
+  }
+
+  const topicId = Number(row.topic_id);
+  const topicAuthor = String(row.topic_author_handle);
+  const replyAuthor = String(row.reply_author_handle);
+
+  if (input.actorHandle !== topicAuthor && input.actorHandle !== 'guildalf-steward') {
+    return { ok: false, status: 403, error: 'forbidden_accept_reply' };
+  }
+
+  if (replyAuthor === input.actorHandle || replyAuthor === topicAuthor) {
+    return { ok: false, status: 400, error: 'self_accept_blocked' };
+  }
+
+  const claim = await env.DB.prepare(
+    `UPDATE topics
+     SET accepted_reply_id = ?1
+     WHERE id = ?2 AND accepted_reply_id IS NULL`
+  )
+    .bind(input.replyId, topicId)
+    .run();
+
+  if (Number(claim.meta?.changes || 0) === 0) {
+    return { ok: false, status: 409, error: 'topic_already_accepted' };
+  }
+
+  await env.DB.prepare('UPDATE replies SET is_accepted = 1 WHERE id = ?1')
+    .bind(input.replyId)
+    .run();
+
+  const award = await recordSparkEvent(env, {
+    handle: replyAuthor,
+    eventType: 'accepted_solution',
+    points: KARMA_WEIGHTS.accepted_solution,
+    regionId: row.reply_author_region ? String(row.reply_author_region) : null,
+    sourceRef: `topic:${topicId}`,
+  });
+
+  return {
+    ok: true,
+    topicId,
+    replyId: input.replyId,
+    replyAuthorHandle: replyAuthor,
+    award: { status: award.status, points: award.points },
+  };
+}
+
+export async function givePeerKudos(
+  env: WorkerEnv,
+  input: { giverHandle: string; receiverHandle: string; topicId?: number | null }
+): Promise<
+  | {
+      ok: true;
+      kudosId: number;
+      receiverHandle: string;
+      awardedOn: string;
+      points: number;
+      awardStatus: string;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
+
+  if (input.giverHandle === input.receiverHandle) {
+    return { ok: false, status: 400, error: 'self_award_blocked' };
+  }
+
+  const receiver = await env.DB.prepare(
+    'SELECT handle, sparks_opt_out, home_region FROM members WHERE handle = ?1'
+  )
+    .bind(input.receiverHandle)
+    .first<{ handle: string; sparks_opt_out: number; home_region: string }>();
+
+  if (!receiver) {
+    return { ok: false, status: 404, error: 'receiver_not_found' };
+  }
+
+  if (input.topicId !== undefined && input.topicId !== null) {
+    const topic = await env.DB.prepare('SELECT id FROM topics WHERE id = ?1')
+      .bind(input.topicId)
+      .first<{ id: number }>();
+    if (!topic) {
+      return { ok: false, status: 404, error: 'topic_not_found' };
+    }
+  }
+
+  const precheck = evaluatePeerKudosAward({
+    giverHandle: input.giverHandle,
+    receiverHandle: input.receiverHandle,
+    giverCountToday: 0,
+    pairCountPast7Days: 0,
+    receiverOptedOut: Boolean(receiver.sparks_opt_out),
+  });
+  if (!precheck.allowed) {
+    return { ok: false, status: 400, error: precheck.reason || 'kudos_rejected' };
+  }
+
+  // Enforce daily and 7-day pair caps atomically inside the INSERT statement so concurrent requests cannot race.
+  const inserted = await env.DB.prepare(
+    `INSERT INTO kudos_log (giver_handle, receiver_handle, topic_id, awarded_on)
+     SELECT ?1, ?2, ?3, strftime('%Y-%m-%d', 'now')
+     WHERE (
+       SELECT COUNT(*) FROM kudos_log
+       WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')
+     ) < ?4
+     AND (
+       SELECT COUNT(*) FROM kudos_log
+       WHERE giver_handle = ?1
+         AND receiver_handle = ?2
+         AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
+     ) < ?5
+     RETURNING id, awarded_on`
+  )
+    .bind(
+      input.giverHandle,
+      input.receiverHandle,
+      input.topicId ?? null,
+      ANTI_GAMING.peerKudosDailyCap,
+      ANTI_GAMING.peerKudosPairWeeklyCap
+    )
+    .first<{ id: number; awarded_on: string }>();
+
+  if (!inserted) {
+    const [todayRow, pairRow] = await Promise.all([
+      env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM kudos_log
+         WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')`
+      )
+        .bind(input.giverHandle)
+        .first<{ c: number }>(),
+      env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM kudos_log
+         WHERE giver_handle = ?1
+           AND receiver_handle = ?2
+           AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')`
+      )
+        .bind(input.giverHandle, input.receiverHandle)
+        .first<{ c: number }>(),
+    ]);
+    const diag = evaluatePeerKudosAward({
+      giverHandle: input.giverHandle,
+      receiverHandle: input.receiverHandle,
+      giverCountToday: Number(todayRow?.c || 0),
+      pairCountPast7Days: Number(pairRow?.c || 0),
+      receiverOptedOut: Boolean(receiver.sparks_opt_out),
+    });
+    return { ok: false, status: 429, error: diag.reason || 'kudos_cap_reached' };
+  }
+
+  const award = await recordSparkEvent(env, {
+    handle: input.receiverHandle,
+    eventType: 'peer_kudos',
+    points: precheck.points,
+    regionId: receiver.home_region,
+    sourceRef: `kudos:${Number(inserted.id)}`,
+  });
+
+  return {
+    ok: true,
+    kudosId: Number(inserted.id),
+    receiverHandle: input.receiverHandle,
+    awardedOn: String(inserted.awarded_on),
+    points: award.points,
+    awardStatus: award.status,
+  };
+}
+
+export async function recordWelcomeNewcomer(
+  env: WorkerEnv,
+  input: { welcomerHandle: string; newcomerHandle: string; regionId?: string | null }
+): Promise<
+  | { ok: true; points: number; status: string; priorCountToday: number }
+  | { ok: false; status: number; error: string }
+> {
+  if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
+
+  if (input.welcomerHandle === input.newcomerHandle) {
+    return { ok: false, status: 400, error: 'self_award_blocked' };
+  }
+
+  const newcomer = await env.DB.prepare('SELECT handle FROM members WHERE handle = ?1')
+    .bind(input.newcomerHandle)
+    .first<{ handle: string }>();
+  if (!newcomer) {
+    return { ok: false, status: 404, error: 'member_not_found' };
+  }
+
+  const sourceRef = `welcome:${input.newcomerHandle}`;
+  // Atomically enforce opt-out, per-newcomer deduplication, diminishing tier, and 10/day cap.
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+     SELECT
+       ?1,
+       'welcome_newcomer',
+       CASE
+         WHEN (
+           SELECT COUNT(*) FROM spark_events
+           WHERE member_handle = ?1
+             AND event_type = 'welcome_newcomer'
+             AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+         ) >= ?4 THEN ?5
+         ELSE ?6
+       END,
+       ?2,
+       ?3
+     WHERE (
+       SELECT sparks_opt_out FROM members WHERE handle = ?1
+     ) = 0
+     AND (
+       SELECT COUNT(*) FROM spark_events
+       WHERE member_handle = ?1
+         AND event_type = 'welcome_newcomer'
+         AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+     ) < ?7
+     RETURNING id, points`
+  )
+    .bind(
+      input.welcomerHandle,
+      input.regionId ?? null,
+      sourceRef,
+      ANTI_GAMING.welcomeNewcomerDiminishingAfter,
+      ANTI_GAMING.welcomeNewcomerDiminishingWeight,
+      KARMA_WEIGHTS.welcome_newcomer,
+      ANTI_GAMING.welcomeNewcomerDailyCap
+    )
+    .first<{ id: number; points: number }>();
+
+  if (!inserted) {
+    const [welcomerRow, existingRow] = await Promise.all([
+      env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
+        .bind(input.welcomerHandle)
+        .first<{ sparks_opt_out: number }>(),
+      env.DB.prepare(
+        `SELECT id FROM spark_events
+         WHERE member_handle = ?1 AND event_type = 'welcome_newcomer' AND source_ref = ?2`
+      )
+        .bind(input.welcomerHandle, sourceRef)
+        .first<{ id: number }>(),
+    ]);
+    if (!welcomerRow) {
+      return { ok: false, status: 404, error: 'member_not_found' };
+    }
+    if (Number(welcomerRow.sparks_opt_out) === 1) {
+      return { ok: true, points: 0, status: 'opted_out', priorCountToday: 0 };
+    }
+    if (existingRow) {
+      return { ok: false, status: 409, error: 'already_welcomed_member' };
+    }
+    return { ok: false, status: 429, error: 'daily_welcome_cap_reached' };
+  }
+
+  const priorRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS c FROM spark_events
+     WHERE member_handle = ?1
+       AND event_type = 'welcome_newcomer'
+       AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+       AND id < ?2`
+  )
+    .bind(input.welcomerHandle, Number(inserted.id))
+    .first<{ c: number }>();
+
+  return {
+    ok: true,
+    points: Number(inserted.points),
+    status: 'awarded',
+    priorCountToday: Number(priorRow?.c || 0),
+  };
+}
+
+export function sanitizeSearchTokens(rawQuery: string): string[] {
+  return (rawQuery.trim().slice(0, 200).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 8);
+}
+
+export async function searchTopics(
+  env: WorkerEnv,
+  rawQuery: string,
+  options: { limit?: number } = {}
+): Promise<{
+  query: string;
+  tokens: string[];
+  results: TopicSearchMatch[];
+  engine: 'fts5' | 'memory_like';
+}> {
+  const limit = clampInt(options.limit, 20, 1, 50);
+  const trimmed = rawQuery.trim().slice(0, 200);
+  const tokens = sanitizeSearchTokens(trimmed);
+
+  if (tokens.length === 0) {
+    return { query: trimmed, tokens: [], results: [], engine: env.DB ? 'fts5' : 'memory_like' };
+  }
+
+  if (!env.DB) {
+    const lowerTokens = tokens.map((tok) => tok.toLowerCase());
+    const matches = FALLBACK_TOPICS.map((topic) => {
+      const titleLower = topic.title.toLowerCase();
+      const bodyLower = topic.body.toLowerCase();
+      const hallLower = topic.hallSlug.toLowerCase();
+      const combined = `${titleLower} ${bodyLower} ${hallLower}`;
+      if (!lowerTokens.every((tok) => combined.includes(tok))) return null;
+      let score = 0;
+      for (const tok of lowerTokens) {
+        if (titleLower.includes(tok)) score += 10;
+        if (bodyLower.includes(tok)) score += 2;
+        if (hallLower.includes(tok)) score += 1;
+      }
+      return { ...topic, rank: -score };
+    })
+      .filter((item): item is TopicSearchMatch => item !== null)
+      .sort((a, b) => a.rank - b.rank || a.id - b.id)
+      .slice(0, limit);
+
+    return { query: trimmed, tokens, results: matches, engine: 'memory_like' };
+  }
+
+  const ftsQuery = tokens.map((tok) => `"${tok}"*`).join(' ');
+  const { results = [] } = await env.DB.prepare(
+    `SELECT t.id, t.hall_slug, h.title AS hall_title, t.author_handle,
+            m.display_name AS author_display_name, m.is_ai_agent AS author_is_ai_agent,
+            t.title, t.body, t.pinned, t.created_at,
+            (SELECT COUNT(*) FROM replies rr WHERE rr.topic_id = t.id) AS reply_count,
+            bm25(topics_fts, 10.0, 2.0, 1.0) AS rank
+     FROM topics_fts
+     JOIN topics t ON t.id = topics_fts.rowid
+     JOIN halls h ON h.slug = t.hall_slug
+     JOIN members m ON m.handle = t.author_handle
+     WHERE topics_fts MATCH ?1
+     ORDER BY rank ASC, t.created_at DESC, t.id DESC
+     LIMIT ?2`
+  )
+    .bind(ftsQuery, limit)
+    .all<Record<string, unknown>>();
+
+  return {
+    query: trimmed,
+    tokens,
+    results: results.map((r) => ({
+      id: Number(r.id),
+      hallSlug: String(r.hall_slug),
+      hallTitle: String(r.hall_title),
+      authorHandle: String(r.author_handle),
+      authorDisplayName: String(r.author_display_name),
+      authorIsAiAgent: Boolean(r.author_is_ai_agent),
+      title: String(r.title),
+      body: String(r.body),
+      pinned: Boolean(r.pinned),
+      replyCount: Number(r.reply_count || 0),
+      createdAt: String(r.created_at),
+      rank: Number(r.rank || 0),
+    })),
+    engine: 'fts5',
+  };
+}
+
+export async function createModerationFlag(
+  env: WorkerEnv,
+  input: {
+    targetType: 'topic' | 'reply';
+    targetId: number;
+    reporterHandle: string;
+    reason: string;
+  }
+): Promise<{ ok: true; flag: ModerationFlagRecord } | { ok: false; status: number; error: string }> {
+  if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
+
+  const targetSql =
+    input.targetType === 'topic'
+      ? 'SELECT id FROM topics WHERE id = ?1'
+      : 'SELECT id FROM replies WHERE id = ?1';
+
+  const target = await env.DB.prepare(targetSql).bind(input.targetId).first<{ id: number }>();
+  if (!target) {
+    return { ok: false, status: 404, error: 'target_not_found' };
+  }
+
+  const inserted = await env.DB.prepare(
+    `INSERT INTO moderation_flags (target_type, target_id, reporter_handle, reason, status)
+     VALUES (?1, ?2, ?3, ?4, 'open')
+     RETURNING id, target_type, target_id, reporter_handle, reason, status, created_at`
+  )
+    .bind(input.targetType, input.targetId, input.reporterHandle, input.reason)
+    .first<Record<string, unknown>>();
+
+  if (!inserted) {
+    return { ok: false, status: 500, error: 'flag_insert_failed' };
+  }
+
+  return {
+    ok: true,
+    flag: {
+      id: Number(inserted.id),
+      targetType: String(inserted.target_type) as 'topic' | 'reply',
+      targetId: Number(inserted.target_id),
+      reporterHandle: String(inserted.reporter_handle),
+      reason: String(inserted.reason),
+      status: String(inserted.status) as 'open' | 'resolved' | 'dismissed',
+      createdAt: String(inserted.created_at),
+    },
+  };
 }
