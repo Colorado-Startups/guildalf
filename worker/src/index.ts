@@ -41,12 +41,22 @@ import {
   verifyCsrfOrigin,
 } from './auth.ts';
 import {
+  APP_CSS,
   renderHallPage,
+  renderHallsIndexPage,
   renderHomePage,
   renderLeaderboardPage,
+  renderMcpPage,
+  renderNotFoundPage,
+  renderQuestsPage,
+  renderSearchPage,
   renderTiersPage,
   renderTopicPage,
+  renderTrophiesPage,
+  type ViewerContext,
 } from './html.ts';
+import { APP_JS } from './static-app.ts';
+import { FAVICON_SVG, getFaviconIcoBytes, getKeeperPngBytes } from './keeper-asset.ts';
 import { buildMcpCard, buildProtectedResourceMetadata, handleMcpPost } from './mcp.ts';
 import {
   ADVENTURE_KINDS,
@@ -61,12 +71,21 @@ import {
   syncMemberStreak,
   type AdventureKind,
 } from './gamification.ts';
+import { handleDiscourseWebhook } from './discourse-bridge.ts';
+import { handleMediaServe, handleMediaUpload } from './media.ts';
+import { handleInboundEmail, type ForwardableEmailMessageLike } from './email.ts';
 
 export * from './domain.ts';
 export * from './db.ts';
 export * from './auth.ts';
 export * from './mcp.ts';
 export * from './gamification.ts';
+export * from './discourse-bridge.ts';
+export * from './media.ts';
+export * from './email.ts';
+export { APP_JS } from './static-app.ts';
+export { APP_CSS } from './html.ts';
+export { FAVICON_SVG, getFaviconIcoBytes, getKeeperPngBytes } from './keeper-asset.ts';
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -171,17 +190,62 @@ function buildProfileUpdateInput(
   return { ok: true, input };
 }
 
-function htmlResponse(html: string, status = 200): Response {
+const HTML_CSP =
+  "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' https://github.com";
+
+function htmlResponse(html: string, status = 200, isPrivate = false): Response {
   return new Response(html, {
     status,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'public, max-age=30',
-      'content-security-policy':
-        "default-src 'self'; style-src 'unsafe-inline'; script-src https://static.cloudflareinsights.com; connect-src 'self' https://cloudflareinsights.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      'cache-control': isPrivate ? 'private, no-store' : 'public, max-age=30',
+      vary: 'Cookie',
+      'content-security-policy': HTML_CSP,
       'x-content-type-options': 'nosniff',
     },
   });
+}
+
+async function loadViewerContext(
+  request: Request,
+  env: WorkerEnv,
+  url: URL
+): Promise<{ viewer: ViewerContext; hudHidden: boolean; isPrivate: boolean }> {
+  const member = await readAuthenticatedMember(request, env);
+  const hasCookie = Boolean(request.headers.get('cookie'));
+  const hudParam = url.searchParams.get('hud');
+  const hudHidden =
+    hudParam === 'off' ? true : hudParam === 'on' ? false : Boolean(member?.hudHidden);
+
+  let totalRenown = 0;
+  let currentStreak = 0;
+  let graceShieldAvailable = true;
+  if (member) {
+    const trophies = await getMemberTrophies(env, member.handle);
+    if (trophies) {
+      totalRenown = trophies.totalRenown;
+      currentStreak = trophies.streak.currentStreak;
+      graceShieldAvailable = trophies.graceShieldAvailable;
+    }
+  }
+
+  const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
+  const communityName = env.COMMUNITY_NAME || 'Colorado Startups';
+
+  return {
+    viewer: {
+      member,
+      totalRenown,
+      currentStreak,
+      graceShieldAvailable,
+      githubOAuthConfigured: Boolean(env.GITHUB_CLIENT_ID),
+      demoModeEnabled: env.DEMO_MODE === 'true' && !env.GITHUB_CLIENT_ID,
+      siteUrl,
+      communityName,
+    },
+    hudHidden,
+    isPrivate: Boolean(member) || hasCookie,
+  };
 }
 
 async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Response> {
@@ -306,10 +370,69 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
 export async function routeRequest(request: Request, env: WorkerEnv): Promise<Response> {
   const url = new URL(request.url);
   const mainSiteUrl = (env.MAIN_SITE_URL || 'https://coloradostartups.org').replace(/\/+$/, '');
-  const hudHidden = url.searchParams.get('hud') === 'off';
   const isRead = request.method === 'GET' || request.method === 'HEAD';
 
   try {
+    if (url.pathname === '/app.js') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return new Response(APP_JS, {
+        status: 200,
+        headers: {
+          'content-type': 'application/javascript; charset=utf-8',
+          'cache-control': 'public, max-age=3600, must-revalidate',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+
+    if (url.pathname === '/styles.css') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return new Response(APP_CSS, {
+        status: 200,
+        headers: {
+          'content-type': 'text/css; charset=utf-8',
+          'cache-control': 'public, max-age=3600, must-revalidate',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+
+    if (url.pathname === '/favicon.ico') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return new Response(getFaviconIcoBytes().slice(), {
+        status: 200,
+        headers: {
+          'content-type': 'image/x-icon',
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+
+    if (url.pathname === '/favicon.svg') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return new Response(FAVICON_SVG, {
+        status: 200,
+        headers: {
+          'content-type': 'image/svg+xml; charset=utf-8',
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+
+    if (url.pathname === '/assets/keeper.png') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return new Response(getKeeperPngBytes().slice(), {
+        status: 200,
+        headers: {
+          'content-type': 'image/png',
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'nosniff',
+        },
+      });
+    }
+
     if (url.pathname === '/health') {
       if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       return jsonResponse({
@@ -322,9 +445,53 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
     }
 
     if (url.pathname === '/mcp') {
-      if (isRead) return jsonResponse(buildMcpCard(env));
+      if (isRead) {
+        const formatParam = url.searchParams.get('format');
+        const accept = request.headers.get('accept') || '';
+        const wantsHtml =
+          formatParam === 'html' ||
+          (formatParam !== 'json' &&
+            accept.includes('text/html') &&
+            !accept.includes('application/json') &&
+            !accept.includes('text/event-stream'));
+        if (wantsHtml) {
+          const ctx = await loadViewerContext(request, env, url);
+          const res = htmlResponse(
+            renderMcpPage({
+              siteUrl: ctx.viewer.siteUrl,
+              hudHidden: ctx.hudHidden,
+              mainSiteUrl,
+              viewer: ctx.viewer,
+              pathWithQuery: `${url.pathname}${url.search}`,
+            }),
+            200,
+            ctx.isPrivate
+          );
+          res.headers.set('vary', 'Cookie, Accept');
+          return res;
+        }
+        const res = jsonResponse(buildMcpCard(env));
+        res.headers.set('vary', 'Accept');
+        return res;
+      }
       if (request.method === 'POST') return await handleMcpPost(request, env);
       return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
+    if (url.pathname === '/mcp/setup') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const ctx = await loadViewerContext(request, env, url);
+      return htmlResponse(
+        renderMcpPage({
+          siteUrl: ctx.viewer.siteUrl,
+          hudHidden: ctx.hudHidden,
+          mainSiteUrl,
+          viewer: ctx.viewer,
+          pathWithQuery: `${url.pathname}${url.search}`,
+        }),
+        200,
+        ctx.isPrivate
+      );
     }
 
     if (
@@ -785,6 +952,41 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       return await handleEventsWebhook(request, env);
     }
 
+    if (url.pathname === '/webhooks/discourse') {
+      if (request.method === 'POST') {
+        return await handleDiscourseWebhook(request, env);
+      }
+      const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+      response.headers.set('Allow', 'POST');
+      return response;
+    }
+
+    if (url.pathname === '/api/media') {
+      if (request.method !== 'POST') {
+        const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+        response.headers.set('Allow', 'POST');
+        return response;
+      }
+      if (!env.MEDIA) {
+        return jsonResponse({ error: 'media_bucket_not_configured' }, 503);
+      }
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      return await handleMediaUpload(request, env, auth.member.handle);
+    }
+
+    if (url.pathname.startsWith('/api/media/')) {
+      if (!isRead) {
+        const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+        response.headers.set('Allow', 'GET, HEAD');
+        return response;
+      }
+      if (!env.MEDIA) {
+        return jsonResponse({ error: 'media_bucket_not_configured' }, 503);
+      }
+      return await handleMediaServe(request, env, url.pathname.slice('/api/media/'.length));
+    }
+
     if (url.pathname === '/cdn-cgi/rum') {
       if (request.method === 'POST') {
         return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
@@ -794,42 +996,265 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       return response;
     }
 
+    const hallTopicFormMatch = /^\/halls\/([^/]+)\/topics$/.exec(url.pathname);
+    if (hallTopicFormMatch && request.method === 'POST') {
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      let hallSlug = '';
+      try {
+        hallSlug = decodeURIComponent(hallTopicFormMatch[1]).trim();
+      } catch {
+        return jsonResponse({ error: 'invalid_hall_slug' }, 400);
+      }
+      const bodyResult = await readBoundedText(request);
+      if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
+      const formParams = new URLSearchParams(bodyResult.text);
+      const title = (formParams.get('title') || '').trim();
+      const topicBody = (formParams.get('body') || '').trim();
+      if (!title || title.length > 200) return jsonResponse({ error: 'invalid_topic_title' }, 400);
+      if (!topicBody || topicBody.length > 20_000) return jsonResponse({ error: 'invalid_topic_body' }, 400);
+      const created = await createTopic(env, {
+        hallSlug,
+        authorHandle: auth.member.handle,
+        title,
+        body: topicBody,
+      });
+      if (!created.ok) return jsonResponse({ error: created.error }, created.status);
+      return new Response(null, {
+        status: 303,
+        headers: {
+          location: `/topics/${created.topic.id}`,
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
+    if (url.pathname === '/tiers/profile') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const bodyResult = await readBoundedText(request);
+      if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
+      const formParams = new URLSearchParams(bodyResult.text);
+      const payload: Record<string, unknown> = {};
+      const displayNameRaw = formParams.get('display_name');
+      if (displayNameRaw !== null) payload.display_name = displayNameRaw;
+      const regionRaw = formParams.get('home_region');
+      if (regionRaw !== null) payload.home_region = regionRaw;
+      const revRaw = (formParams.get('annual_revenue_usd') || '').trim();
+      const capRaw = (formParams.get('total_capital_usd') || '').trim();
+      if ((revRaw !== '') !== (capRaw !== '')) {
+        return jsonResponse({ error: 'incomplete_stage_calibration' }, 400);
+      }
+      if (revRaw !== '' && capRaw !== '') {
+        payload.annual_revenue_usd = Number(revRaw);
+        payload.total_capital_usd = Number(capRaw);
+      }
+      payload.hud_hidden = formParams.has('hud_hidden');
+      payload.sparks_opt_out = formParams.has('sparks_opt_out');
+      const validated = buildProfileUpdateInput(payload);
+      if (!validated.ok) return jsonResponse({ error: validated.error }, 400);
+      const updated = await updateMemberProfile(env, auth.member.handle, validated.input);
+      if (!updated) return jsonResponse({ error: 'member_not_found' }, 404);
+      return new Response(null, {
+        status: 303,
+        headers: {
+          location: '/tiers',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
     if (isRead) {
+      const pathWithQuery = `${url.pathname}${url.search}`;
       if (url.pathname === '/' || url.pathname === '') {
-        const [stats, halls, topics] = await Promise.all([
+        const [ctx, stats, halls, topics] = await Promise.all([
+          loadViewerContext(request, env, url),
           getOverviewStats(env),
           listHalls(env),
           listTopics(env, { limit: 12 }),
         ]);
         const tab = url.searchParams.get('tab') || 'all';
-        return htmlResponse(renderHomePage({ tab, hudHidden, mainSiteUrl, stats, halls, topics }));
+        return htmlResponse(
+          renderHomePage({
+            tab,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            stats,
+            halls,
+            topics,
+            viewer: ctx.viewer,
+            pathWithQuery,
+          }),
+          200,
+          ctx.isPrivate
+        );
+      }
+
+      if (url.pathname === '/halls') {
+        const [ctx, halls] = await Promise.all([loadViewerContext(request, env, url), listHalls(env)]);
+        return htmlResponse(
+          renderHallsIndexPage({ halls, hudHidden: ctx.hudHidden, mainSiteUrl, viewer: ctx.viewer }),
+          200,
+          ctx.isPrivate
+        );
       }
 
       if (url.pathname === '/tiers') {
-        const selectedTier = url.searchParams.get('level') || 'L0';
-        const selectedTrack = url.searchParams.get('track') || 'revenue_led';
-        return htmlResponse(renderTiersPage({ selectedTier, selectedTrack, hudHidden, mainSiteUrl }));
+        const ctx = await loadViewerContext(request, env, url);
+        const selectedTier = url.searchParams.get('level') || ctx.viewer.member?.tierCode || 'L0';
+        const selectedTrack = url.searchParams.get('track') || ctx.viewer.member?.track || 'revenue_led';
+        return htmlResponse(
+          renderTiersPage({
+            selectedTier,
+            selectedTrack,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            viewer: ctx.viewer,
+            pathWithQuery,
+          }),
+          200,
+          ctx.isPrivate
+        );
       }
 
       if (url.pathname === '/leaderboard') {
-        const members = await listSparksLeaderboard(env, 30, 50);
-        return htmlResponse(renderLeaderboardPage({ members, hudHidden, mainSiteUrl }));
+        const ctx = await loadViewerContext(request, env, url);
+        const parsedSeg = parseLeaderboardSegment(url.searchParams.get('segment'));
+        const segment = parsedSeg.ok ? parsedSeg.segment : 'overall';
+        const windowRaw = url.searchParams.get('window') ?? url.searchParams.get('days');
+        const windowDays = windowRaw === '90' ? 90 : clampInt(windowRaw ? Number.parseInt(windowRaw, 10) : 30, 30, 7, 90);
+        const members = env.DB
+          ? await listSegmentedLeaderboard(env, { segment, windowDays, limit: 50 })
+          : [];
+        return htmlResponse(
+          renderLeaderboardPage({
+            members,
+            segment,
+            windowDays,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            viewer: ctx.viewer,
+            pathWithQuery,
+          }),
+          200,
+          ctx.isPrivate
+        );
+      }
+
+      if (url.pathname === '/trophies') {
+        const ctx = await loadViewerContext(request, env, url);
+        const requestedHandle = (url.searchParams.get('handle') || '').trim();
+        const targetHandle = requestedHandle || ctx.viewer.member?.handle || null;
+        const memberTrophies = targetHandle ? await getMemberTrophies(env, targetHandle) : null;
+        return htmlResponse(
+          renderTrophiesPage({
+            catalog: TROPHY_CATALOG,
+            earnedBadges: memberTrophies?.earnedBadges ?? [],
+            totalRenown: memberTrophies?.totalRenown ?? 0,
+            streak: memberTrophies?.streak ?? null,
+            targetHandle: memberTrophies ? memberTrophies.handle : null,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            viewer: ctx.viewer,
+            pathWithQuery,
+          }),
+          200,
+          ctx.isPrivate
+        );
+      }
+
+      if (url.pathname === '/quests' || url.pathname === '/adventures') {
+        const ctx = await loadViewerContext(request, env, url);
+        const memberHandle = ctx.viewer.member?.handle;
+        const [adventures, bounties] = await Promise.all([
+          listAdventures(env, memberHandle),
+          listBounties(env, memberHandle),
+        ]);
+        return htmlResponse(
+          renderQuestsPage({
+            adventures,
+            openQuests: bounties.openQuests,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            viewer: ctx.viewer,
+          }),
+          200,
+          ctx.isPrivate
+        );
+      }
+
+      if (url.pathname === '/search') {
+        const ctx = await loadViewerContext(request, env, url);
+        const q = url.searchParams.get('q') || '';
+        const searchRes = await searchTopics(env, q, { limit: 20 });
+        return htmlResponse(
+          renderSearchPage({
+            query: searchRes.query,
+            results: searchRes.results,
+            engine: searchRes.engine,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            viewer: ctx.viewer,
+            pathWithQuery,
+          }),
+          200,
+          ctx.isPrivate
+        );
       }
 
       if (url.pathname.startsWith('/halls/')) {
+        const ctx = await loadViewerContext(request, env, url);
         const slug = url.pathname.slice('/halls/'.length).replace(/\/+$/, '');
         const hall = await getHallBySlug(env, slug);
-        if (!hall) return htmlResponse('<h1>Hall not found</h1><p><a href="/">Back to Guildalf</a></p>', 404);
+        if (!hall) {
+          return htmlResponse(
+            renderNotFoundPage({
+              heading: 'Hall not found',
+              message: 'That Guildalf hall does not exist.',
+              hudHidden: ctx.hudHidden,
+              mainSiteUrl,
+              viewer: ctx.viewer,
+            }),
+            404,
+            ctx.isPrivate
+          );
+        }
         const topics = await listTopics(env, { hallSlug: slug, limit: 25 });
-        return htmlResponse(renderHallPage({ hall, topics, hudHidden, mainSiteUrl }));
+        return htmlResponse(
+          renderHallPage({ hall, topics, hudHidden: ctx.hudHidden, mainSiteUrl, viewer: ctx.viewer }),
+          200,
+          ctx.isPrivate
+        );
       }
 
       if (url.pathname.startsWith('/topics/')) {
+        const ctx = await loadViewerContext(request, env, url);
         const idNum = Number.parseInt(url.pathname.slice('/topics/'.length).replace(/\/+$/, ''), 10);
         const detail = await getTopicDetail(env, idNum);
-        if (!detail) return htmlResponse('<h1>Topic not found</h1><p><a href="/">Back to Guildalf</a></p>', 404);
+        if (!detail) {
+          return htmlResponse(
+            renderNotFoundPage({
+              heading: 'Topic not found',
+              message: 'That Guildalf discussion thread could not be found.',
+              hudHidden: ctx.hudHidden,
+              mainSiteUrl,
+              viewer: ctx.viewer,
+            }),
+            404,
+            ctx.isPrivate
+          );
+        }
         return htmlResponse(
-          renderTopicPage({ topic: detail.topic, replies: detail.replies, hudHidden, mainSiteUrl })
+          renderTopicPage({
+            topic: detail.topic,
+            replies: detail.replies,
+            hudHidden: ctx.hudHidden,
+            mainSiteUrl,
+            viewer: ctx.viewer,
+          }),
+          200,
+          ctx.isPrivate
         );
       }
     }
@@ -857,5 +1282,12 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     return handleRequest(request, env);
+  },
+  async email(
+    message: ForwardableEmailMessageLike,
+    env: WorkerEnv,
+    _ctx?: unknown
+  ): Promise<void> {
+    await handleInboundEmail(message, env);
   },
 };

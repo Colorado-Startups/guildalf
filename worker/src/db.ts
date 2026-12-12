@@ -32,9 +32,33 @@ export interface D1DatabaseLike {
   prepare(query: string): D1PreparedLike;
 }
 
+export interface R2HttpMetadataLike {
+  contentType?: string;
+}
+
+export interface R2ObjectLike {
+  key?: string;
+  size?: number;
+  etag?: string;
+  httpEtag?: string;
+  httpMetadata?: R2HttpMetadataLike;
+  body?: ReadableStream;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
+  bytes?: () => Promise<Uint8Array>;
+}
+
+export interface R2PutOptionsLike {
+  httpMetadata?: R2HttpMetadataLike | Headers;
+  customMetadata?: Record<string, string>;
+}
+
 export interface R2BucketLike {
-  put(key: string, value: unknown): Promise<unknown>;
-  get(key: string): Promise<unknown>;
+  put(
+    key: string,
+    value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null | Blob,
+    options?: R2PutOptionsLike
+  ): Promise<unknown>;
+  get(key: string): Promise<R2ObjectLike | null>;
 }
 
 export interface WorkerEnv {
@@ -46,6 +70,8 @@ export interface WorkerEnv {
   MCP_PROTOCOL_VERSION?: string;
   GITHUB_WEBHOOK_SECRET?: string;
   EVENTS_WEBHOOK_SECRET?: string;
+  DISCOURSE_WEBHOOK_SECRET?: string;
+  INBOUND_EMAIL_DOMAIN?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   SESSION_SECRET?: string;
