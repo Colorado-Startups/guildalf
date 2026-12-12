@@ -74,7 +74,7 @@ const CAMEL_KEY_RE = /[a-z]Keys?(?:$|[A-Z0-9_-])/;
 const SAFE_SUMMARY_FIELDS: Readonly<Record<QuestId, readonly string[]>> = {
   Q1: ['mcpMode', 'mcpUrl', 'configuredClients'],
   Q2: ['githubOrg', 'repoName', 'branch'],
-  Q3: ['cloudflareAccountId', 'd1DatabaseId', 'r2Bucket', 'hostname', 'workerUrl'],
+  Q3: ['cloudflareAccountId', 'd1DatabaseId', 'scriptName', 'd1Name', 'r2Bucket', 'hostname', 'workerUrl'],
   Q4: ['tiersCount', 'karmaWindowDays', 'peerKudosDailyCap', 'privateDollarsHidden', 'forumMode', 'trophiesEnabled'],
   Q5: ['enabledAdventures', 'mcpUrl'],
 };
@@ -90,6 +90,7 @@ export interface QuestState {
   communityName: string;
   createdAt: string;
   updatedAt: string;
+  deployedMcpUrl?: string;
   completed: Partial<Record<QuestId, CompletedQuestEntry>>;
 }
 
@@ -212,6 +213,12 @@ export function validateQuestInputs(questId: string, inputs: unknown): inputs is
   } else if (def.id === 'Q3') {
     if (!isNonEmptyString(inputs.cloudflareAccountId)) errors.push('cloudflareAccountId is required');
     if (!isNonEmptyString(inputs.d1DatabaseId)) errors.push('d1DatabaseId is required');
+    if (inputs.scriptName !== undefined && !isNonEmptyString(inputs.scriptName)) {
+      errors.push('scriptName must be non-empty when provided');
+    }
+    if (inputs.d1Name !== undefined && !isNonEmptyString(inputs.d1Name)) {
+      errors.push('d1Name must be non-empty when provided');
+    }
     if (!isNonEmptyString(inputs.hostname)) errors.push('hostname is required');
     if (!isHttpsUrl(inputs.workerUrl)) errors.push('workerUrl must be a valid https URL');
     if (inputs.r2Bucket !== undefined && !isNonEmptyString(inputs.r2Bucket)) {
@@ -295,11 +302,13 @@ export function normalizeQuestState(state: unknown): QuestState {
   }
   const communityName = isNonEmptyString(state.communityName) ? state.communityName.trim() : 'My Guild';
   const now = new Date().toISOString();
+  const deployedMcpUrl = isValidMcpEndpoint(state.deployedMcpUrl) ? state.deployedMcpUrl : undefined;
   return {
     version: STATE_SCHEMA_VERSION,
     communityName,
     createdAt: isNonEmptyString(state.createdAt) ? state.createdAt : now,
     updatedAt: isNonEmptyString(state.updatedAt) ? state.updatedAt : now,
+    ...(deployedMcpUrl ? { deployedMcpUrl } : {}),
     completed: validCompleted,
   };
 }
@@ -341,10 +350,12 @@ export function resetQuest(state: unknown, questId: string, now: string = new Da
   for (let i = startIndex; i < QUESTS.length; i++) {
     delete nextCompleted[QUESTS[i].id];
   }
+  const keepDeployedMcpUrl = startIndex > 2 ? normalized.deployedMcpUrl : undefined;
   return {
     ...normalized,
     version: STATE_SCHEMA_VERSION,
     updatedAt: now,
+    ...(keepDeployedMcpUrl ? { deployedMcpUrl: keepDeployedMcpUrl } : { deployedMcpUrl: undefined }),
     completed: nextCompleted,
   };
 }

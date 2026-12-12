@@ -110,10 +110,14 @@ export function resolveQ3CompletionInputs(raw
                               
                        
                     
+                      
+                  
                     
  )   
                               
                        
+                     
+                 
                     
                    
                     
@@ -136,14 +140,45 @@ export function resolveQ3CompletionInputs(raw
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
     throw new Error('Worker URL must be a valid credential-free https:// URL.');
   }
+  const scriptName = (raw.scriptName ?? '').trim().toLowerCase() || 'my-guild';
+  const d1Name = (raw.d1Name ?? '').trim().toLowerCase() || 'guildalf-db';
   const r2Bucket = raw.r2Bucket?.trim() || undefined;
   return {
     cloudflareAccountId: accountId,
     d1DatabaseId,
+    scriptName,
+    d1Name,
     r2Bucket,
     hostname: parsed.hostname,
     workerUrl: workerUrlRaw,
   };
+}
+
+export function resolveHydratedMcpUrl(state            , keyringWorkerUrl                )         {
+  const q5Url = typeof state.completed.Q5?.summary?.mcpUrl === 'string' ? state.completed.Q5.summary.mcpUrl.trim() : '';
+  if (q5Url && isValidMcpEndpoint(q5Url)) {
+    return q5Url;
+  }
+  if (state.deployedMcpUrl && isValidMcpEndpoint(state.deployedMcpUrl)) {
+    return state.deployedMcpUrl;
+  }
+
+  const q1Url = typeof state.completed.Q1?.summary?.mcpUrl === 'string' ? state.completed.Q1.summary.mcpUrl.trim() : '';
+  const q1Mode = typeof state.completed.Q1?.summary?.mcpMode === 'string' ? state.completed.Q1.summary.mcpMode : '';
+  const q1IsCustomLiveHost =
+    Boolean(q1Url) && q1Url !== DEFAULT_MCP_URL && q1Url.startsWith('https://') && q1Mode !== 'local_preview';
+
+  const q3WorkerUrl =
+    typeof state.completed.Q3?.summary?.workerUrl === 'string' ? state.completed.Q3.summary.workerUrl.trim() : '';
+  const liveWorker = q3WorkerUrl || (keyringWorkerUrl ?? '').trim();
+  if (!q1IsCustomLiveHost && liveWorker.startsWith('https://')) {
+    return `${liveWorker.replace(/\/+$/, '')}/mcp`;
+  }
+
+  if (q1Url && isValidMcpEndpoint(q1Url)) {
+    return q1Url;
+  }
+  return DEFAULT_MCP_URL;
 }
 
 function getTauri()                   {
@@ -227,13 +262,21 @@ export function initApp()       {
     adventureGrid.append(label);
   }
 
+  const updateBundlePreview = () => {
+    const mcpUrl = inputVal('mcpUrlInput') || DEFAULT_MCP_URL;
+    const scriptName = inputVal('scriptNameInput') || 'my-guild';
+    const d1Name = inputVal('d1NameInput') || 'guildalf-db';
+    const forumMode = inputVal('forumModeSelect') || 'cloudflare';
+    byId('bundlePreviewOut').textContent =
+      `MCP ZIP target: ${mcpUrl} | Config export: worker=${scriptName}, d1=${d1Name}, forum=${forumMode}`;
+  };
+
   const hydrateFromState = () => {
     setInputVal('communityName', state.communityName);
 
     const q1 = state.completed.Q1?.summary;
     if (q1) {
       if (typeof q1.mcpMode === 'string') setInputVal('mcpModeSelect', q1.mcpMode);
-      if (typeof q1.mcpUrl === 'string' && q1.mcpUrl.trim()) setInputVal('mcpUrlInput', q1.mcpUrl);
       if (Array.isArray(q1.configuredClients)) {
         const chosen = new Set(q1.configuredClients.filter((c)              => typeof c === 'string'));
         for (const cb of document.querySelectorAll                  ('input[name="surface"]')) {
@@ -252,6 +295,8 @@ export function initApp()       {
     if (q3) {
       if (typeof q3.cloudflareAccountId === 'string') setInputVal('cfAccountIdInput', q3.cloudflareAccountId);
       if (typeof q3.d1DatabaseId === 'string') setInputVal('d1IdInput', q3.d1DatabaseId);
+      if (typeof q3.scriptName === 'string' && q3.scriptName.trim()) setInputVal('scriptNameInput', q3.scriptName);
+      if (typeof q3.d1Name === 'string' && q3.d1Name.trim()) setInputVal('d1NameInput', q3.d1Name);
       if (typeof q3.r2Bucket === 'string') setInputVal('r2BucketInput', q3.r2Bucket);
       if (typeof q3.workerUrl === 'string' && q3.workerUrl.trim()) setInputVal('workerUrlOut', q3.workerUrl);
     }
@@ -265,7 +310,6 @@ export function initApp()       {
 
     const q5 = state.completed.Q5?.summary;
     if (q5) {
-      if (typeof q5.mcpUrl === 'string' && q5.mcpUrl.trim()) setInputVal('mcpUrlInput', q5.mcpUrl);
       if (Array.isArray(q5.enabledAdventures)) {
         const chosen = new Set(q5.enabledAdventures.filter((a)              => typeof a === 'string'));
         for (const cb of document.querySelectorAll                  ('input[name="adventure"]')) {
@@ -273,6 +317,13 @@ export function initApp()       {
         }
       }
     }
+
+    const resolvedMcp = resolveHydratedMcpUrl(state);
+    setInputVal('mcpUrlInput', resolvedMcp);
+    if (resolvedMcp.startsWith('https://') && inputVal('mcpModeSelect') === 'local_preview' && (state.deployedMcpUrl || q3?.workerUrl)) {
+      setInputVal('mcpModeSelect', 'remote_https');
+    }
+    updateBundlePreview();
   };
   hydrateFromState();
 
@@ -327,9 +378,8 @@ export function initApp()       {
       const workerUrl = await tauri.invoke               ('secret_get', { name: 'cf-worker-url' });
       if (workerUrl) {
         setInputVal('workerUrlOut', workerUrl);
-        if (!state.completed.Q1?.summary?.mcpUrl && !state.completed.Q5?.summary?.mcpUrl) {
-          setInputVal('mcpUrlInput', `${workerUrl.replace(/\/+$/, '')}/mcp`);
-        }
+        setInputVal('mcpUrlInput', resolveHydratedMcpUrl(state, workerUrl));
+        updateBundlePreview();
       }
       const repoUrl = await tauri.invoke               ('secret_get', { name: 'gh-repo-url' });
       if (repoUrl) {
@@ -408,12 +458,14 @@ export function initApp()       {
   const exportGuildConfigs = async () => {
     const communityName = inputVal('communityName') || state.communityName || 'My Guild';
     const scriptName = inputVal('scriptNameInput') || inputVal('ghRepoName') || 'my-guild';
+    const d1Name = inputVal('d1NameInput') || 'guildalf-db';
     const workersUrl = inputVal('workerUrlOut');
     const d1DatabaseId = inputVal('d1IdInput');
     const r2Bucket = inputVal('r2BucketInput') || undefined;
     const forumMode = (inputVal('forumModeSelect') || 'cloudflare')             ;
     const zipBytes = buildGuildConfigZip({
       scriptName,
+      d1Name,
       communityName,
       workersUrl,
       d1DatabaseId,
@@ -670,7 +722,24 @@ export function initApp()       {
       });
       setInputVal('workerUrlOut', res.workerUrl);
       setInputVal('d1IdInput', res.d1DatabaseId);
-      setInputVal('mcpUrlInput', `${res.workerUrl.replace(/\/+$/, '')}/mcp`);
+      const deployedMcpUrl = `${res.workerUrl.replace(/\/+$/, '')}/mcp`;
+      setInputVal('mcpModeSelect', 'remote_https');
+      setInputVal('mcpUrlInput', deployedMcpUrl);
+      state = { ...state, deployedMcpUrl };
+      if (state.completed.Q1 && state.completed.Q2) {
+        const q3Inputs = resolveQ3CompletionInputs({
+          cloudflareAccountId: accountId,
+          d1DatabaseId: res.d1DatabaseId,
+          scriptName,
+          d1Name,
+          workerUrl: res.workerUrl,
+          r2Bucket: res.r2Bucket ?? undefined,
+        });
+        state = completeQuest(state, 'Q3', q3Inputs);
+      }
+      persistState(state);
+      renderProgress();
+      updateBundlePreview();
       setStatus(`Deployed ${res.workerUrl} (D1 ${res.d1DatabaseId}, synced ${res.secretsSynced.length} secrets).`);
     } catch (err) {
       setStatus(formatInvokeError(err));
@@ -682,12 +751,25 @@ export function initApp()       {
       const q3Inputs = resolveQ3CompletionInputs({
         cloudflareAccountId: inputVal('cfAccountIdInput'),
         d1DatabaseId: inputVal('d1IdInput'),
+        scriptName: inputVal('scriptNameInput'),
+        d1Name: inputVal('d1NameInput'),
         workerUrl: inputVal('workerUrlOut'),
         r2Bucket: inputVal('r2BucketInput') || undefined,
       });
-      state = completeQuest(state, 'Q3', q3Inputs);
+      const deployedMcpUrl = `${q3Inputs.workerUrl}/mcp`;
+      const q1Url = typeof state.completed.Q1?.summary?.mcpUrl === 'string' ? state.completed.Q1.summary.mcpUrl.trim() : '';
+      const q1Mode = typeof state.completed.Q1?.summary?.mcpMode === 'string' ? state.completed.Q1.summary.mcpMode : '';
+      const q1IsCustomLiveHost =
+        Boolean(q1Url) && q1Url !== DEFAULT_MCP_URL && q1Url.startsWith('https://') && q1Mode !== 'local_preview';
+      const nextState = q1IsCustomLiveHost ? state : { ...state, deployedMcpUrl };
+      state = completeQuest(nextState, 'Q3', q3Inputs);
+      if (!q1IsCustomLiveHost) {
+        setInputVal('mcpModeSelect', 'remote_https');
+        setInputVal('mcpUrlInput', deployedMcpUrl);
+      }
       persistState(state);
       renderProgress();
+      updateBundlePreview();
       setStatus(`Quest 3 complete (+200 XP). Edge Worker ${q3Inputs.workerUrl} recorded.`);
     } catch (err) {
       setStatus(formatInvokeError(err));
@@ -731,10 +813,15 @@ export function initApp()       {
     }
   });
 
+  for (const fieldId of ['mcpUrlInput', 'scriptNameInput', 'd1NameInput', 'forumModeSelect']) {
+    byId(fieldId).addEventListener('change', updateBundlePreview);
+  }
+
   byId('resetProgressBtn').addEventListener('click', () => {
     state = resetQuest(state, 'Q1');
     persistState(state);
     renderProgress();
+    updateBundlePreview();
     setStatus('Quest progress reset to 0 XP (L0 Trailhead).');
   });
 

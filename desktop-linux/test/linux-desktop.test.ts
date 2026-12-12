@@ -156,6 +156,7 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
 
   const cfgEntries = buildGuildConfigEntries({
     scriptName: 'co-guild',
+    d1Name: 'custom_founders_db',
     communityName: 'Colorado Founders',
     workersUrl: 'https://co-guild.example.workers.dev/',
     d1DatabaseId: 'd1-uuid-99',
@@ -165,6 +166,8 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
   assert.ok(cfgEntries['guild.config.yaml'].includes('primary_domain: "co-guild.example.workers.dev"'));
   assert.ok(cfgEntries['guild.config.yaml'].includes('discourse-bridge'));
   const wrangler = JSON.parse(cfgEntries['wrangler.jsonc']);
+  assert.equal(wrangler.name, 'co-guild');
+  assert.equal(wrangler.d1_databases[0].database_name, 'custom_founders_db');
   assert.equal(wrangler.d1_databases[0].database_id, 'd1-uuid-99');
   assert.equal(wrangler.r2_buckets[0].bucket_name, 'guild-media');
 });
@@ -194,9 +197,13 @@ test('5-quest 800 XP state machine strips secrets and enforces prerequisites', a
   state = completeQuest(state, 'Q3', {
     cloudflareAccountId: '0123456789abcdef0123456789abcdef',
     d1DatabaseId: 'db-uuid-1',
+    scriptName: 'co-guild',
+    d1Name: 'custom_founders_db',
     hostname: 'community.coloradostartups.org',
     workerUrl: 'https://community.coloradostartups.org',
   });
+  assert.equal(state.completed.Q3?.summary.scriptName, 'co-guild');
+  assert.equal(state.completed.Q3?.summary.d1Name, 'custom_founders_db');
   for (const badInt of [Number.NaN, Number.POSITIVE_INFINITY, 15.5]) {
     assert.throws(() =>
       completeQuest(state, 'Q4', {
@@ -263,9 +270,12 @@ test('Wax Seal digest helper verifies matching SHA-256 and blocks tampering', as
   assert.equal(badDigest.ok, false);
 });
 
-test('app helpers format structured Tauri ConnectError objects and require explicit Q3 coordinates', async () => {
-  const { formatInvokeError, resolveQ3CompletionInputs } = await import(
+test('app helpers format structured Tauri ConnectError objects and preserve deployed /mcp URL across reopen', async () => {
+  const { formatInvokeError, resolveHydratedMcpUrl, resolveQ3CompletionInputs } = await import(
     pathToFileURL(join(LINUX_ROOT, 'dist/app.js')).href
+  );
+  const { completeQuest, createQuestState } = await import(
+    pathToFileURL(join(LINUX_ROOT, 'dist/quests.js')).href
   );
 
   assert.equal(
@@ -295,11 +305,68 @@ test('app helpers format structured Tauri ConnectError objects and require expli
   const ok = resolveQ3CompletionInputs({
     cloudflareAccountId: '0123456789abcdef0123456789abcdef',
     d1DatabaseId: 'db-uuid-1',
+    scriptName: 'My-Guild',
+    d1Name: 'Custom_Founders_DB',
     workerUrl: 'https://my-guild.workers.dev/',
     r2Bucket: 'guild-media',
   });
+  assert.equal(ok.scriptName, 'my-guild');
+  assert.equal(ok.d1Name, 'custom_founders_db');
   assert.equal(ok.hostname, 'my-guild.workers.dev');
   assert.equal(ok.workerUrl, 'https://my-guild.workers.dev');
+
+  // Reopen hydration between Q3 & Q5 uses deployed Q3 worker URL over default Q1 URL.
+  let s = createQuestState('Colorado Founders');
+  s = completeQuest(s, 'Q1', {
+    mcpMode: 'remote_https',
+    mcpUrl: 'https://community.coloradostartups.org/mcp',
+    configuredClients: ['claude'],
+  });
+  s = completeQuest(s, 'Q2', { githubOrg: 'Colorado-Startups', repoName: 'co-guild', branch: 'main' });
+  s = completeQuest(s, 'Q3', {
+    cloudflareAccountId: '0123456789abcdef0123456789abcdef',
+    d1DatabaseId: 'db-uuid-1',
+    scriptName: 'co-guild',
+    d1Name: 'guild_db',
+    hostname: 'co-guild.example.workers.dev',
+    workerUrl: 'https://co-guild.example.workers.dev',
+  });
+  assert.equal(resolveHydratedMcpUrl(s), 'https://co-guild.example.workers.dev/mcp');
+
+  // If Q1 targeted a non-default live custom host and user did not deploy via cfDeployBtn, keep Q1 host.
+  let sCustom = createQuestState('Colorado Founders');
+  sCustom = completeQuest(sCustom, 'Q1', {
+    mcpMode: 'remote_https',
+    mcpUrl: 'https://custom.example.org/mcp',
+    configuredClients: ['claude'],
+  });
+  sCustom = completeQuest(sCustom, 'Q2', { githubOrg: 'Colorado-Startups', repoName: 'co-guild', branch: 'main' });
+  sCustom = completeQuest(sCustom, 'Q3', {
+    cloudflareAccountId: '0123456789abcdef0123456789abcdef',
+    d1DatabaseId: 'db-uuid-1',
+    hostname: 'co-guild.example.workers.dev',
+    workerUrl: 'https://co-guild.example.workers.dev',
+  });
+  assert.equal(resolveHydratedMcpUrl(sCustom), 'https://custom.example.org/mcp');
+
+  // Explicit deployedMcpUrl from cfDeployBtn or Q5 final URL takes priority.
+  assert.equal(
+    resolveHydratedMcpUrl({ ...sCustom, deployedMcpUrl: 'https://deployed.example.workers.dev/mcp' }),
+    'https://deployed.example.workers.dev/mcp'
+  );
+  sCustom = completeQuest(sCustom, 'Q4', {
+    tiersCount: 6,
+    karmaWindowDays: 30,
+    peerKudosDailyCap: 3,
+    privateDollarsHidden: true,
+    forumMode: 'cloudflare',
+    trophiesEnabled: true,
+  });
+  sCustom = completeQuest(sCustom, 'Q5', {
+    enabledAdventures: ['first-ascent'],
+    mcpUrl: 'https://final.example.org/mcp',
+  });
+  assert.equal(resolveHydratedMcpUrl(sCustom), 'https://final.example.org/mcp');
 });
 
 test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content rules hold', () => {

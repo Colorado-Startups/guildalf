@@ -236,20 +236,29 @@ async fn resolve_cf_bearers(state: &AppState) -> Result<(String, Option<String>)
     }
 }
 
-async fn run_with_cf_fallback<'a, T, F, Fut>(
-    http: &'a reqwest::Client, primary: &'a str, fallback: Option<&'a str>, op: F,
-) -> Result<(T, bool), cloudflare::DeployError>
+async fn run_with_cf_fallback_base<'a, T, F, Fut>(
+    http: &'a reqwest::Client, base: &'a str, primary: &'a str, fallback: Option<&'a str>, op: F,
+) -> Result<T, cloudflare::DeployError>
 where
     F: Fn(cloudflare::Client<'a>) -> Fut,
     Fut: std::future::Future<Output = Result<T, cloudflare::DeployError>>,
 {
-    match op(cloudflare::Client { http, base: cloudflare::API, bearer: primary }).await {
+    match op(cloudflare::Client { http, base, bearer: primary }).await {
         Err(cloudflare::DeployError::NoAccess) if fallback.is_some() => {
-            let res = op(cloudflare::Client { http, base: cloudflare::API, bearer: fallback.unwrap() }).await?;
-            Ok((res, true))
+            op(cloudflare::Client { http, base, bearer: fallback.unwrap() }).await
         }
-        res => res.map(|v| (v, false)),
+        res => res,
     }
+}
+
+async fn run_with_cf_fallback<'a, T, F, Fut>(
+    http: &'a reqwest::Client, primary: &'a str, fallback: Option<&'a str>, op: F,
+) -> Result<T, cloudflare::DeployError>
+where
+    F: Fn(cloudflare::Client<'a>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, cloudflare::DeployError>>,
+{
+    run_with_cf_fallback_base(http, cloudflare::API, primary, fallback, op).await
 }
 
 #[tauri::command]
@@ -278,7 +287,7 @@ fn cf_disconnect(state: State<'_, AppState>) {
 async fn cf_accounts(state: State<'_, AppState>) -> Result<Vec<cloudflare::Account>, String> {
     let (primary, fallback) = resolve_cf_bearers(&state).await?;
     run_with_cf_fallback(&state.http, &primary, fallback.as_deref(), |c| async move { c.list_accounts().await })
-        .await.map(|(accounts, _)| accounts).map_err(|e| e.to_string())
+        .await.map_err(|e| e.to_string())
 }
 
 #[derive(serde::Deserialize)]
@@ -352,15 +361,13 @@ fn validate_deploy_request(req: DeployGuildRequest) -> Result<ValidatedDeployInp
 async fn cf_deploy_guildalf(app: AppHandle, req: DeployGuildRequest, state: State<'_, AppState>) -> Result<DeployGuildResult, String> {
     let inputs = validate_deploy_request(req)?;
     let (primary, fallback) = resolve_cf_bearers(&state).await?;
+    let fb = fallback.as_deref();
     let acct = &inputs.account_id;
     let script = &inputs.script_name;
 
-    let (exists, used_fb) = run_with_cf_fallback(&state.http, &primary, fallback.as_deref(), |c| async move {
+    let exists = run_with_cf_fallback(&state.http, &primary, fb, |c| async move {
         c.script_exists(acct, script).await
     }).await.map_err(|e| e.to_string())?;
-
-    let mut working_bearer: &str = if used_fb { fallback.as_deref().unwrap() } else { &primary };
-    let mut remaining_fallback: Option<&str> = if used_fb { None } else { fallback.as_deref() };
 
     if exists && !inputs.allow_overwrite {
         return Err(format!("Worker '{}' already exists on this Cloudflare account. Check Replace existing live Worker or pick a new name.", inputs.script_name));
@@ -376,13 +383,9 @@ async fn cf_deploy_guildalf(app: AppHandle, req: DeployGuildRequest, state: Stat
         return Err(String::from("Deploy approval cancelled"));
     }
     if !inputs.allow_overwrite {
-        let (post_exists, post_fb) = run_with_cf_fallback(&state.http, working_bearer, remaining_fallback, |c| async move {
+        let post_exists = run_with_cf_fallback(&state.http, &primary, fb, |c| async move {
             c.script_exists(acct, script).await
         }).await.map_err(|e| e.to_string())?;
-        if post_fb {
-            working_bearer = remaining_fallback.unwrap();
-            remaining_fallback = None;
-        }
         if post_exists {
             return Err(format!("Worker '{}' was created while Wax Seal was open. Pick a new name or allow overwrite.", inputs.script_name));
         }
@@ -392,41 +395,28 @@ async fn cf_deploy_guildalf(app: AppHandle, req: DeployGuildRequest, state: Stat
         Some(existing) => existing,
         None => {
             let db_name = &inputs.d1_name;
-            let (db, d1_fb) = run_with_cf_fallback(&state.http, working_bearer, remaining_fallback, |c| async move {
+            run_with_cf_fallback(&state.http, &primary, fb, |c| async move {
                 c.create_d1_database(acct, db_name).await
             }).await.map_err(|e| match e {
                 cloudflare::DeployError::NoAccess => String::from("Cloudflare OAuth token lacks D1 permission (HTTP 403). Save a scoped Cloudflare API Token (cf-api-token) in OS Keyring or enter an existing D1 database ID."),
                 other => other.to_string(),
-            })?;
-            if d1_fb {
-                working_bearer = remaining_fallback.unwrap();
-                remaining_fallback = None;
-            }
-            db.uuid
+            })?.uuid
         }
     };
 
     let r2_ref = inputs.r2_bucket.as_deref();
-    let (r2_name, r2_fb) = run_with_cf_fallback(&state.http, working_bearer, remaining_fallback, |c| async move {
+    let r2_name = run_with_cf_fallback(&state.http, &primary, fb, |c| async move {
         c.ensure_optional_r2_bucket(acct, r2_ref).await
     }).await.map_err(|e| e.to_string())?;
-    if r2_fb {
-        working_bearer = remaining_fallback.unwrap();
-        remaining_fallback = None;
-    }
 
     let worker_js = &inputs.worker_js;
     let d1_ref = &d1_id;
     let r2_opt = r2_name.as_deref();
     let comm_name = &inputs.community_name;
     let allow_overwrite = inputs.allow_overwrite;
-    let (worker_url, dep_fb) = run_with_cf_fallback(&state.http, working_bearer, remaining_fallback, |c| async move {
+    let worker_url = run_with_cf_fallback(&state.http, &primary, fb, |c| async move {
         c.deploy_guildalf_worker(acct, script, worker_js, d1_ref, r2_opt, comm_name, allow_overwrite).await
     }).await.map_err(|e| e.to_string())?;
-    if dep_fb {
-        working_bearer = remaining_fallback.unwrap();
-        remaining_fallback = None;
-    }
 
     let mut secret_pairs = Vec::new();
     for (k_name, cf_name) in [("webhook-hmac-secret", "GITHUB_WEBHOOK_SECRET"), ("events-hmac-secret", "EVENTS_WEBHOOK_SECRET"), ("session-secret", "SESSION_SECRET")] {
@@ -434,7 +424,7 @@ async fn cf_deploy_guildalf(app: AppHandle, req: DeployGuildRequest, state: Stat
     }
     let refs: Vec<(&str, &str)> = secret_pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let refs_slice = refs.as_slice();
-    let (secrets_synced, _) = run_with_cf_fallback(&state.http, working_bearer, remaining_fallback, |c| async move {
+    let secrets_synced = run_with_cf_fallback(&state.http, &primary, fb, |c| async move {
         c.set_worker_secrets(acct, script, refs_slice).await
     }).await.map_err(|e| e.to_string())?;
 
@@ -639,25 +629,106 @@ mod tests {
     }
 
     #[test]
-    fn cf_fallback_switches_to_api_token_and_reports_fallback_used() {
+    fn cf_fallback_supports_split_workers_pkce_and_d1_api_token_across_steps() {
+        use std::net::Ipv4Addr;
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
-            let http = reqwest::Client::new();
-            let (val, used_fb) = run_with_cf_fallback(&http, "pkce-tok", Some("api-tok"), |c| async move {
-                if c.bearer == "pkce-tok" {
-                    Err(cloudflare::DeployError::NoAccess)
-                } else {
-                    Ok(c.bearer.to_owned())
-                }
-            }).await.unwrap();
-            assert_eq!(val, "api-tok");
-            assert!(used_fb);
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else { break; };
+                    tokio::spawn(async move {
+                        let mut buf = Vec::new();
+                        let mut tmp = [0u8; 4096];
+                        let mut hdr_end_pos = None;
+                        let mut content_len = 0usize;
+                        loop {
+                            let Ok(n) = sock.read(&mut tmp).await else { return; };
+                            if n == 0 { break; }
+                            buf.extend_from_slice(&tmp[..n]);
+                            if hdr_end_pos.is_none()
+                                && let Some(pos) = String::from_utf8_lossy(&buf).find("\r\n\r\n")
+                            {
+                                hdr_end_pos = Some(pos);
+                                content_len = String::from_utf8_lossy(&buf[..pos])
+                                    .lines()
+                                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok())
+                                    .unwrap_or(0);
+                            }
+                            if let Some(pos) = hdr_end_pos && buf.len() >= pos + 4 + content_len {
+                                break;
+                            }
+                        }
+                        let raw = String::from_utf8_lossy(&buf);
+                        let req_line = raw.lines().next().unwrap_or("");
+                        let path = req_line.split_whitespace().nth(1).unwrap_or("");
+                        let auth = raw.lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+                            .unwrap_or("");
+                        let is_pkce = auth.contains("pkce-workers-only");
+                        let is_api_tok = auth.contains("api-d1-only");
 
-            let (val2, used_fb2) = run_with_cf_fallback(&http, "api-tok", None, |c| async move {
-                Ok(c.bearer.to_owned())
+                        let (status, body) = if path.contains("/d1/database") {
+                            if is_api_tok {
+                                ("200 OK", r#"{"success":true,"result":{"uuid":"db-split-42","name":"guildalf-db"}}"#)
+                            } else {
+                                ("403 Forbidden", r#"{"success":false,"errors":[{"message":"D1 forbidden for PKCE"}]}"#)
+                            }
+                        } else if path.contains("/workers/scripts/my-guild") && req_line.starts_with("GET ") {
+                            if is_pkce {
+                                ("404 Not Found", r#"{"success":false,"errors":[]}"#)
+                            } else {
+                                ("403 Forbidden", r#"{"success":false,"errors":[{"message":"Workers forbidden for D1 token"}]}"#)
+                            }
+                        } else if path.contains("/workers/subdomain") {
+                            if is_pkce {
+                                ("200 OK", r#"{"success":true,"result":{"subdomain":"co-guild"}}"#)
+                            } else {
+                                ("403 Forbidden", r#"{"success":false,"errors":[]}"#)
+                            }
+                        } else if path.contains("/workers/scripts/my-guild") {
+                            if is_pkce {
+                                ("200 OK", r#"{"success":true,"result":{"id":"ok"}}"#)
+                            } else {
+                                ("403 Forbidden", r#"{"success":false,"errors":[{"message":"Workers write forbidden for D1 token"}]}"#)
+                            }
+                        } else {
+                            ("404 Not Found", r#"{"success":false,"errors":[]}"#)
+                        };
+                        let resp = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    });
+                }
+            });
+
+            let http = reqwest::Client::new();
+            let base = format!("http://127.0.0.1:{port}");
+            let acct = "0123456789abcdef0123456789abcdef";
+            let primary = "pkce-workers-only";
+            let fb = Some("api-d1-only");
+
+            let exists = run_with_cf_fallback_base(&http, &base, primary, fb, |c| async move {
+                c.script_exists(acct, "my-guild").await
             }).await.unwrap();
-            assert_eq!(val2, "api-tok");
-            assert!(!used_fb2);
+            assert!(!exists);
+
+            let db = run_with_cf_fallback_base(&http, &base, primary, fb, |c| async move {
+                c.create_d1_database(acct, "guildalf-db").await
+            }).await.unwrap();
+            assert_eq!(db.uuid, "db-split-42");
+
+            let url = run_with_cf_fallback_base(&http, &base, primary, fb, |c| async move {
+                c.deploy_guildalf_worker(acct, "my-guild", "export default {}", &db.uuid, None, "Colorado Founders", false).await
+            }).await.unwrap();
+            assert_eq!(url, "https://my-guild.co-guild.workers.dev");
+
+            let synced = run_with_cf_fallback_base(&http, &base, primary, fb, |c| async move {
+                c.set_worker_secrets(acct, "my-guild", &[("GITHUB_WEBHOOK_SECRET", "whsec_split")]).await
+            }).await.unwrap();
+            assert_eq!(synced, vec![String::from("GITHUB_WEBHOOK_SECRET")]);
         });
     }
 }

@@ -458,6 +458,7 @@ export function buildMcpBundleZip(input: BundleBuildInput): Uint8Array {
 
 export interface GuildConfigExportInput {
   scriptName: string;
+  d1Name?: string;
   communityName: string;
   workersUrl: string;
   d1DatabaseId: string;
@@ -467,6 +468,7 @@ export interface GuildConfigExportInput {
 
 export function buildGuildConfigEntries(input: GuildConfigExportInput): Record<string, string> {
   const cleanName = input.scriptName.trim().toLowerCase() || 'my-guild';
+  const cleanD1Name = (input.d1Name ?? '').trim().toLowerCase() || `${cleanName}-db`;
   const cleanComm = input.communityName.trim() || 'My Guild';
   const parsed = new URL(input.workersUrl.trim());
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
@@ -514,7 +516,7 @@ export function buildGuildConfigEntries(input: GuildConfigExportInput): Record<s
     d1_databases: [
       {
         binding: 'DB',
-        database_name: `${cleanName}-db`,
+        database_name: cleanD1Name,
         database_id: d1Id,
         migrations_dir: 'migrations',
       },
