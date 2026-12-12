@@ -9,10 +9,17 @@ import {
   clampInt,
   computeProgressionTier,
   evaluatePeerKudosAward,
+  getTierByCode,
   type KarmaEventType,
   type PublicMemberProfile,
+  type TierCode,
   toPublicMember,
 } from './domain.ts';
+import {
+  awardStageDownMentorBonus,
+  evaluateMemberTrophies,
+  syncMemberStreak,
+} from './gamification.ts';
 
 export interface D1PreparedLike {
   bind(...values: unknown[]): D1PreparedLike;
@@ -639,7 +646,23 @@ export async function updateMemberProfile(
       .run();
   }
 
+  const profileUpdated =
+    input.displayName !== undefined ||
+    input.homeRegion !== undefined ||
+    input.annualRevenueUsd !== undefined ||
+    input.totalCapitalUsd !== undefined;
+  if (profileUpdated && handle !== 'guildalf-steward') {
+    await evaluateMemberTrophies(env, handle, { profileConfigured: true });
+  }
+
   return getMemberProfile(env, handle);
+}
+
+async function syncGamificationForMember(env: WorkerEnv, handle: string): Promise<string[]> {
+  if (!handle || handle === 'guildalf-steward') return [];
+  await syncMemberStreak(env, handle);
+  const evaluation = await evaluateMemberTrophies(env, handle);
+  return evaluation.newlyUnlocked.map((b) => b.slug);
 }
 
 export async function createTopic(
@@ -671,6 +694,10 @@ export async function createTopic(
     .bind(input.authorHandle)
     .first<{ display_name: string; is_ai_agent: number }>();
 
+  if (!author || Number(author.is_ai_agent) === 0) {
+    await syncGamificationForMember(env, input.authorHandle);
+  }
+
   return {
     ok: true,
     topic: {
@@ -695,9 +722,9 @@ export async function createReply(
 ): Promise<{ ok: true; reply: ReplySummary } | { ok: false; status: number; error: string }> {
   if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
 
-  const topic = await env.DB.prepare('SELECT id FROM topics WHERE id = ?1')
+  const topic = await env.DB.prepare('SELECT id, author_handle FROM topics WHERE id = ?1')
     .bind(input.topicId)
-    .first<{ id: number }>();
+    .first<{ id: number; author_handle: string }>();
   if (!topic) {
     return { ok: false, status: 404, error: 'topic_not_found' };
   }
@@ -717,6 +744,14 @@ export async function createReply(
   const author = await env.DB.prepare('SELECT display_name, is_ai_agent FROM members WHERE handle = ?1')
     .bind(input.authorHandle)
     .first<{ display_name: string; is_ai_agent: number }>();
+
+  if (!author || Number(author.is_ai_agent) === 0) {
+    await syncGamificationForMember(env, input.authorHandle);
+  }
+  // Re-evaluate topic author trophies (e.g., Guild Architect at >= 2 distinct non-author replies) without granting a streak check-in.
+  if (topic.author_handle !== input.authorHandle && topic.author_handle !== 'guildalf-steward') {
+    await evaluateMemberTrophies(env, topic.author_handle);
+  }
 
   return {
     ok: true,
@@ -743,6 +778,16 @@ export async function acceptReply(
       replyId: number;
       replyAuthorHandle: string;
       award: { status: string; points: number };
+      mentorBoost: {
+        applied: boolean;
+        multiplier: number;
+        basePoints: number;
+        bonusPoints: number;
+        totalPoints: number;
+        helperTier: TierCode;
+        recipientTier: TierCode;
+      };
+      unlockedBadges: string[];
     }
   | { ok: false; status: number; error: string }
 > {
@@ -751,10 +796,12 @@ export async function acceptReply(
   const row = await env.DB.prepare(
     `SELECT r.id AS reply_id, r.topic_id, r.author_handle AS reply_author_handle, r.is_accepted,
             t.author_handle AS topic_author_handle, t.accepted_reply_id,
-            m.home_region AS reply_author_region
+            m.home_region AS reply_author_region, m.tier_code AS reply_author_tier,
+            asker.tier_code AS topic_author_tier
      FROM replies r
      JOIN topics t ON t.id = r.topic_id
      JOIN members m ON m.handle = r.author_handle
+     JOIN members asker ON asker.handle = t.author_handle
      WHERE r.id = ?1`
   )
     .bind(input.replyId)
@@ -792,20 +839,61 @@ export async function acceptReply(
     .bind(input.replyId)
     .run();
 
-  const award = await recordSparkEvent(env, {
+  const replyRegion = row.reply_author_region ? String(row.reply_author_region) : null;
+  const baseAward = await recordSparkEvent(env, {
     handle: replyAuthor,
     eventType: 'accepted_solution',
     points: KARMA_WEIGHTS.accepted_solution,
-    regionId: row.reply_author_region ? String(row.reply_author_region) : null,
+    regionId: replyRegion,
     sourceRef: `topic:${topicId}`,
   });
+
+  const helperTier = getTierByCode(row.reply_author_tier ? String(row.reply_author_tier) : 'L0').code;
+  const recipientTier = getTierByCode(row.topic_author_tier ? String(row.topic_author_tier) : 'L0').code;
+
+  const mentorResult =
+    baseAward.status === 'awarded'
+      ? await awardStageDownMentorBonus(env, {
+          helperHandle: replyAuthor,
+          recipientHandle: topicAuthor,
+          basePoints: KARMA_WEIGHTS.accepted_solution,
+          sourceRef: `topic:${topicId}`,
+          regionId: replyRegion,
+        })
+      : {
+          applied: false,
+          multiplier: 1,
+          basePoints: baseAward.points,
+          bonusPoints: 0,
+          totalPoints: baseAward.points,
+          helperTier,
+          recipientTier,
+        };
+
+  const unlockedBadges = await syncGamificationForMember(env, replyAuthor);
+  if (topicAuthor !== replyAuthor && topicAuthor !== 'guildalf-steward') {
+    await evaluateMemberTrophies(env, topicAuthor);
+  }
+
+  const totalPoints =
+    baseAward.status === 'awarded' ? baseAward.points + mentorResult.bonusPoints : baseAward.points;
 
   return {
     ok: true,
     topicId,
     replyId: input.replyId,
     replyAuthorHandle: replyAuthor,
-    award: { status: award.status, points: award.points },
+    award: { status: baseAward.status, points: totalPoints },
+    mentorBoost: {
+      applied: mentorResult.applied,
+      multiplier: mentorResult.multiplier,
+      basePoints: mentorResult.basePoints,
+      bonusPoints: mentorResult.bonusPoints,
+      totalPoints: mentorResult.totalPoints,
+      helperTier: mentorResult.helperTier,
+      recipientTier: mentorResult.recipientTier,
+    },
+    unlockedBadges,
   };
 }
 
@@ -919,6 +1007,11 @@ export async function givePeerKudos(
     sourceRef: `kudos:${Number(inserted.id)}`,
   });
 
+  await syncGamificationForMember(env, input.giverHandle);
+  if (input.receiverHandle !== 'guildalf-steward') {
+    await evaluateMemberTrophies(env, input.receiverHandle);
+  }
+
   return {
     ok: true,
     kudosId: Number(inserted.id),
@@ -1022,6 +1115,8 @@ export async function recordWelcomeNewcomer(
   )
     .bind(input.welcomerHandle, Number(inserted.id))
     .first<{ c: number }>();
+
+  await syncGamificationForMember(env, input.welcomerHandle);
 
   return {
     ok: true,

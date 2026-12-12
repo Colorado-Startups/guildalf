@@ -8,6 +8,7 @@ import {
   KARMA_WEIGHTS,
   REGION_SPECS,
   SERVICE_VERSION,
+  clampInt,
   readBoundedText,
   verifyHmacSha256,
 } from './domain.ts';
@@ -47,11 +48,25 @@ import {
   renderTopicPage,
 } from './html.ts';
 import { buildMcpCard, buildProtectedResourceMetadata, handleMcpPost } from './mcp.ts';
+import {
+  ADVENTURE_KINDS,
+  TROPHY_CATALOG,
+  contributeToAdventure,
+  evaluateMemberTrophies,
+  getMemberTrophies,
+  listAdventures,
+  listBounties,
+  listSegmentedLeaderboard,
+  parseLeaderboardSegment,
+  syncMemberStreak,
+  type AdventureKind,
+} from './gamification.ts';
 
 export * from './domain.ts';
 export * from './db.ts';
 export * from './auth.ts';
 export * from './mcp.ts';
+export * from './gamification.ts';
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -208,6 +223,11 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Re
     sourceRef: `${repoFullName}#${prNumber}`,
   });
 
+  if (recorded.status === 'awarded') {
+    await syncMemberStreak(env, login);
+    await evaluateMemberTrophies(env, login);
+  }
+
   console.log(
     JSON.stringify({
       message: 'processed_merged_pr_karma',
@@ -267,6 +287,11 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
     regionId,
     sourceRef: `${regionId}:${eventId}`,
   });
+
+  if (recorded.status === 'awarded') {
+    await syncMemberStreak(env, handle);
+    await evaluateMemberTrophies(env, handle);
+  }
 
   return jsonResponse({
     status: recorded.status,
@@ -423,6 +448,16 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         reply_id: accepted.replyId,
         reply_author_handle: accepted.replyAuthorHandle,
         award: accepted.award,
+        mentor_boost: {
+          applied: accepted.mentorBoost.applied,
+          multiplier: accepted.mentorBoost.multiplier,
+          base_points: accepted.mentorBoost.basePoints,
+          bonus_points: accepted.mentorBoost.bonusPoints,
+          total_points: accepted.mentorBoost.totalPoints,
+          helper_tier: accepted.mentorBoost.helperTier,
+          recipient_tier: accepted.mentorBoost.recipientTier,
+        },
+        unlocked_badges: accepted.unlockedBadges,
       });
     }
 
@@ -538,13 +573,205 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       });
     }
 
+    if (url.pathname === '/api/trophies') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const hasHandleParam = url.searchParams.has('handle');
+      const requestedHandle = (url.searchParams.get('handle') || '').trim();
+      if (hasHandleParam && !requestedHandle) {
+        return jsonResponse({ error: 'invalid_handle' }, 400);
+      }
+      const targetHandle =
+        requestedHandle || (await readAuthenticatedMember(request, env))?.handle || null;
+
+      if (!targetHandle) {
+        return jsonResponse({
+          catalog: TROPHY_CATALOG,
+          member: null,
+          grace_shield_available: null,
+          privacy: { public_financial_figures: false },
+        });
+      }
+
+      const memberTrophies = await getMemberTrophies(env, targetHandle);
+      if (!memberTrophies) {
+        if (hasHandleParam) {
+          return jsonResponse({ error: 'member_not_found' }, 404);
+        }
+        return jsonResponse({
+          catalog: TROPHY_CATALOG,
+          member: null,
+          grace_shield_available: null,
+          privacy: { public_financial_figures: false },
+        });
+      }
+
+      return jsonResponse({
+        catalog: TROPHY_CATALOG,
+        member: {
+          handle: memberTrophies.handle,
+          total_renown: memberTrophies.totalRenown,
+          earned_badges: memberTrophies.earnedBadges,
+          streak: {
+            current_streak: memberTrophies.streak.currentStreak,
+            longest_streak: memberTrophies.streak.longestStreak,
+            grace_shield_available: memberTrophies.graceShieldAvailable,
+            active_weeks: memberTrophies.streak.activeWeeks,
+          },
+        },
+        grace_shield_available: memberTrophies.graceShieldAvailable,
+        privacy: { public_financial_figures: false },
+      });
+    }
+
+    if (url.pathname === '/api/trophies/evaluate') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const streak = await syncMemberStreak(env, auth.member.handle);
+      const evaluated = await evaluateMemberTrophies(env, auth.member.handle);
+      return jsonResponse({
+        ok: true,
+        handle: evaluated.handle,
+        total_renown: evaluated.totalRenown,
+        earned_badges: evaluated.earnedBadges,
+        newly_unlocked: evaluated.newlyUnlocked,
+        streak: {
+          iso_week: streak.isoWeek,
+          current_streak: streak.currentStreak,
+          longest_streak: streak.longestStreak,
+          grace_shield_available: streak.graceShieldAvailable,
+          shield_applied: streak.shieldApplied,
+        },
+        privacy: { public_financial_figures: false },
+      });
+    }
+
+    if (url.pathname === '/api/streak/checkin') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const streak = await syncMemberStreak(env, auth.member.handle);
+      const evaluated = await evaluateMemberTrophies(env, auth.member.handle);
+      return jsonResponse({
+        ok: true,
+        handle: auth.member.handle,
+        iso_week: streak.isoWeek,
+        current_streak: streak.currentStreak,
+        longest_streak: streak.longestStreak,
+        grace_shield_available: streak.graceShieldAvailable,
+        shield_applied: streak.shieldApplied,
+        active_weeks: streak.activeWeeks,
+        newly_unlocked: evaluated.newlyUnlocked,
+        total_renown: evaluated.totalRenown,
+        privacy: { public_financial_figures: false },
+      });
+    }
+
+    if (url.pathname === '/api/adventures') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const rawKind = url.searchParams.get('kind');
+      let filterKind: AdventureKind | undefined;
+      if (rawKind !== null && rawKind !== '') {
+        if (!ADVENTURE_KINDS.includes(rawKind as AdventureKind)) {
+          return jsonResponse({ error: 'invalid_adventure_kind' }, 400);
+        }
+        filterKind = rawKind as AdventureKind;
+      }
+      const authMember = await readAuthenticatedMember(request, env);
+      const adventures = await listAdventures(env, authMember?.handle, filterKind);
+      return jsonResponse({
+        adventures,
+        privacy: { public_financial_figures: false },
+      });
+    }
+
+    if (url.pathname === '/api/bounties') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const authMember = await readAuthenticatedMember(request, env);
+      const bounties = await listBounties(env, authMember?.handle);
+      return jsonResponse({
+        adventures: bounties.adventures,
+        open_quests: bounties.openQuests,
+        privacy: { public_financial_figures: false },
+      });
+    }
+
+    const adventureContribMatch = /^\/api\/adventures\/([^/]+)\/contribute$/.exec(url.pathname);
+    if (adventureContribMatch) {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      let slug = '';
+      try {
+        slug = decodeURIComponent(adventureContribMatch[1]).trim();
+      } catch {
+        return jsonResponse({ error: 'invalid_adventure_slug' }, 400);
+      }
+      if (!/^[a-z0-9-]{1,80}$/.test(slug)) {
+        return jsonResponse({ error: 'invalid_adventure_slug' }, 400);
+      }
+      const body = await parseJsonObjectBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+      const rawDelta = body.data.delta === undefined ? 1 : body.data.delta;
+      if (typeof rawDelta !== 'number' || !Number.isInteger(rawDelta) || rawDelta < 1 || rawDelta > 5) {
+        return jsonResponse({ error: 'invalid_contribution_delta' }, 400);
+      }
+      let note: string | null = null;
+      if (body.data.note !== undefined && body.data.note !== null) {
+        if (typeof body.data.note !== 'string' || body.data.note.trim().length > 500) {
+          return jsonResponse({ error: 'invalid_contribution_note' }, 400);
+        }
+        note = body.data.note.trim() || null;
+      }
+      const result = await contributeToAdventure(env, {
+        slug,
+        memberHandle: auth.member.handle,
+        delta: rawDelta,
+        note,
+      });
+      if (!result.ok) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse({
+        ok: true,
+        adventure: result.adventure,
+        member_progress: result.memberProgress,
+        completed_now: result.completedNow,
+        award: result.award,
+        unlocked_badges: result.unlockedBadges,
+        total_renown: result.totalRenown,
+        note: result.note,
+      });
+    }
+
     if (url.pathname === '/api/leaderboard') {
       if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
-      const days = Number.parseInt(url.searchParams.get('days') || '30', 10) || 30;
+      const parsedSegment = parseLeaderboardSegment(url.searchParams.get('segment'));
+      if (!parsedSegment.ok) {
+        return jsonResponse({ error: parsedSegment.error }, 400);
+      }
+      const hasSegment = url.searchParams.has('segment');
+      const hasWindow = url.searchParams.has('window');
+      const windowRaw = url.searchParams.get('window') ?? url.searchParams.get('days');
+      const windowDays = clampInt(
+        windowRaw ? Number.parseInt(windowRaw, 10) : 30,
+        30,
+        7,
+        90
+      );
+      const limitRaw = url.searchParams.get('limit');
+      const limit = clampInt(limitRaw ? Number.parseInt(limitRaw, 10) : 25, 25, 1, 100);
+      const members = await listSegmentedLeaderboard(env, {
+        segment: parsedSegment.segment,
+        windowDays,
+        limit,
+        legacyWindowAlias: !hasSegment && !hasWindow,
+      });
       return jsonResponse({
-        window_days: days,
-        members: await listSparksLeaderboard(env, days),
+        segment: parsedSegment.segment,
+        window_days: windowDays,
+        limit,
+        members,
         weights: KARMA_WEIGHTS,
+        privacy: { public_financial_figures: false },
       });
     }
 
