@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "guildalf-demo",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  // Public OSS demo sandbox database (replace YOUR_DEMO_D1_DATABASE_ID locally or in CI deploy).
+  // Never commit Cloudflare account IDs, real D1 database UUIDs, or secrets here.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "guildalf-demo-db",
+      "database_id": "YOUR_DEMO_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Public Demo Mode configuration:
+  // - Keep GITHUB_CLIENT_ID unset on this demo sandbox so Demo Sign-In (POST /auth/demo) is active.
+  // - Provision SESSION_SECRET at deploy time via:
+  //     npx wrangler secret put SESSION_SECRET --config wrangler.demo.jsonc
+  "vars": {
+    "DEMO_MODE": "true",
+    "COMMUNITY_NAME": "Guildalf Open Demo",
+    "SITE_URL": "https://guildalf-demo.coloradostartups.workers.dev",
+    "MAIN_SITE_URL": "https://guildalf-demo.coloradostartups.workers.dev",
+    "MCP_PROTOCOL_VERSION": "2025-06-18"
+  }
+}

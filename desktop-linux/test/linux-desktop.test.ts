@@ -369,6 +369,321 @@ test('app helpers format structured Tauri ConnectError objects and preserve depl
   assert.equal(resolveHydratedMcpUrl(sCustom), 'https://final.example.org/mcp');
 });
 
+test('shouldHydrateMcpFromKeyring and initApp preserve edited or non-default MCP URL across credential saves', async () => {
+  const { initApp, shouldHydrateMcpFromKeyring } = await import(
+    pathToFileURL(join(LINUX_ROOT, 'dist/app.js')).href
+  );
+  const { DEFAULT_MCP_URL } = await import(pathToFileURL(join(LINUX_ROOT, 'dist/mcp-zip.js')).href);
+  const { completeQuest, createQuestState } = await import(
+    pathToFileURL(join(LINUX_ROOT, 'dist/quests.js')).href
+  );
+
+  assert.equal(
+    shouldHydrateMcpFromKeyring({
+      hydrateUrls: true,
+      mcpUrlEdited: false,
+      currentMcpUrl: DEFAULT_MCP_URL,
+      hydratedMcpUrl: DEFAULT_MCP_URL,
+    }),
+    true
+  );
+  assert.equal(
+    shouldHydrateMcpFromKeyring({
+      hydrateUrls: false,
+      mcpUrlEdited: false,
+      currentMcpUrl: DEFAULT_MCP_URL,
+      hydratedMcpUrl: DEFAULT_MCP_URL,
+    }),
+    false
+  );
+  assert.equal(
+    shouldHydrateMcpFromKeyring({
+      hydrateUrls: true,
+      mcpUrlEdited: true,
+      currentMcpUrl: DEFAULT_MCP_URL,
+      hydratedMcpUrl: DEFAULT_MCP_URL,
+    }),
+    false
+  );
+  assert.equal(
+    shouldHydrateMcpFromKeyring({
+      hydrateUrls: true,
+      mcpUrlEdited: false,
+      currentMcpUrl: 'http://127.0.0.1:8787/mcp',
+      hydratedMcpUrl: 'http://127.0.0.1:8787/mcp',
+    }),
+    false
+  );
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  };
+
+  interface MockEl {
+    tagName: string;
+    id: string;
+    name: string;
+    type: string;
+    value: string;
+    checked: boolean;
+    textContent: string;
+    className: string;
+    max: number;
+    children: MockEl[];
+    attributes: Record<string, string>;
+    listeners: Record<string, Array<() => void>>;
+    classes: Set<string>;
+    classList: { toggle: (name: string, force?: boolean) => void };
+    append: (...nodes: MockEl[]) => void;
+    replaceChildren: (...nodes: MockEl[]) => void;
+    addEventListener: (ev: string, fn: () => void) => void;
+    dispatch: (ev: string) => void;
+    setAttribute: (k: string, v: string) => void;
+  }
+
+  const makeMockDom = () => {
+    const byIdMap = new Map<string, MockEl>();
+    const allElements: MockEl[] = [];
+
+    const createEl = (tagName: string, id = ''): MockEl => {
+      const classes = new Set<string>();
+      const el: MockEl = {
+        tagName,
+        id,
+        name: '',
+        type: '',
+        value: '',
+        checked: false,
+        textContent: '',
+        className: '',
+        max: 0,
+        children: [],
+        attributes: {},
+        listeners: {},
+        classes,
+        classList: {
+          toggle(name: string, force?: boolean) {
+            if (force === undefined) {
+              if (classes.has(name)) classes.delete(name);
+              else classes.add(name);
+            } else if (force) {
+              classes.add(name);
+            } else {
+              classes.delete(name);
+            }
+          },
+        },
+        append(...nodes: MockEl[]) {
+          el.children.push(...nodes);
+        },
+        replaceChildren(...nodes: MockEl[]) {
+          el.children = [...nodes];
+        },
+        addEventListener(ev: string, fn: () => void) {
+          el.listeners[ev] ??= [];
+          el.listeners[ev].push(fn);
+        },
+        dispatch(ev: string) {
+          for (const fn of el.listeners[ev] ?? []) fn();
+        },
+        setAttribute(k: string, v: string) {
+          el.attributes[k] = v;
+        },
+      };
+      if (id) byIdMap.set(id, el);
+      allElements.push(el);
+      return el;
+    };
+
+    const ids: Array<[string, string, string]> = [
+      ['activityLog', 'pre', ''],
+      ['communityName', 'input', 'Colorado Founders'],
+      ['workerUrlOut', 'input', ''],
+      ['repoUrlOut', 'input', ''],
+      ['surfaceGrid', 'div', ''],
+      ['adventureGrid', 'div', ''],
+      ['mcpUrlInput', 'input', DEFAULT_MCP_URL],
+      ['mcpModeSelect', 'select', 'remote_https'],
+      ['scriptNameInput', 'input', 'my-guild'],
+      ['d1NameInput', 'input', 'guildalf-db'],
+      ['d1IdInput', 'input', ''],
+      ['r2BucketInput', 'input', ''],
+      ['cfAccountIdInput', 'input', ''],
+      ['cfAccountSelect', 'select', ''],
+      ['ghOrgName', 'input', ''],
+      ['ghRepoName', 'input', 'my-guild'],
+      ['ghPrivateRepo', 'input', ''],
+      ['ghDeviceCodeOut', 'p', ''],
+      ['karmaWindowInput', 'input', '30'],
+      ['kudosCapInput', 'input', '3'],
+      ['forumModeSelect', 'select', 'cloudflare'],
+      ['allowOverwriteInput', 'input', ''],
+      ['cfApiTokenInput', 'input', ''],
+      ['webhookSecretInput', 'input', ''],
+      ['eventsSecretInput', 'input', ''],
+      ['sessionSecretInput', 'input', ''],
+      ['bundlePreviewOut', 'p', ''],
+      ['xpBadge', 'span', ''],
+      ['progressPct', 'span', ''],
+      ['xpBar', 'progress', ''],
+      ['runtimeChip', 'span', ''],
+      ['badge-Q1', 'span', ''],
+      ['badge-Q2', 'span', ''],
+      ['badge-Q3', 'span', ''],
+      ['badge-Q4', 'span', ''],
+      ['badge-Q5', 'span', ''],
+      ['status-cf-api-token', 'span', ''],
+      ['status-webhook-hmac-secret', 'span', ''],
+      ['status-events-hmac-secret', 'span', ''],
+      ['status-session-secret', 'span', ''],
+      ['completeQ1Btn', 'button', ''],
+      ['exportZipQ1Btn', 'button', ''],
+      ['exportZipQ5Btn', 'button', ''],
+      ['exportGuildConfigBtn', 'button', ''],
+      ['copyMcpBtn', 'button', ''],
+      ['ghStartBtn', 'button', ''],
+      ['ghPollBtn', 'button', ''],
+      ['ghDisconnectBtn', 'button', ''],
+      ['ghSeedRepoBtn', 'button', ''],
+      ['completeQ2Btn', 'button', ''],
+      ['cfConnectBtn', 'button', ''],
+      ['cfDisconnectBtn', 'button', ''],
+      ['cfAccountsBtn', 'button', ''],
+      ['saveCfTokenBtn', 'button', ''],
+      ['delCfTokenBtn', 'button', ''],
+      ['saveWebhookSecretBtn', 'button', ''],
+      ['saveEventsSecretBtn', 'button', ''],
+      ['saveSessionSecretBtn', 'button', ''],
+      ['cfDeployBtn', 'button', ''],
+      ['completeQ3Btn', 'button', ''],
+      ['completeQ4Btn', 'button', ''],
+      ['completeQ5Btn', 'button', ''],
+      ['resetProgressBtn', 'button', ''],
+    ];
+    for (const [id, tag, val] of ids) {
+      const el = createEl(tag, id);
+      el.value = val;
+    }
+
+    const doc = {
+      getElementById(id: string) {
+        return byIdMap.get(id) ?? null;
+      },
+      createElement(tag: string) {
+        return createEl(tag);
+      },
+      querySelector(_selector: string) {
+        return null;
+      },
+      querySelectorAll(selector: string) {
+        if (selector === 'input[name="surface"]') {
+          return allElements.filter((e) => e.tagName === 'input' && e.name === 'surface');
+        }
+        if (selector === 'input[name="surface"]:checked') {
+          return allElements.filter((e) => e.tagName === 'input' && e.name === 'surface' && e.checked);
+        }
+        if (selector === 'input[name="adventure"]') {
+          return allElements.filter((e) => e.tagName === 'input' && e.name === 'adventure');
+        }
+        if (selector === 'input[name="adventure"]:checked') {
+          return allElements.filter((e) => e.tagName === 'input' && e.name === 'adventure' && e.checked);
+        }
+        const questMatch = /^\[data-quest="([^"]+)"\]$/.exec(selector);
+        if (questMatch) return [];
+        return [];
+      },
+    };
+    return { doc, getEl: (id: string) => byIdMap.get(id)! };
+  };
+
+  const g = globalThis as Record<string, unknown>;
+  const origDoc = g.document;
+  const origStorage = g.localStorage;
+  const origTauri = g.__TAURI__;
+
+  try {
+    // 1. Fresh state: startup hydrates mcpUrlInput from Keyring, then user edits mcpUrlInput and saves/deletes secrets without clobbering.
+    const store = new Map<string, string>();
+    const keyring = new Map<string, string>([
+      ['cf-worker-url', 'https://deployed.example.workers.dev'],
+      ['gh-repo-url', 'https://github.com/Colorado-Startups/my-guild'],
+    ]);
+    const dom1 = makeMockDom();
+    g.document = dom1.doc;
+    g.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+    g.__TAURI__ = {
+      core: {
+        async invoke(cmd: string, args: Record<string, unknown> = {}) {
+          const name = String(args.name ?? '');
+          if (cmd === 'secret_get') return keyring.get(name) ?? null;
+          if (cmd === 'secret_has') return keyring.has(name);
+          if (cmd === 'secret_set') {
+            keyring.set(name, String(args.value ?? ''));
+            return null;
+          }
+          if (cmd === 'secret_delete') {
+            keyring.delete(name);
+            return null;
+          }
+          return null;
+        },
+      },
+    };
+
+    initApp();
+    await flushMicrotasks();
+    assert.equal(dom1.getEl('workerUrlOut').value, 'https://deployed.example.workers.dev');
+    assert.equal(dom1.getEl('mcpUrlInput').value, 'https://deployed.example.workers.dev/mcp');
+    assert.equal(dom1.getEl('status-webhook-hmac-secret').textContent, 'Not set');
+
+    // User enters a custom MCP endpoint without clicking Complete Q1, then saves webhook secret.
+    dom1.getEl('mcpUrlInput').value = 'https://custom-guild.example.org/mcp';
+    dom1.getEl('mcpUrlInput').dispatch('input');
+    dom1.getEl('webhookSecretInput').value = 'whsec_test_123';
+    dom1.getEl('saveWebhookSecretBtn').dispatch('click');
+    await flushMicrotasks();
+
+    assert.equal(dom1.getEl('status-webhook-hmac-secret').textContent, 'Saved in OS Keyring (write-only)');
+    assert.equal(dom1.getEl('mcpUrlInput').value, 'https://custom-guild.example.org/mcp');
+    assert.match(dom1.getEl('bundlePreviewOut').textContent, /https:\/\/custom-guild\.example\.org\/mcp/);
+
+    // Deleting API token also updates indicators only without touching mcpUrlInput.
+    dom1.getEl('cfApiTokenInput').value = 'cf_tok_temp';
+    dom1.getEl('saveCfTokenBtn').dispatch('click');
+    await flushMicrotasks();
+    assert.equal(dom1.getEl('status-cf-api-token').textContent, 'Saved in OS Keyring (write-only)');
+    assert.equal(dom1.getEl('mcpUrlInput').value, 'https://custom-guild.example.org/mcp');
+
+    dom1.getEl('delCfTokenBtn').dispatch('click');
+    await flushMicrotasks();
+    assert.equal(dom1.getEl('status-cf-api-token').textContent, 'Not set');
+    assert.equal(dom1.getEl('mcpUrlInput').value, 'https://custom-guild.example.org/mcp');
+
+    // 2. Non-default saved Q1 state (local_preview) must not be overwritten by Keyring cf-worker-url on startup.
+    const savedState = completeQuest(createQuestState('Colorado Founders'), 'Q1', {
+      mcpMode: 'local_preview',
+      mcpUrl: 'http://127.0.0.1:8787/mcp',
+      configuredClients: ['claude'],
+    });
+    store.set('guildalf.desktop.questState.v1', JSON.stringify(savedState));
+    const dom2 = makeMockDom();
+    g.document = dom2.doc;
+    initApp();
+    await flushMicrotasks();
+    assert.equal(dom2.getEl('mcpUrlInput').value, 'http://127.0.0.1:8787/mcp');
+    assert.equal(dom2.getEl('workerUrlOut').value, 'https://deployed.example.workers.dev');
+  } finally {
+    g.document = origDoc;
+    g.localStorage = origStorage;
+    g.__TAURI__ = origTauri;
+  }
+});
+
 test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content rules hold', () => {
   const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
   assert.equal(tauriConf.identifier, 'org.coloradostartups.guildalf');
@@ -378,6 +693,8 @@ test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content ru
   assert.deepEqual(tauriConf.bundle.targets, ['appimage', 'deb']);
   assert.match(tauriConf.app.security.csp, /tauri: http:\/\/tauri\.localhost/);
   assert.match(tauriConf.app.security.csp, /script-src 'self'/);
+
+  assert.deepEqual(tauriConf.bundle.icon, ['icons/32x32.png', 'icons/128x128.png', 'icons/icon.png']);
 
   const cargoToml = readText('src-tauri/Cargo.toml');
   assert.match(cargoToml, /name = "guildalf-desktop"/);
@@ -399,15 +716,21 @@ test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content ru
     'core:event:allow-unlisten',
   ]);
 
-  const iconPath = join(LINUX_ROOT, 'src-tauri/icons/icon.png');
-  assert.ok(existsSync(iconPath));
-  const png = readFileSync(iconPath);
-  assert.equal(png.readUInt32BE(0), 0x89504e47);
-  assert.equal(png.subarray(12, 16).toString('ascii'), 'IHDR');
-  assert.equal(png.readUInt32BE(16), 512);
-  assert.equal(png.readUInt32BE(20), 512);
-  assert.equal(png[24], 8, 'icon.png bit depth must be 8');
-  assert.equal(png[25], 6, 'icon.png color type must be 6 (RGBA)');
+  for (const [iconRel, expectedSize] of [
+    ['src-tauri/icons/32x32.png', 32],
+    ['src-tauri/icons/128x128.png', 128],
+    ['src-tauri/icons/icon.png', 512],
+  ] as const) {
+    const iconPath = join(LINUX_ROOT, iconRel);
+    assert.ok(existsSync(iconPath), `Missing ${iconRel}`);
+    const png = readFileSync(iconPath);
+    assert.equal(png.readUInt32BE(0), 0x89504e47);
+    assert.equal(png.subarray(12, 16).toString('ascii'), 'IHDR');
+    assert.equal(png.readUInt32BE(16), expectedSize);
+    assert.equal(png.readUInt32BE(20), expectedSize);
+    assert.equal(png[24], 8, `${iconRel} bit depth must be 8`);
+    assert.equal(png[25], 6, `${iconRel} color type must be 6 (RGBA)`);
+  }
 
   const leakPrice = new RegExp('\\$' + '9' + '9\\b|\\bUSD\\s+9' + '9\\b', 'i');
   const leakPro = new RegExp('\\bg' + 'uildalf-p' + 'ro\\b|\\bc' + 'ommunitas-p' + 'ro\\b', 'i');
@@ -429,5 +752,34 @@ test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content ru
     assert.ok(!pollWord.test(text), `Forbidden poll word found in ${full}`);
     assert.ok(!franchiseWord.test(text), `Forbidden franchise word found in ${full}`);
     assert.ok(!gplOrDiscourse.test(text), `GPL/discourse leak in ${full}`);
+  }
+});
+
+test('linux-release.yml enforces ubuntu-22.04, NO_STRIP, SHA-pinned actions, appimage+deb, and no PR trigger', () => {
+  const workflowPath = resolve(LINUX_ROOT, '..', '.github/workflows/linux-release.yml');
+  assert.ok(existsSync(workflowPath), 'Missing .github/workflows/linux-release.yml');
+  const yml = readFileSync(workflowPath, 'utf8');
+
+  assert.match(yml, /tags:\s*\n\s*-\s*["']?linux-v\*["']?/);
+  assert.match(yml, /workflow_dispatch:/);
+  assert.equal(/\bpull_request:/i.test(yml), false, 'linux-release.yml must not run on pull_request');
+  assert.match(yml, /runs-on:\s*ubuntu-22\.04/);
+  assert.match(yml, /timeout-minutes:\s*60/);
+  assert.match(yml, /NO_STRIP:\s*true/);
+  assert.match(yml, /--bundles appimage,deb -- --locked/);
+  assert.match(yml, /cargo test --locked --manifest-path desktop-linux\/src-tauri\/Cargo\.toml/);
+  assert.match(yml, /SHA256SUMS/);
+  assert.match(yml, /name:\s*linux-packages/);
+  assert.match(yml, /if-no-files-found:\s*error/);
+
+  const allowedUses = new Set([
+    'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1',
+    'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+  ]);
+  const usesMatches = Array.from(yml.matchAll(/uses:\s*([^\s#]+)/g), (m) => m[1]);
+  assert.equal(usesMatches.length, 3);
+  for (const ref of usesMatches) {
+    assert.ok(allowedUses.has(ref), `Disallowed or unpinned action ref in linux-release.yml: ${ref}`);
   }
 });

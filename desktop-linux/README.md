@@ -5,6 +5,8 @@
 
 Free, Apache-2.0 Linux desktop installer and setup companion for **Guildalf** across three ecosystems (`GitHub + Cloudflare + AI Desktop MCP`). Packaged for **AppImage** and **.deb**, or compiled directly from source with Cargo and Node 24+.
 
+Live public OSS demo sandbox: [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev) (`DEMO_MODE=true`, `/mcp` enabled).
+
 ## Architecture and Security Model
 
 ```mermaid
@@ -30,22 +32,40 @@ flowchart LR
 
 ### Prebuilt Packages (`AppImage` and `.deb`)
 
-1. Download the `.AppImage` or `.deb` artifact from GitHub Releases (`Colorado-Startups/guildalf`).
-2. For AppImage: `chmod +x Guildalf-Desktop_*.AppImage && ./Guildalf-Desktop_*.AppImage`
-3. For Debian / Ubuntu: `sudo apt install ./guildalf-desktop_*.deb`
+1. Download the `.AppImage`, `.deb`, and `SHA256SUMS` from [GitHub Releases](https://github.com/Colorado-Startups/guildalf/releases) (or the `linux-packages` workflow artifact from [`linux-release.yml`](../.github/workflows/linux-release.yml)).
+2. Verify checksums: `sha256sum -c SHA256SUMS`
+3. For AppImage: `chmod +x Guildalf-Desktop_*.AppImage && ./Guildalf-Desktop_*.AppImage`
+4. For Debian / Ubuntu: `sudo apt install ./guildalf-desktop_*.deb`
+
+### Release Workflow (`linux-v*` Tags)
+
+The [`.github/workflows/linux-release.yml`](../.github/workflows/linux-release.yml) workflow runs on `ubuntu-22.04` with `NO_STRIP: true` when a `linux-v*` tag is pushed or when triggered manually via `workflow_dispatch`. It builds `.AppImage` and `.deb` bundles, writes `SHA256SUMS`, uploads the `linux-packages` artifact, and attaches release assets via `gh release` on `linux-v*` tags.
+
+Manual release attach example after downloading `linux-packages`:
+
+```bash
+gh release create linux-v1.0.0 *.AppImage *.deb SHA256SUMS \
+  --title "Guildalf Desktop linux-v1.0.0" \
+  --generate-notes
+```
 
 ### Build from Source
 
-System dependencies on Debian / Ubuntu:
+System dependencies on Debian / Ubuntu (`ubuntu-22.04`+):
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y \
   libwebkit2gtk-4.1-dev \
-  libayatana-appindicator3-dev \
-  librsvg2-dev \
+  build-essential \
+  curl \
+  wget \
+  file \
   libxdo-dev \
   libssl-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev \
+  patchelf \
   libgtk-3-dev
 ```
 
@@ -57,10 +77,11 @@ node --test desktop-linux/test/*.test.ts
 cargo test --locked --manifest-path desktop-linux/src-tauri/Cargo.toml
 ```
 
-Build `.AppImage` and `.deb` bundles via Tauri CLI:
+Build `.AppImage` and `.deb` bundles via Tauri CLI (`NO_STRIP=true` prevents `linuxdeploy` from stripping modern glibc RELR sections):
 
 ```bash
-cargo tauri build --manifest-path desktop-linux/src-tauri/Cargo.toml
+cd desktop-linux
+NO_STRIP=true npx --yes @tauri-apps/cli@2.13.0 build --bundles appimage,deb -- --locked
 ```
 
 ## 5-Quest Setup Flow (`800 XP`)
