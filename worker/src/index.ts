@@ -46,7 +46,7 @@ import {
   renderTiersPage,
   renderTopicPage,
 } from './html.ts';
-import { buildMcpCard, handleMcpPost } from './mcp.ts';
+import { buildMcpCard, buildProtectedResourceMetadata, handleMcpPost } from './mcp.ts';
 
 export * from './domain.ts';
 export * from './db.ts';
@@ -300,6 +300,14 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (isRead) return jsonResponse(buildMcpCard(env));
       if (request.method === 'POST') return await handleMcpPost(request, env);
       return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
+    if (
+      url.pathname === '/.well-known/oauth-protected-resource' ||
+      url.pathname === '/.well-known/oauth-protected-resource/mcp'
+    ) {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return jsonResponse(buildProtectedResourceMetadata(env));
     }
 
     if (url.pathname === '/auth/github') {
