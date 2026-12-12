@@ -1,0 +1,29 @@
+name: Plugins and MCP
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-plugins-and-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Validate 13-surface MCP plugin packager
+        run: node scripts/package-plugins.ts --check
+
+      - name: Run packager unit tests
+        run: node --test scripts/package-plugins.test.ts
+
+      - name: Run MCP unit tests
+        run: node --test worker/test/mcp.test.ts

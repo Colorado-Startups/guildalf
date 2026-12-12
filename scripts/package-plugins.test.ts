@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  EXPECTED_SERVER_NAME,
+  EXPECTED_SERVER_SCHEMA,
+  SURFACE_IDS,
+  SURFACE_REQUIRED_FILES,
+  isBlockedPrcHost,
+  packagePlugins,
+  runCheck,
+  scanForbiddenContent,
+  validateEmittedArtifacts,
+  validateMcpUrl,
+  validateServerManifest,
+  validateSkillMarkdown,
+} from './package-plugins.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(HERE, '..');
+
+function withTempDir(fn: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'guildalf-s3-test-'));
+  try {
+    fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('root server.json and skills/guildalf/SKILL.md pass canonical validation', () => {
+  const serverRaw = readFileSync(join(REPO_ROOT, 'server.json'), 'utf8');
+  const serverParsed = JSON.parse(serverRaw) as Record<string, unknown>;
+  assert.deepEqual(validateServerManifest(serverParsed, serverRaw), []);
+  assert.equal(serverParsed.$schema, EXPECTED_SERVER_SCHEMA);
+  assert.equal(serverParsed.name, EXPECTED_SERVER_NAME);
+  assert.ok(String(serverParsed.description).length <= 100);
+
+  const skillText = readFileSync(join(REPO_ROOT, 'skills', 'guildalf', 'SKILL.md'), 'utf8');
+  assert.deepEqual(validateSkillMarkdown(skillText), []);
+});
+
+test('server.json validator rejects oversized descriptions, wrong schema/name, and leaks', () => {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, 'server.json'), 'utf8')) as Record<string, unknown>;
+
+  const longDesc = { ...base, description: 'a'.repeat(101) };
+  assert.ok(validateServerManifest(longDesc).some((e) => e.includes('length <= 100')));
+
+  const badSchema = { ...base, $schema: 'https://example.org/other.json' };
+  assert.ok(validateServerManifest(badSchema).some((e) => e.includes('$schema')));
+
+  const badName = { ...base, name: 'wrong/name' };
+  assert.ok(validateServerManifest(badName).some((e) => e.includes('name must equal')));
+
+  const leakDesc = { ...base, description: `Pro tier ${'$' + '9' + '9'} connector` };
+  assert.ok(validateServerManifest(leakDesc).some((e) => e.includes('pricing or pro-repo leak')));
+});
+
+test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mcp-url', () => {
+  withTempDir((outDir) => {
+    const customMcpUrl = 'https://guildalf-demo.coloradostartups.workers.dev/mcp';
+    const result = packagePlugins({ outDir, mcpUrl: customMcpUrl, repoRoot: REPO_ROOT });
+
+    assert.equal(result.surfaces.length, 13);
+    assert.deepEqual(result.surfaces, SURFACE_IDS);
+    assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
+
+    for (const surface of SURFACE_IDS) {
+      for (const rel of SURFACE_REQUIRED_FILES[surface]) {
+        assert.equal(existsSync(join(outDir, surface, rel)), true, `Missing ${surface}/${rel}`);
+      }
+    }
+
+    // 1) OpenAI ChatGPT / Codex
+    const codexToml = readFileSync(join(outDir, 'openai/.codex/config.toml'), 'utf8');
+    assert.match(codexToml, /\[mcp_servers\.guildalf\]/);
+    assert.ok(codexToml.includes(`url = "${customMcpUrl}"`));
+    const chatgptApp = JSON.parse(readFileSync(join(outDir, 'openai/chatgpt-app.json'), 'utf8')) as {
+      mcp: { transport: string; url: string };
+    };
+    assert.equal(chatgptApp.mcp.transport, 'streamable-http');
+    assert.equal(chatgptApp.mcp.url, customMcpUrl);
+
+    // 2) Claude Desktop / Cowork
+    const claudePlugin = JSON.parse(readFileSync(join(outDir, 'claude/.claude-plugin/plugin.json'), 'utf8')) as {
+      name: string;
+      license: string;
+    };
+    assert.equal(claudePlugin.name, 'guildalf');
+    assert.equal(claudePlugin.license, 'Apache-2.0');
+    const claudeMcp = JSON.parse(readFileSync(join(outDir, 'claude/.mcp.json'), 'utf8')) as {
+      mcpServers: { guildalf: { type: string; url: string } };
+    };
+    assert.equal(claudeMcp.mcpServers.guildalf.type, 'http');
+    assert.equal(claudeMcp.mcpServers.guildalf.url, customMcpUrl);
+
+    // 3) Microsoft 365 Copilot
+    const m365 = JSON.parse(readFileSync(join(outDir, 'm365-copilot/m365-copilot-manifest.json'), 'utf8')) as {
+      agentConnectors: Array<{
+        toolSource: { remoteMcpServer: { mcpServerUrl: string; authorization: { type: string } } };
+      }>;
+    };
+    assert.equal(m365.agentConnectors[0].toolSource.remoteMcpServer.mcpServerUrl, customMcpUrl);
+    assert.equal(m365.agentConnectors[0].toolSource.remoteMcpServer.authorization.type, 'OAuthPluginVault');
+    const m365Notes = readFileSync(join(outDir, 'm365-copilot/OAUTH-PKCE.md'), 'utf8');
+    assert.match(m365Notes, /PKCE/);
+
+    // 4) Antigravity Desktop
+    const agPlugin = JSON.parse(readFileSync(join(outDir, 'antigravity/plugin.json'), 'utf8')) as { name: string };
+    assert.equal(agPlugin.name, 'guildalf');
+    const agMcp = JSON.parse(readFileSync(join(outDir, 'antigravity/mcp_config.json'), 'utf8')) as {
+      mcpServers: { guildalf: { serverUrl: string } };
+    };
+    assert.equal(agMcp.mcpServers.guildalf.serverUrl, customMcpUrl);
+    const agRules = readFileSync(join(outDir, 'antigravity/rules/AGENTS.md'), 'utf8');
+    assert.ok(agRules.includes('~/.gemini/config/mcp_config.json'));
+
+    // 5) Devin Desktop
+    const devinMcp = JSON.parse(readFileSync(join(outDir, 'devin/mcp_config.json'), 'utf8')) as {
+      mcpServers: { guildalf: { transport: string; url: string } };
+    };
+    assert.equal(devinMcp.mcpServers.guildalf.transport, 'http');
+    assert.equal(devinMcp.mcpServers.guildalf.url, customMcpUrl);
+
+    // 6) OpenCode Desktop
+    const opencodePkg = JSON.parse(readFileSync(join(outDir, 'opencode/package.json'), 'utf8')) as { license: string };
+    assert.equal(opencodePkg.license, 'Apache-2.0');
+    const opencodeCfg = JSON.parse(readFileSync(join(outDir, 'opencode/opencode.json'), 'utf8')) as {
+      mcp: { servers: { guildalf: { type: string; url: string } } };
+    };
+    assert.equal(opencodeCfg.mcp.servers.guildalf.type, 'remote');
+    assert.equal(opencodeCfg.mcp.servers.guildalf.url, customMcpUrl);
+
+    // 7) Grok Build
+    const grokMcp = JSON.parse(readFileSync(join(outDir, 'grok-build/mcp.json'), 'utf8')) as {
+      mcpServers: { guildalf: { url: string } };
+    };
+    assert.equal(grokMcp.mcpServers.guildalf.url, customMcpUrl);
+
+    // 8) LM Studio
+    const lmMcp = JSON.parse(readFileSync(join(outDir, 'lmstudio/mcp.json'), 'utf8')) as {
+      mcpServers: { guildalf: { url: string } };
+    };
+    assert.equal(lmMcp.mcpServers.guildalf.url, customMcpUrl);
+
+    // 9) AnythingLLM
+    const anythingMcp = JSON.parse(readFileSync(join(outDir, 'anythingllm/anythingllm_mcp_servers.json'), 'utf8')) as {
+      mcpServers: { guildalf: { type: string; url: string } };
+    };
+    assert.equal(anythingMcp.mcpServers.guildalf.type, 'streamable');
+    assert.equal(anythingMcp.mcpServers.guildalf.url, customMcpUrl);
+
+    // 10) Goose Desktop
+    const gooseYaml = readFileSync(join(outDir, 'goose/config.yaml'), 'utf8');
+    assert.match(gooseYaml, /type:\s*streamable_http/);
+    assert.ok(gooseYaml.includes(customMcpUrl));
+
+    // 11) Zed Desktop
+    const zedToml = readFileSync(join(outDir, 'zed/extension.toml'), 'utf8');
+    assert.match(zedToml, /\[context_servers\.guildalf\]/);
+    const zedSettings = JSON.parse(readFileSync(join(outDir, 'zed/settings.json'), 'utf8')) as {
+      context_servers: { guildalf: { url: string } };
+    };
+    assert.equal(zedSettings.context_servers.guildalf.url, customMcpUrl);
+
+    // 12) GitHub / VS Code Copilot CLI
+    const copilotCfg = JSON.parse(readFileSync(join(outDir, 'copilot/mcp-config.json'), 'utf8')) as {
+      mcpServers: { guildalf: { type: string; url: string } };
+    };
+    assert.equal(copilotCfg.mcpServers.guildalf.type, 'http');
+    assert.equal(copilotCfg.mcpServers.guildalf.url, customMcpUrl);
+
+    // 13) Official MCP Registry & Enterprise
+    const registryServer = JSON.parse(readFileSync(join(outDir, 'mcp-registry/server.json'), 'utf8'));
+    assert.deepEqual(validateServerManifest(registryServer), []);
+    const prm = JSON.parse(
+      readFileSync(join(outDir, 'mcp-registry/.well-known/oauth-protected-resource'), 'utf8')
+    ) as {
+      resource: string;
+      authorization_servers: string[];
+      bearer_methods_supported: string[];
+    };
+    assert.equal(prm.resource, customMcpUrl);
+    assert.deepEqual(prm.authorization_servers, ['https://guildalf-demo.coloradostartups.workers.dev']);
+    assert.deepEqual(prm.bearer_methods_supported, ['header']);
+  });
+});
+
+test('PRC domain guardrail blocks .cn, deepseek.com, moonshot.cn, and zhipuai.cn everywhere', () => {
+  for (const blockedHost of ['api.deepseek.com', 'moonshot.cn', 'open.zhipuai.cn', 'gateway.example.cn']) {
+    assert.equal(isBlockedPrcHost(blockedHost), true, `Expected PRC block for ${blockedHost}`);
+    assert.throws(() => validateMcpUrl(`https://${blockedHost}/mcp`), /Blocked PRC-hosted domain/);
+    assert.ok(
+      scanForbiddenContent(`endpoint: https://${blockedHost}/mcp`, 'test.json').some((e) =>
+        e.includes('PRC-hosted domain')
+      ),
+      `Expected content scan to block ${blockedHost}`
+    );
+  }
+
+  for (const allowedHost of [
+    'community.coloradostartups.org',
+    'guildalf-demo.coloradostartups.workers.dev',
+    'localhost',
+  ]) {
+    assert.equal(isBlockedPrcHost(allowedHost), false);
+  }
+  assert.doesNotThrow(() => validateMcpUrl('https://community.coloradostartups.org/mcp'));
+});
+
+test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catches leaks', () => {
+  withTempDir((sandbox) => {
+    const fakeRepo = join(sandbox, 'repo');
+    const outDir = join(sandbox, 'out');
+    mkdirSync(join(fakeRepo, 'skills', 'guildalf'), { recursive: true });
+    mkdirSync(join(fakeRepo, 'discourse', 'plugin'), { recursive: true });
+
+    copyFileSync(join(REPO_ROOT, 'server.json'), join(fakeRepo, 'server.json'));
+    copyFileSync(join(REPO_ROOT, 'skills', 'guildalf', 'SKILL.md'), join(fakeRepo, 'skills', 'guildalf', 'SKILL.md'));
+
+    // Plant GPL-2.0 discourse/ and repo-only AGENTS.md / CLAUDE.md traps.
+    writeFileSync(join(fakeRepo, 'discourse', 'plugin', 'plugin.rb'), '# GPL-2.0 Discourse plugin\n', 'utf8');
+    writeFileSync(join(fakeRepo, 'AGENTS.md'), 'REPO_ONLY_AGENTS_SENTINEL\n', 'utf8');
+    writeFileSync(join(fakeRepo, 'CLAUDE.md'), 'REPO_ONLY_CLAUDE_SENTINEL\n', 'utf8');
+
+    const res = packagePlugins({ outDir, repoRoot: fakeRepo });
+    assert.deepEqual(res.excludedSources, ['discourse', 'AGENTS.md', 'CLAUDE.md']);
+    assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: fakeRepo }), []);
+
+    assert.equal(existsSync(join(outDir, 'discourse')), false);
+    assert.equal(existsSync(join(outDir, 'AGENTS.md')), false);
+    assert.equal(existsSync(join(outDir, 'CLAUDE.md')), false);
+    const agRules = readFileSync(join(outDir, 'antigravity/rules/AGENTS.md'), 'utf8');
+    assert.equal(agRules.includes('REPO_ONLY_AGENTS_SENTINEL'), false);
+
+    // Inject forbidden files/content and ensure validateEmittedArtifacts catches every category.
+    const injectCases: Array<{ rel: string; body: string; expectSubstr: string }> = [
+      { rel: 'discourse/plugin.rb', body: 'gpl', expectSubstr: 'discourse/' },
+      { rel: 'claude/CLAUDE.md', body: 'leak', expectSubstr: 'CLAUDE.md' },
+      { rel: 'openai/AGENTS.md', body: 'leak', expectSubstr: 'AGENTS.md' },
+      { rel: 'lmstudio/bad-prc.txt', body: 'https://api.deepseek.com/v1', expectSubstr: 'PRC-hosted domain' },
+      { rel: 'lmstudio/bad-price.txt', body: `Plan ${'$' + '9' + '9'}/mo`, expectSubstr: 'pricing or pro-repo leak' },
+      { rel: 'lmstudio/bad-pro.txt', body: `See ${'guildalf-' + 'pro'}`, expectSubstr: 'pricing or pro-repo leak' },
+      { rel: 'lmstudio/bad-secret.txt', body: `token=${'ghp_' + 'a'.repeat(36)}`, expectSubstr: 'secret pattern' },
+      { rel: 'lmstudio/bad-em.txt', body: 'A \u2014 B', expectSubstr: 'em dash' },
+      { rel: 'lmstudio/bad-en.txt', body: 'A \u2013 B', expectSubstr: 'spaced en dash' },
+    ];
+
+    for (const item of injectCases) {
+      const target = join(outDir, item.rel);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, item.body, 'utf8');
+      const errs = validateEmittedArtifacts(outDir, { repoRoot: fakeRepo });
+      assert.ok(
+        errs.some((e) => e.includes(item.expectSubstr)),
+        `Expected error mentioning "${item.expectSubstr}" for ${item.rel}; got: ${errs.join('; ')}`
+      );
+      rmSync(target, { force: true });
+    }
+  });
+});
+
+test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
+  const check = runCheck({ repoRoot: REPO_ROOT });
+  assert.equal(check.ok, true, check.errors.join('\n'));
+
+  const stdoutCheck = execFileSync(process.execPath, [join(REPO_ROOT, 'scripts/package-plugins.ts'), '--check'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  });
+  const parsedCheck = JSON.parse(stdoutCheck) as { status: string; surfaces: number };
+  assert.equal(parsedCheck.status, 'ok');
+  assert.equal(parsedCheck.surfaces, 13);
+
+  withTempDir((cliOut) => {
+    const stdoutEmit = execFileSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, 'scripts/package-plugins.ts'),
+        '--out',
+        cliOut,
+        '--mcp-url',
+        'https://guild.example.org/mcp',
+      ],
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    const parsedEmit = JSON.parse(stdoutEmit) as { status: string; surfaces: number; mcpUrl: string };
+    assert.equal(parsedEmit.status, 'ok');
+    assert.equal(parsedEmit.surfaces, 13);
+    assert.equal(parsedEmit.mcpUrl, 'https://guild.example.org/mcp');
+    assert.deepEqual(validateEmittedArtifacts(cliOut, { repoRoot: REPO_ROOT }), []);
+  });
+});

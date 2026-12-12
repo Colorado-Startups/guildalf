@@ -14,6 +14,24 @@ import {
 } from './domain.ts';
 import { listHalls, listSparksLeaderboard, listTopics, type WorkerEnv } from './db.ts';
 
+const READ_ONLY_TOOL_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+export interface ProtectedResourceMetadata {
+  resource: string;
+  authorization_servers: string[];
+  bearer_methods_supported: string[];
+  scopes_supported: string[];
+  resource_name: string;
+  resource_documentation: string;
+  resource_policy_uri: string;
+  resource_tos_uri: string;
+}
+
 export const MCP_TOOLS = [
   {
     name: 'list_halls',
@@ -29,6 +47,7 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
   {
     name: 'list_topics',
@@ -41,11 +60,13 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
   {
     name: 'get_founder_tiers',
     description: 'Return the canonical Decision 131 L0-L5 mountain progression ladder, dual tracks, and private-dollar policy.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
   {
     name: 'get_sparks_leaderboard',
@@ -58,8 +79,24 @@ export const MCP_TOOLS = [
       },
       additionalProperties: false,
     },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
   },
 ] as const;
+
+export function buildProtectedResourceMetadata(env: WorkerEnv): ProtectedResourceMetadata {
+  const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
+  const communityName = env.COMMUNITY_NAME || 'Colorado Startups';
+  return {
+    resource: `${siteUrl}/mcp`,
+    authorization_servers: [siteUrl],
+    bearer_methods_supported: ['header'],
+    scopes_supported: ['guildalf:read', 'halls:read', 'topics:read', 'sparks:read'],
+    resource_name: `Guildalf (${communityName})`,
+    resource_documentation: `${siteUrl}/mcp`,
+    resource_policy_uri: `${siteUrl}/tiers`,
+    resource_tos_uri: 'https://github.com/Colorado-Startups/guildalf/blob/main/LICENSE',
+  };
+}
 
 export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
   const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
@@ -69,6 +106,7 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
     community: env.COMMUNITY_NAME || 'Colorado Startups',
     mcp_protocol_version: env.MCP_PROTOCOL_VERSION || '2025-06-18',
     mcp_endpoint: `${siteUrl}/mcp`,
+    oauth_protected_resource: `${siteUrl}/.well-known/oauth-protected-resource`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
       public_financial_figures: false,
