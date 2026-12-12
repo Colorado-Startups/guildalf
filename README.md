@@ -7,9 +7,12 @@ Open-source gamified founder community platform running 100% inside **three ecos
 
 | Instance | URL | Notes |
 | --- | --- | --- |
-| Live community instance | [`https://community.coloradostartups.org`](https://community.coloradostartups.org) | Production Colorado Startups community |
+| Live community instance | [`https://guild.coloradostartups.org`](https://guild.coloradostartups.org) | Production Colorado Startups community (`301` redirect from `community.coloradostartups.org`) |
 | Live public OSS demo | [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev) | Open sandbox with `Demo Sign-In` (`DEMO_MODE=true`) and `/mcp` |
-| Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Apache-2.0 `.AppImage` + `.deb` via [GitHub Releases](https://github.com/Colorado-Startups/guildalf/releases) |
+| Official MCP Registry | `io.github.Colorado-Startups/guildalf@0.3.0` | Published active server manifest ([`server.json`](server.json)) |
+| OpenAI Agent Plugins ZIP | [`scripts/package-plugins.ts`](scripts/package-plugins.ts) | Run `node scripts/package-plugins.ts --openai-zip` for store-ready `guildalf-openai-plugin.zip` |
+| Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Apache-2.0 `.AppImage` + `.deb` via [GitHub Releases](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) |
+| Roadmap & Agent Handoff | [Project Board `#30`](https://github.com/orgs/Colorado-Startups/projects/30) | Prioritized cards, bug/feature [Issues](https://github.com/Colorado-Startups/guildalf/issues), and [Agent Handoff Wiki](https://github.com/Colorado-Startups/guildalf/wiki/Agent-Handoff) |
 
 ## Architecture
 
