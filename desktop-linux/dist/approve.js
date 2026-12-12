@@ -106,6 +106,3 @@ if (typeof document !== 'undefined') {
     void initApproveWindow();
   });
 }
-
-
-//# sourceURL=/Users/coloradostartups/.gemini/antigravity/worktrees/32611f0e-ee1b-4498-8185-aa1e96f8caf2/subagent-Guildalf-S6a-Linux-Tauri-Builder-worktree-builder-6d46a956-guildalf-app-launch-2/desktop-linux/src/approve.ts

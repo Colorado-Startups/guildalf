@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inflateSync } from 'node:zlib';
 import { auditDistHygiene, prepareBundle } from '../prepare-bundle.mjs';
 
 const LINUX_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -71,14 +72,18 @@ test('prepare-bundle builds dist cleanly with Brand Navy #001970 and strict CSP 
     assert.ok(built.files.includes('approve.js'));
     assert.deepEqual(auditDistHygiene(tmpDist), []);
 
-    // Verify committed desktop-linux/dist/ is up to date and CSP-clean too.
+    // Verify committed desktop-linux/dist/ matches freshly built bundle with zero extra files.
     assert.deepEqual(auditDistHygiene(join(LINUX_ROOT, 'dist')), []);
+    const committedDistFiles = readdirSync(join(LINUX_ROOT, 'dist')).sort();
+    assert.deepEqual(committedDistFiles, [...built.files].sort());
     for (const file of built.files) {
+      const content = readFileSync(join(LINUX_ROOT, 'dist', file), 'utf8');
       assert.equal(
-        readFileSync(join(LINUX_ROOT, 'dist', file), 'utf8'),
+        content,
         readFileSync(join(tmpDist, file), 'utf8'),
         `desktop-linux/dist/${file} is stale; re-run node desktop-linux/prepare-bundle.mjs`
       );
+      assert.ok(!/\/Users\/|\/home\/|sourceURL=\//i.test(content), `Path leak in dist/${file}`);
     }
 
     const css = readText('dist/styles.css').toLowerCase();
@@ -94,8 +99,8 @@ test('prepare-bundle builds dist cleanly with Brand Navy #001970 and strict CSP 
   }
 });
 
-test('13-surface MCP ZIP generator emits valid CRC32 entries and blocks PRC hosts', async () => {
-  const { buildMcpBundleZip, crc32, SURFACE_IDS, validateMcpUrl } = await import(
+test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blocks PRC hosts', async () => {
+  const { buildGuildConfigEntries, buildMcpBundleZip, crc32, SURFACE_IDS, validateMcpUrl } = await import(
     pathToFileURL(join(LINUX_ROOT, 'dist/mcp-zip.js')).href
   );
 
@@ -120,6 +125,48 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries and blocks PRC host
   for (const [name, entry] of parsed.entries()) {
     assert.equal(entry.crc32, crc32(entry.data), `CRC32 mismatch on ZIP entry ${name}`);
   }
+
+  const m365Manifest = JSON.parse(
+    new TextDecoder().decode(parsed.get('m365-copilot/m365-copilot-manifest.json')!.data)
+  );
+  assert.equal(m365Manifest.manifestVersion, '1.30');
+  assert.equal(typeof m365Manifest.description?.short, 'string');
+  assert.equal(typeof m365Manifest.description?.full, 'string');
+  assert.equal(m365Manifest.developer?.name, 'Colorado Startups');
+  assert.deepEqual(m365Manifest.icons, { color: 'color.png', outline: 'outline.png' });
+
+  const assertValidPng = (entryName: string, w: number, h: number, rgba: readonly [number, number, number, number]) => {
+    const pngBytes = parsed.get(entryName)?.data;
+    assert.ok(pngBytes, `Missing ${entryName}`);
+    const buf = Buffer.from(pngBytes);
+    assert.equal(buf.readUInt32BE(0), 0x89504e47);
+    assert.equal(buf.readUInt32BE(16), w);
+    assert.equal(buf.readUInt32BE(20), h);
+    assert.equal(buf[24], 8);
+    assert.equal(buf[25], 6);
+    const idatLen = buf.readUInt32BE(33);
+    assert.equal(buf.subarray(37, 41).toString('ascii'), 'IDAT');
+    const inflated = inflateSync(buf.subarray(41, 41 + idatLen));
+    assert.equal(inflated.length, h * (1 + w * 4));
+    assert.equal(inflated[0], 0);
+    assert.deepEqual([inflated[1], inflated[2], inflated[3], inflated[4]], [...rgba]);
+  };
+  assertValidPng('m365-copilot/color.png', 192, 192, [0, 25, 112, 255]);
+  assertValidPng('m365-copilot/outline.png', 32, 32, [255, 255, 255, 255]);
+
+  const cfgEntries = buildGuildConfigEntries({
+    scriptName: 'co-guild',
+    communityName: 'Colorado Founders',
+    workersUrl: 'https://co-guild.example.workers.dev/',
+    d1DatabaseId: 'd1-uuid-99',
+    r2Bucket: 'guild-media',
+    forumMode: 'hybrid_discourse',
+  });
+  assert.ok(cfgEntries['guild.config.yaml'].includes('primary_domain: "co-guild.example.workers.dev"'));
+  assert.ok(cfgEntries['guild.config.yaml'].includes('discourse-bridge'));
+  const wrangler = JSON.parse(cfgEntries['wrangler.jsonc']);
+  assert.equal(wrangler.d1_databases[0].database_id, 'd1-uuid-99');
+  assert.equal(wrangler.r2_buckets[0].bucket_name, 'guild-media');
 });
 
 test('5-quest 800 XP state machine strips secrets and enforces prerequisites', async () => {
@@ -150,6 +197,28 @@ test('5-quest 800 XP state machine strips secrets and enforces prerequisites', a
     hostname: 'community.coloradostartups.org',
     workerUrl: 'https://community.coloradostartups.org',
   });
+  for (const badInt of [Number.NaN, Number.POSITIVE_INFINITY, 15.5]) {
+    assert.throws(() =>
+      completeQuest(state, 'Q4', {
+        tiersCount: 6,
+        karmaWindowDays: badInt,
+        peerKudosDailyCap: 3,
+        privateDollarsHidden: true,
+        forumMode: 'cloudflare',
+        trophiesEnabled: true,
+      })
+    );
+    assert.throws(() =>
+      completeQuest(state, 'Q4', {
+        tiersCount: 6,
+        karmaWindowDays: 30,
+        peerKudosDailyCap: badInt,
+        privateDollarsHidden: true,
+        forumMode: 'cloudflare',
+        trophiesEnabled: true,
+      })
+    );
+  }
   state = completeQuest(state, 'Q4', {
     tiersCount: 6,
     karmaWindowDays: 30,
@@ -194,10 +263,50 @@ test('Wax Seal digest helper verifies matching SHA-256 and blocks tampering', as
   assert.equal(badDigest.ok, false);
 });
 
+test('app helpers format structured Tauri ConnectError objects and require explicit Q3 coordinates', async () => {
+  const { formatInvokeError, resolveQ3CompletionInputs } = await import(
+    pathToFileURL(join(LINUX_ROOT, 'dist/app.js')).href
+  );
+
+  assert.equal(
+    formatInvokeError({ kind: 'not-configured', detail: 'OAuth client ID awaits registration.' }),
+    'not-configured: OAuth client ID awaits registration.'
+  );
+  assert.equal(
+    formatInvokeError({ kind: 'denied' }),
+    'Cloudflare sign-in was cancelled on the consent screen'
+  );
+  assert.ok(!formatInvokeError({ custom: 1 }).includes('[object Object]'));
+
+  assert.throws(() =>
+    resolveQ3CompletionInputs({
+      cloudflareAccountId: 'bad',
+      d1DatabaseId: 'db-1',
+      workerUrl: 'https://my-guild.workers.dev',
+    })
+  );
+  assert.throws(() =>
+    resolveQ3CompletionInputs({
+      cloudflareAccountId: '0123456789abcdef0123456789abcdef',
+      d1DatabaseId: '',
+      workerUrl: 'https://my-guild.workers.dev',
+    })
+  );
+  const ok = resolveQ3CompletionInputs({
+    cloudflareAccountId: '0123456789abcdef0123456789abcdef',
+    d1DatabaseId: 'db-uuid-1',
+    workerUrl: 'https://my-guild.workers.dev/',
+    r2Bucket: 'guild-media',
+  });
+  assert.equal(ok.hostname, 'my-guild.workers.dev');
+  assert.equal(ok.workerUrl, 'https://my-guild.workers.dev');
+});
+
 test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content rules hold', () => {
   const tauriConf = JSON.parse(readText('src-tauri/tauri.conf.json'));
   assert.equal(tauriConf.identifier, 'org.coloradostartups.guildalf');
   assert.equal(tauriConf.version, '1.0.0');
+  assert.equal(tauriConf.build.beforeBuildCommand, 'node prepare-bundle.mjs');
   assert.equal(tauriConf.build.frontendDist, '../dist');
   assert.deepEqual(tauriConf.bundle.targets, ['appimage', 'deb']);
   assert.match(tauriConf.app.security.csp, /tauri: http:\/\/tauri\.localhost/);

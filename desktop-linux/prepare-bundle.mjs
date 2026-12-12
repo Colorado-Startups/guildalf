@@ -20,8 +20,8 @@ const FORBIDDEN_PATTERNS = [
   { name: 'GPL license leak', re: new RegExp('G' + 'PL-2\\.0|GNU General Public License', 'i') },
 ];
 
-export function compileTsToJs(tsSource, filePath = 'module.ts') {
-  const stripped = stripTypeScriptTypes(tsSource, { mode: 'strip', sourceUrl: filePath });
+export function compileTsToJs(tsSource) {
+  const stripped = stripTypeScriptTypes(tsSource, { mode: 'strip' });
   return stripped.replace(
     /((?:import|export)\s+[^'";]*?\s+from\s+['"])(\.[^'"]+)\.ts(['"])/g,
     '$1$2.js$3'
@@ -47,6 +47,10 @@ export function auditDistHygiene(distDir) {
       if (check.re.test(text)) {
         errors.push(`${name}: matched ${check.name}`);
       }
+    }
+
+    if (/\/Users\/|\/home\/|sourceURL=\//i.test(text)) {
+      errors.push(`${name}: contains workstation path leak or absolute sourceURL`);
     }
 
     if (extname(name) === '.html') {
@@ -91,7 +95,7 @@ export function prepareBundle(options = {}) {
     const ext = extname(entry.name);
     if (ext === '.ts') {
       const outName = `${entry.name.slice(0, -3)}.js`;
-      const js = compileTsToJs(readFileSync(srcPath, 'utf8'), srcPath);
+      const js = compileTsToJs(readFileSync(srcPath, 'utf8'));
       writeFileSync(join(distDir, outName), js, 'utf8');
       emitted.push(outName);
     } else if (ext === '.html' || ext === '.css') {

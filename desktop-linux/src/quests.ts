@@ -219,11 +219,21 @@ export function validateQuestInputs(questId: string, inputs: unknown): inputs is
     }
   } else if (def.id === 'Q4') {
     if (inputs.tiersCount !== 6) errors.push('tiersCount must be 6 (L0 through L5)');
-    if (typeof inputs.karmaWindowDays !== 'number' || inputs.karmaWindowDays < 7 || inputs.karmaWindowDays > 365) {
-      errors.push('karmaWindowDays must be between 7 and 365');
+    if (
+      typeof inputs.karmaWindowDays !== 'number' ||
+      !Number.isInteger(inputs.karmaWindowDays) ||
+      inputs.karmaWindowDays < 7 ||
+      inputs.karmaWindowDays > 365
+    ) {
+      errors.push('karmaWindowDays must be an integer between 7 and 365');
     }
-    if (typeof inputs.peerKudosDailyCap !== 'number' || inputs.peerKudosDailyCap < 1 || inputs.peerKudosDailyCap > 10) {
-      errors.push('peerKudosDailyCap must be between 1 and 10');
+    if (
+      typeof inputs.peerKudosDailyCap !== 'number' ||
+      !Number.isInteger(inputs.peerKudosDailyCap) ||
+      inputs.peerKudosDailyCap < 1 ||
+      inputs.peerKudosDailyCap > 10
+    ) {
+      errors.push('peerKudosDailyCap must be an integer between 1 and 10');
     }
     if (inputs.privateDollarsHidden !== true) {
       errors.push('privateDollarsHidden must stay true to protect private founder financials');

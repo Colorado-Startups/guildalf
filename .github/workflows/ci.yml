@@ -12,10 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: "npm"
@@ -92,10 +92,11 @@ jobs:
       - name: Typecheck desktop-linux TypeScript
         run: worker/node_modules/.bin/tsc -p desktop-linux/tsconfig.json
 
-      - name: Build desktop-linux dist bundle and run unit tests
+      - name: Verify committed desktop-linux dist and run unit tests
         run: |
-          node desktop-linux/prepare-bundle.mjs
           node --test desktop-linux/test/*.test.ts
+          node desktop-linux/prepare-bundle.mjs
+          git diff --exit-code -- desktop-linux/dist
 
       - name: Install Tauri Linux system dependencies
         run: |

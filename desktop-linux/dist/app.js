@@ -19,6 +19,7 @@ import {
 import {
   DEFAULT_MCP_URL,
   SURFACE_CATALOG,
+  buildGuildConfigZip,
   buildMcpBundleZip,
   validateMcpUrl,
 } from './mcp-zip.js';
@@ -80,6 +81,69 @@ export function buildDeploySummaryText(input
 
 export function formatRankBanner(xp        , totalXp        , code        , name        )         {
   return `${code} ${name} (${xp} / ${totalXp} XP)`;
+}
+
+export function formatInvokeError(err         )         {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  if (err && typeof err === 'object') {
+    const rec = err                           ;
+    const kind = typeof rec.kind === 'string' ? rec.kind.trim() : '';
+    const detail = typeof rec.detail === 'string' ? rec.detail.trim() : '';
+    if (detail) return kind ? `${kind}: ${detail}` : detail;
+    if (kind === 'denied') return 'Cloudflare sign-in was cancelled on the consent screen';
+    if (kind === 'timed-out') return 'Cloudflare sign-in timed out';
+    if (kind === 'cancelled') return 'Cloudflare sign-in cancelled';
+    if (kind) return kind;
+    if (typeof rec.message === 'string' && rec.message.trim()) return rec.message.trim();
+    if (typeof rec.error === 'string' && rec.error.trim()) return rec.error.trim();
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return 'Unexpected error';
+    }
+  }
+  return String(err);
+}
+
+export function resolveQ3CompletionInputs(raw   
+                              
+                       
+                    
+                    
+ )   
+                              
+                       
+                    
+                   
+                    
+  {
+  const accountId = raw.cloudflareAccountId.trim();
+  if (!/^[0-9a-f]{32}$/i.test(accountId)) {
+    throw new Error('Enter a valid 32-hex Cloudflare Account ID before completing Quest 3.');
+  }
+  const d1DatabaseId = raw.d1DatabaseId.trim();
+  if (!d1DatabaseId) {
+    throw new Error('Deploy your Worker or enter your real Cloudflare D1 database UUID before completing Quest 3.');
+  }
+  const workerUrlRaw = raw.workerUrl.trim().replace(/\/+$/, '');
+  let parsed     ;
+  try {
+    parsed = new URL(workerUrlRaw);
+  } catch {
+    throw new Error('Deploy your Worker or enter a valid https:// Worker URL before completing Quest 3.');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error('Worker URL must be a valid credential-free https:// URL.');
+  }
+  const r2Bucket = raw.r2Bucket?.trim() || undefined;
+  return {
+    cloudflareAccountId: accountId,
+    d1DatabaseId,
+    r2Bucket,
+    hostname: parsed.hostname,
+    workerUrl: workerUrlRaw,
+  };
 }
 
 function getTauri()                   {
@@ -163,6 +227,55 @@ export function initApp()       {
     adventureGrid.append(label);
   }
 
+  const hydrateFromState = () => {
+    setInputVal('communityName', state.communityName);
+
+    const q1 = state.completed.Q1?.summary;
+    if (q1) {
+      if (typeof q1.mcpMode === 'string') setInputVal('mcpModeSelect', q1.mcpMode);
+      if (typeof q1.mcpUrl === 'string' && q1.mcpUrl.trim()) setInputVal('mcpUrlInput', q1.mcpUrl);
+      if (Array.isArray(q1.configuredClients)) {
+        const chosen = new Set(q1.configuredClients.filter((c)              => typeof c === 'string'));
+        for (const cb of document.querySelectorAll                  ('input[name="surface"]')) {
+          cb.checked = chosen.has(cb.value);
+        }
+      }
+    }
+
+    const q2 = state.completed.Q2?.summary;
+    if (q2) {
+      if (typeof q2.githubOrg === 'string' && q2.githubOrg !== 'personal') setInputVal('ghOrgName', q2.githubOrg);
+      if (typeof q2.repoName === 'string' && q2.repoName.trim()) setInputVal('ghRepoName', q2.repoName);
+    }
+
+    const q3 = state.completed.Q3?.summary;
+    if (q3) {
+      if (typeof q3.cloudflareAccountId === 'string') setInputVal('cfAccountIdInput', q3.cloudflareAccountId);
+      if (typeof q3.d1DatabaseId === 'string') setInputVal('d1IdInput', q3.d1DatabaseId);
+      if (typeof q3.r2Bucket === 'string') setInputVal('r2BucketInput', q3.r2Bucket);
+      if (typeof q3.workerUrl === 'string' && q3.workerUrl.trim()) setInputVal('workerUrlOut', q3.workerUrl);
+    }
+
+    const q4 = state.completed.Q4?.summary;
+    if (q4) {
+      if (typeof q4.karmaWindowDays === 'number') setInputVal('karmaWindowInput', String(q4.karmaWindowDays));
+      if (typeof q4.peerKudosDailyCap === 'number') setInputVal('kudosCapInput', String(q4.peerKudosDailyCap));
+      if (typeof q4.forumMode === 'string') setInputVal('forumModeSelect', q4.forumMode);
+    }
+
+    const q5 = state.completed.Q5?.summary;
+    if (q5) {
+      if (typeof q5.mcpUrl === 'string' && q5.mcpUrl.trim()) setInputVal('mcpUrlInput', q5.mcpUrl);
+      if (Array.isArray(q5.enabledAdventures)) {
+        const chosen = new Set(q5.enabledAdventures.filter((a)              => typeof a === 'string'));
+        for (const cb of document.querySelectorAll                  ('input[name="adventure"]')) {
+          cb.checked = chosen.has(cb.value);
+        }
+      }
+    }
+  };
+  hydrateFromState();
+
   const selectedSurfaces = ()              => {
     const boxes = document.querySelectorAll                  ('input[name="surface"]:checked');
     return Array.from(boxes, (b) => b.value             );
@@ -214,7 +327,9 @@ export function initApp()       {
       const workerUrl = await tauri.invoke               ('secret_get', { name: 'cf-worker-url' });
       if (workerUrl) {
         setInputVal('workerUrlOut', workerUrl);
-        setInputVal('mcpUrlInput', `${workerUrl.replace(/\/+$/, '')}/mcp`);
+        if (!state.completed.Q1?.summary?.mcpUrl && !state.completed.Q5?.summary?.mcpUrl) {
+          setInputVal('mcpUrlInput', `${workerUrl.replace(/\/+$/, '')}/mcp`);
+        }
       }
       const repoUrl = await tauri.invoke               ('secret_get', { name: 'gh-repo-url' });
       if (repoUrl) {
@@ -225,7 +340,7 @@ export function initApp()       {
         byId(`status-${secretName}`).textContent = present ? 'Saved in OS Keyring (write-only)' : 'Not set';
       }
     } catch (err) {
-      setStatus(`Keyring status check failed: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(`Keyring status check failed: ${formatInvokeError(err)}`);
     }
   };
 
@@ -254,21 +369,14 @@ export function initApp()       {
     setStatus(`Removed ${name} from OS Keyring.`);
   };
 
-  const exportMcpBundle = async () => {
-    const communityName = inputVal('communityName') || state.communityName || 'My Guild';
-    const mcpUrl = inputVal('mcpUrlInput') || DEFAULT_MCP_URL;
-    const forumMode = (inputVal('forumModeSelect') || 'cloudflare')             ;
-    const repoUrl = inputVal('repoUrlOut') || undefined;
-    validateMcpUrl(mcpUrl);
-    const zipBytes = buildMcpBundleZip({ communityName, mcpUrl, forumMode, repoUrl });
-
+  const exportZipBytes = async (filename        , zipBytes            , label        ) => {
     const tauri = getTauri();
     if (tauri) {
       const savedPath = await tauri.invoke        ('save_download', {
-        name: 'Guildalf-MCP.zip',
+        name: filename,
         bytes: Array.from(zipBytes),
       });
-      setStatus(`Saved 13-surface MCP ZIP (${zipBytes.length} bytes) to ${savedPath}`);
+      setStatus(`Saved ${label} (${zipBytes.length} bytes) to ${savedPath}`);
       return;
     }
 
@@ -278,10 +386,41 @@ export function initApp()       {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Guildalf-MCP.zip';
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-    setStatus(`Exported 13-surface MCP ZIP (${zipBytes.length} bytes) via browser download.`);
+    setStatus(`Exported ${label} (${zipBytes.length} bytes) via browser download.`);
+  };
+
+  const exportMcpBundle = async () => {
+    const communityName = inputVal('communityName') || state.communityName || 'My Guild';
+    const mcpUrl = inputVal('mcpUrlInput');
+    if (!mcpUrl) {
+      throw new Error('Enter an MCP endpoint URL before exporting.');
+    }
+    const forumMode = (inputVal('forumModeSelect') || 'cloudflare')             ;
+    const repoUrl = inputVal('repoUrlOut') || undefined;
+    validateMcpUrl(mcpUrl);
+    const zipBytes = buildMcpBundleZip({ communityName, mcpUrl, forumMode, repoUrl });
+    await exportZipBytes('Guildalf-MCP.zip', zipBytes, '13-surface MCP ZIP');
+  };
+
+  const exportGuildConfigs = async () => {
+    const communityName = inputVal('communityName') || state.communityName || 'My Guild';
+    const scriptName = inputVal('scriptNameInput') || inputVal('ghRepoName') || 'my-guild';
+    const workersUrl = inputVal('workerUrlOut');
+    const d1DatabaseId = inputVal('d1IdInput');
+    const r2Bucket = inputVal('r2BucketInput') || undefined;
+    const forumMode = (inputVal('forumModeSelect') || 'cloudflare')             ;
+    const zipBytes = buildGuildConfigZip({
+      scriptName,
+      communityName,
+      workersUrl,
+      d1DatabaseId,
+      r2Bucket,
+      forumMode,
+    });
+    await exportZipBytes('Guildalf-Config.zip', zipBytes, 'wrangler.jsonc + guild.config.yaml ZIP');
   };
 
   byId('communityName').addEventListener('change', () => {
@@ -315,12 +454,13 @@ export function initApp()       {
       renderProgress();
       setStatus(`Quest 1 complete (+150 XP). ${surfaces.length} AI surfaces selected for ${mcpUrl}.`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
-  byId('exportZipQ1Btn').addEventListener('click', () => void exportMcpBundle().catch((err) => setStatus(String(err))));
-  byId('exportZipQ5Btn').addEventListener('click', () => void exportMcpBundle().catch((err) => setStatus(String(err))));
+  byId('exportZipQ1Btn').addEventListener('click', () => void exportMcpBundle().catch((err) => setStatus(formatInvokeError(err))));
+  byId('exportZipQ5Btn').addEventListener('click', () => void exportMcpBundle().catch((err) => setStatus(formatInvokeError(err))));
+  byId('exportGuildConfigBtn').addEventListener('click', () => void exportGuildConfigs().catch((err) => setStatus(formatInvokeError(err))));
 
   byId('copyMcpBtn').addEventListener('click', async () => {
     const mcpUrl = inputVal('mcpUrlInput') || DEFAULT_MCP_URL;
@@ -350,7 +490,7 @@ export function initApp()       {
       await tauri.invoke('plugin:opener|open_url', { url: res.verification_uri });
       setStatus(`GitHub Device Flow started. Enter code ${res.user_code} in your browser, then click Poll GitHub Auth.`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -373,7 +513,7 @@ export function initApp()       {
         setStatus(`GitHub authorization pending. Wait ${res.interval}s and poll again.`);
       }
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -392,9 +532,18 @@ export function initApp()       {
       return;
     }
     try {
-      const workersUrl = inputVal('workerUrlOut') || 'https://guildalf.example.workers.dev';
+      const workersUrl = inputVal('workerUrlOut');
+      if (!workersUrl.startsWith('https://')) {
+        setStatus('Enter your https:// Cloudflare Worker URL (or deploy in Quest 3 first, then export updated configs) before seeding GitHub.');
+        return;
+      }
+      const repoName = inputVal('ghRepoName');
+      if (!repoName) {
+        setStatus('Enter a repository name before seeding GitHub.');
+        return;
+      }
       const repoUrl = await tauri.invoke        ('gh_create_and_seed_repo', {
-        repoName: inputVal('ghRepoName') || 'my-guild',
+        repoName,
         privateRepo: byId                  ('ghPrivateRepo').checked,
         githubOrg: inputVal('ghOrgName') || null,
         communityName: inputVal('communityName') || state.communityName,
@@ -406,22 +555,26 @@ export function initApp()       {
       setInputVal('repoUrlOut', repoUrl);
       setStatus(`Seeded GitHub Guild Vault at ${repoUrl}`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
   byId('completeQ2Btn').addEventListener('click', () => {
     try {
+      const repoName = inputVal('ghRepoName');
+      if (!repoName) {
+        throw new Error('Enter a repository name before completing Quest 2.');
+      }
       state = completeQuest(state, 'Q2', {
         githubOrg: inputVal('ghOrgName') || 'personal',
-        repoName: inputVal('ghRepoName') || 'my-guild',
+        repoName,
         branch: 'main',
       });
       persistState(state);
       renderProgress();
       setStatus('Quest 2 complete (+150 XP). GitHub Guild Vault configured.');
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -435,7 +588,7 @@ export function initApp()       {
       await tauri.invoke         ('cf_connect');
       setStatus('Cloudflare PKCE OAuth connected.');
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -454,7 +607,7 @@ export function initApp()       {
     try {
       const accounts = await tauri.invoke                     ('cf_accounts');
       const select = byId                   ('cfAccountSelect');
-      select.innerHTML = '';
+      select.replaceChildren();
       for (const acct of accounts) {
         const opt = document.createElement('option');
         opt.value = acct.id;
@@ -464,7 +617,7 @@ export function initApp()       {
       if (accounts[0]) setInputVal('cfAccountIdInput', accounts[0].id);
       setStatus(`Loaded ${accounts.length} Cloudflare account(s).`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -520,26 +673,24 @@ export function initApp()       {
       setInputVal('mcpUrlInput', `${res.workerUrl.replace(/\/+$/, '')}/mcp`);
       setStatus(`Deployed ${res.workerUrl} (D1 ${res.d1DatabaseId}, synced ${res.secretsSynced.length} secrets).`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
   byId('completeQ3Btn').addEventListener('click', () => {
     try {
-      const workerUrl = inputVal('workerUrlOut') || 'https://my-guild.workers.dev';
-      const hostname = new URL(workerUrl).hostname;
-      state = completeQuest(state, 'Q3', {
-        cloudflareAccountId: inputVal('cfAccountIdInput') || '0123456789abcdef0123456789abcdef',
-        d1DatabaseId: inputVal('d1IdInput') || 'd1-free-tier',
+      const q3Inputs = resolveQ3CompletionInputs({
+        cloudflareAccountId: inputVal('cfAccountIdInput'),
+        d1DatabaseId: inputVal('d1IdInput'),
+        workerUrl: inputVal('workerUrlOut'),
         r2Bucket: inputVal('r2BucketInput') || undefined,
-        hostname,
-        workerUrl,
       });
+      state = completeQuest(state, 'Q3', q3Inputs);
       persistState(state);
       renderProgress();
-      setStatus(`Quest 3 complete (+200 XP). Edge Worker ${workerUrl} recorded.`);
+      setStatus(`Quest 3 complete (+200 XP). Edge Worker ${q3Inputs.workerUrl} recorded.`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -560,20 +711,23 @@ export function initApp()       {
       renderProgress();
       setStatus(`Quest 4 complete (+150 XP). L0-L5 tiers, 8 trophies, and ${forumMode} forum mode active.`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
   byId('completeQ5Btn').addEventListener('click', () => {
     try {
       const adventures = selectedAdventures();
-      const mcpUrl = inputVal('mcpUrlInput') || DEFAULT_MCP_URL;
+      const mcpUrl = inputVal('mcpUrlInput');
+      if (!mcpUrl) {
+        throw new Error('Enter your canonical /mcp URL before completing Quest 5.');
+      }
       state = completeQuest(state, 'Q5', { enabledAdventures: adventures, mcpUrl });
       persistState(state);
       renderProgress();
       setStatus(`Quest 5 complete (+150 XP). Rank ${summarizeProgress(state).rank.code} (${summarizeProgress(state).rank.name}) unlocked!`);
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err));
+      setStatus(formatInvokeError(err));
     }
   });
 
@@ -592,6 +746,3 @@ export function initApp()       {
 if (typeof document !== 'undefined') {
   globalThis.addEventListener('DOMContentLoaded', initApp);
 }
-
-
-//# sourceURL=/Users/coloradostartups/.gemini/antigravity/worktrees/32611f0e-ee1b-4498-8185-aa1e96f8caf2/subagent-Guildalf-S6a-Linux-Tauri-Builder-worktree-builder-6d46a956-guildalf-app-launch-2/desktop-linux/src/app.ts

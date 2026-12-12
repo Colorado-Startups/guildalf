@@ -69,6 +69,92 @@ export function crc32(bytes            )         {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+function adler32(bytes            )         {
+  let a = 1;
+  let b = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    a = (a + bytes[i]) % 65521;
+    b = (b + a) % 65521;
+  }
+  return ((b << 16) | a) >>> 0;
+}
+
+function zlibStore(raw            )             {
+  const maxBlock = 65535;
+  const blocks = Math.max(1, Math.ceil(raw.length / maxBlock));
+  const out = new Uint8Array(2 + blocks * 5 + raw.length + 4);
+  out[0] = 0x78;
+  out[1] = 0x01;
+  let pos = 2;
+  let offset = 0;
+  for (let i = 0; i < blocks; i++) {
+    const len = Math.min(maxBlock, raw.length - offset);
+    const isLast = i === blocks - 1;
+    out[pos++] = isLast ? 0x01 : 0x00;
+    out[pos++] = len & 0xff;
+    out[pos++] = (len >>> 8) & 0xff;
+    const nlen = len ^ 0xffff;
+    out[pos++] = nlen & 0xff;
+    out[pos++] = (nlen >>> 8) & 0xff;
+    out.set(raw.subarray(offset, offset + len), pos);
+    pos += len;
+    offset += len;
+  }
+  const adler = adler32(raw);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(pos, adler, false);
+  return out;
+}
+
+function pngChunk(type        , data            )             {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i++) {
+    chunk[4 + i] = type.charCodeAt(i);
+  }
+  chunk.set(data, 8);
+  view.setUint32(8 + data.length, crc32(chunk.subarray(4, 8 + data.length)), false);
+  return chunk;
+}
+
+export function buildSolidPng(
+  width        ,
+  height        ,
+  rgba                                           
+)             {
+  const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+
+  const stride = 1 + width * 4;
+  const raw = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * stride;
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      const px = row + 1 + x * 4;
+      raw[px] = rgba[0];
+      raw[px + 1] = rgba[1];
+      raw[px + 2] = rgba[2];
+      raw[px + 3] = rgba[3];
+    }
+  }
+
+  const parts = [signature, pngChunk('IHDR', ihdr), pngChunk('IDAT', zlibStore(raw)), pngChunk('IEND', new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
 export function createStoredZip(files                                     )             {
   const enc = new TextEncoder();
   const localParts               = [];
@@ -189,7 +275,7 @@ function buildSkillMarkdown(communityName        , mcpUrl        )         {
   ].join('\n');
 }
 
-export function buildMcpBundleEntries(input                  )                         {
+export function buildMcpBundleEntries(input                  )                                      {
   const parsed = validateMcpUrl(input.mcpUrl);
   const mcpUrl = parsed.toString();
   const origin = parsed.origin;
@@ -199,8 +285,10 @@ export function buildMcpBundleEntries(input                  )                  
   const protectedResource = `${origin}/.well-known/oauth-protected-resource`;
 
   const json = (value         ) => `${JSON.stringify(value, null, 2)}\n`;
+  const m365Description =
+    'Open-source (Apache-2.0) founder halls, L0-L5 tiers, and 30-day Sparks via Streamable HTTP MCP.';
 
-  const entries                         = {
+  const entries                                      = {
     'README.md': [
       `# ${communityName} MCP 13-Surface Bundle`,
       '',
@@ -247,11 +335,26 @@ export function buildMcpBundleEntries(input                  )                  
       id: '4b7e2f8c-91a3-4d6e-8c2b-5f7a1d3e9042',
       name: { short: 'Guildalf', full: `${communityName} Founder Community` },
       version: PLUGIN_VERSION,
+      description: {
+        short: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
+        full: m365Description,
+      },
+      icons: {
+        color: 'color.png',
+        outline: 'outline.png',
+      },
       accentColor: '#001970',
+      developer: {
+        name: 'Colorado Startups',
+        websiteUrl: 'https://coloradostartups.org',
+        privacyUrl: `${origin}/tiers`,
+        termsOfUseUrl: `${EXPECTED_REPO_URL}/blob/main/LICENSE`,
+      },
       agentConnectors: [
         {
           id: 'guildalf-mcp',
           displayName: 'Guildalf',
+          description: 'Read Guildalf halls, topics, L0-L5 founder tiers, and 30-day Sparks standings.',
           toolSource: {
             remoteMcpServer: {
               mcpServerUrl: mcpUrl,
@@ -261,6 +364,8 @@ export function buildMcpBundleEntries(input                  )                  
         },
       ],
     }),
+    'm365-copilot/color.png': buildSolidPng(192, 192, [0, 25, 112, 255]),
+    'm365-copilot/outline.png': buildSolidPng(32, 32, [255, 255, 255, 255]),
     'm365-copilot/OAUTH-PKCE.md': `# M365 Copilot PKCE Setup\n\nEndpoint: ${mcpUrl}\nMetadata: ${protectedResource}\n`,
 
     'antigravity/plugin.json': json({
@@ -351,5 +456,86 @@ export function buildMcpBundleZip(input                  )             {
   return createStoredZip(buildMcpBundleEntries(input));
 }
 
+                                         
+                     
+                        
+                     
+                       
+                    
+                       
+ 
 
-//# sourceURL=/Users/coloradostartups/.gemini/antigravity/worktrees/32611f0e-ee1b-4498-8185-aa1e96f8caf2/subagent-Guildalf-S6a-Linux-Tauri-Builder-worktree-builder-6d46a956-guildalf-app-launch-2/desktop-linux/src/mcp-zip.ts
+export function buildGuildConfigEntries(input                        )                         {
+  const cleanName = input.scriptName.trim().toLowerCase() || 'my-guild';
+  const cleanComm = input.communityName.trim() || 'My Guild';
+  const parsed = new URL(input.workersUrl.trim());
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error('workersUrl must be a valid credential-free https:// URL');
+  }
+  const siteUrl = parsed.toString().replace(/\/+$/, '');
+  const d1Id = input.d1DatabaseId.trim();
+  if (!d1Id) {
+    throw new Error('d1DatabaseId is required to export wrangler.jsonc');
+  }
+  const mode            = input.forumMode === 'hybrid_discourse' ? 'hybrid_discourse' : 'cloudflare';
+  const adventures = ['first-ascent', 'summit-raids', 'weekly-bounties', 'region-cup', 'demo-rally', 'mentor-boost'];
+  if (mode === 'hybrid_discourse') adventures.push('discourse-bridge');
+
+  const guildConfigYaml = [
+    '# Guildalf Founder Community Configuration',
+    `community_name: ${JSON.stringify(cleanComm)}`,
+    `primary_domain: ${JSON.stringify(parsed.hostname)}`,
+    `forum_mode: "${mode}"`,
+    'decision_ref: "Decision 131"',
+    '',
+    'tiers:',
+    '  - { code: L0, name: Trailhead, hall: l0-trailhead, band: "$0 to $10K" }',
+    '  - { code: L1, name: Foothills, hall: l1-foothills, band: "$10K to $200K" }',
+    '  - { code: L2, name: Basecamp, hall: l2-basecamp, band: "$200K to $1M" }',
+    '  - { code: L3, name: Timberline, hall: l3-timberline, band: "$1M to $10M" }',
+    '  - { code: L4, name: Alpine, hall: l4-alpine, band: "$10M to $100M" }',
+    '  - { code: L5, name: 14er, hall: l5-14er, band: "$100M+ / Exit" }',
+    '',
+    'adventures:',
+    ...adventures.map((a) => `  - ${a}`),
+    '',
+  ].join('\n');
+
+  const wranglerObj                          = {
+    name: cleanName,
+    main: 'src/index.ts',
+    compatibility_date: '2026-12-10',
+    compatibility_flags: ['nodejs_compat'],
+    observability: {
+      enabled: true,
+      logs: { enabled: true, head_sampling_rate: 1 },
+      traces: { enabled: true, head_sampling_rate: 0.1 },
+    },
+    d1_databases: [
+      {
+        binding: 'DB',
+        database_name: `${cleanName}-db`,
+        database_id: d1Id,
+        migrations_dir: 'migrations',
+      },
+    ],
+    vars: {
+      COMMUNITY_NAME: cleanComm,
+      SITE_URL: siteUrl,
+      MCP_PROTOCOL_VERSION: '2025-06-18',
+    },
+  };
+  const r2 = input.r2Bucket?.trim();
+  if (r2) {
+    wranglerObj.r2_buckets = [{ binding: 'MEDIA', bucket_name: r2 }];
+  }
+
+  return {
+    'guild.config.yaml': guildConfigYaml,
+    'wrangler.jsonc': `${JSON.stringify(wranglerObj, null, 2)}\n`,
+  };
+}
+
+export function buildGuildConfigZip(input                        )             {
+  return createStoredZip(buildGuildConfigEntries(input));
+}

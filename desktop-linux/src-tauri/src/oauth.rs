@@ -4,6 +4,7 @@
 use std::{
     fmt,
     net::Ipv4Addr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    sync::{mpsc, oneshot},
+    sync::{Semaphore, mpsc, oneshot},
 };
 
 /// Pending owner registration, or override at compile time via `GUILDALF_CF_CLIENT_ID`.
@@ -194,6 +195,7 @@ pub async fn run_loopback_pkce(
 
     let (tx, mut rx) = mpsc::channel::<Result<String, ConnectError>>(4);
     let expected = state.clone();
+    let conn_sem = Arc::new(Semaphore::new(8));
     let server = tokio::spawn(async move {
         let deadline = tokio::time::sleep(WAIT);
         tokio::pin!(deadline);
@@ -202,8 +204,13 @@ pub async fn run_loopback_pkce(
                 _ = &mut deadline => { let _ = tx.send(Err(ConnectError::TimedOut)).await; break; }
                 accepted = listener.accept() => {
                     let Ok((mut sock, _)) = accepted else { continue; };
+                    let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() else {
+                        drop(sock);
+                        continue;
+                    };
                     let (expected_conn, tx_conn) = (expected.clone(), tx.clone());
                     tokio::spawn(async move {
+                        let _permit = permit;
                         let mut buf = vec![0u8; 4096];
                         if let Ok(Ok(n)) = tokio::time::timeout(READ, sock.read(&mut buf)).await {
                             let req = String::from_utf8_lossy(&buf[..n]);

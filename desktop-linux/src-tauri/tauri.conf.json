@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "identifier": "org.coloradostartups.guildalf",
   "build": {
-    "beforeBuildCommand": "node ../prepare-bundle.mjs",
+    "beforeBuildCommand": "node prepare-bundle.mjs",
     "frontendDist": "../dist"
   },
   "app": {
