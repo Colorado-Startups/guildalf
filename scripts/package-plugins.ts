@@ -555,7 +555,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
           onboardingSkill: './skills/guildalf/SKILL.md',
           interface: {
             displayName: 'Guildalf',
-            shortDescription: 'Founder halls, L0-L5 mountain tiers, and 30-day Sparks.',
+            shortDescription: 'Founder halls, tiers, Sparks.',
             longDescription:
               'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
             developerName: 'Colorado Startups',
@@ -593,7 +593,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
           onboardingSkill: './skills/guildalf/SKILL.md',
           interface: {
             displayName: 'Guildalf',
-            shortDescription: 'Founder halls, L0-L5 mountain tiers, and 30-day Sparks.',
+            shortDescription: 'Founder halls, tiers, Sparks.',
             longDescription:
               'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
             developerName: 'Colorado Startups',
@@ -986,13 +986,20 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
     const fullPath = join(resolvedOut, relPath);
     if (relPath.endsWith('.zip')) {
       const bytes = readFileSync(fullPath);
-      if (
-        bytes.length < 22 ||
-        bytes[0] !== 0x50 ||
-        bytes[1] !== 0x4b ||
-        bytes[2] !== 0x03 ||
-        bytes[3] !== 0x04
-      ) {
+      const hasLocalHeader =
+        bytes.length >= 52 &&
+        bytes[0] === 0x50 &&
+        bytes[1] === 0x4b &&
+        bytes[2] === 0x03 &&
+        bytes[3] === 0x04;
+      const eocdOffset = bytes.length - 22;
+      const hasEocd =
+        eocdOffset >= 0 &&
+        bytes[eocdOffset] === 0x50 &&
+        bytes[eocdOffset + 1] === 0x4b &&
+        bytes[eocdOffset + 2] === 0x05 &&
+        bytes[eocdOffset + 3] === 0x06;
+      if (!hasLocalHeader || !hasEocd) {
         errors.push(`${relPath}: invalid PKZIP signature`);
       }
       continue;
@@ -1062,7 +1069,15 @@ export function createStoredZip(files: Record<string, Uint8Array | string>): Uin
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
-  for (const rawName of Object.keys(files).sort((a, b) => a.localeCompare(b))) {
+  const entryNames = Object.keys(files).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entryNames.length === 0) {
+    throw new Error('ZIP archive must contain at least one entry.');
+  }
+
+  for (const rawName of entryNames) {
+    if (!rawName || rawName.startsWith('/') || rawName.includes('\\') || rawName.split('/').includes('..')) {
+      throw new Error(`Unsafe ZIP entry path: ${rawName}`);
+    }
     const rawContent = files[rawName];
     const nameBytes = enc.encode(rawName);
     const data = rawContent instanceof Uint8Array ? rawContent : enc.encode(String(rawContent));
@@ -1200,7 +1215,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
       'com.openai': {
         interface: {
           displayName: 'Guildalf',
-          shortDescription: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
+          shortDescription: 'Founder halls, tiers, Sparks.',
           longDescription:
             'Open-source Colorado Startups community connector exposing L0-L5 founder halls, regional hubs, 30-day Sparks leaderboards, 8 canonical Trophies, and Adventures over read-only Remote MCP with private financial figures redacted.',
           developerName: 'Colorado Startups',
@@ -1212,7 +1227,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
           websiteURL: `${origin}/`,
           supportURL: 'https://github.com/Colorado-Startups/guildalf/issues',
           privacyPolicyURL: 'https://coloradostartups.org/privacy/',
-          termsOfServiceURL: 'https://coloradostartups.org/terms/',
+          termsOfServiceURL: `${EXPECTED_REPO_URL}/blob/main/LICENSE`,
           defaultPrompt: [
             'List Guildalf regional halls and summarize active Colorado founder hubs.',
             'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
@@ -1302,7 +1317,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
     'plugin.json': pluginJsonText,
     'skills/guildalf/SKILL.md': skillMarkdown,
   };
-  const entries = Object.keys(zipFiles).sort((a, b) => a.localeCompare(b));
+  const entries = Object.keys(zipFiles).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   return {
     pluginJson,
@@ -1323,6 +1338,7 @@ export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: str
     const serverRaw = readFileSync(serverPath, 'utf8');
     errors.push(...validateServerManifest(JSON.parse(serverRaw), serverRaw));
     errors.push(...validateSkillMarkdown(readFileSync(skillPath, 'utf8')));
+    buildOpenAiPluginBundle({ mcpUrl: options.mcpUrl, repoRoot });
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
   }

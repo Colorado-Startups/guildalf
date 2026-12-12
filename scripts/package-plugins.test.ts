@@ -314,6 +314,7 @@ test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catc
       { rel: 'lmstudio/bad-secret.txt', body: `token=${'ghp_' + 'a'.repeat(36)}`, expectSubstr: 'secret pattern' },
       { rel: 'lmstudio/bad-em.txt', body: 'A \u2014 B', expectSubstr: 'em dash' },
       { rel: 'lmstudio/bad-en.txt', body: 'A \u2013 B', expectSubstr: 'spaced en dash' },
+      { rel: 'openai/corrupt.zip', body: 'not-a-zip-archive-at-all', expectSubstr: 'invalid PKZIP signature' },
     ];
 
     for (const item of injectCases) {
@@ -377,8 +378,8 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
 test('buildOpenAiPluginBundle and CLI --openai-zip emit a valid OpenAI Agent Plugins ZIP', () => {
   const bundle = buildOpenAiPluginBundle({ repoRoot: REPO_ROOT });
   assert.deepEqual(bundle.entries, [
-    'assets/guildalf-icon.png',
     'LICENSE',
+    'assets/guildalf-icon.png',
     'mcp.json',
     'plugin.json',
     'skills/guildalf/SKILL.md',
@@ -407,7 +408,7 @@ test('buildOpenAiPluginBundle and CLI --openai-zip emit a valid OpenAI Agent Plu
     $schema: string;
     extensions: {
       'com.openai': {
-        interface: { brandColor: string; composerIcon: string; logo: string };
+        interface: { shortDescription: string; termsOfServiceURL: string; brandColor: string; composerIcon: string; logo: string };
         review: {
           test_cases: {
             positive: Array<{ tools_triggered: string }>;
@@ -419,6 +420,8 @@ test('buildOpenAiPluginBundle and CLI --openai-zip emit a valid OpenAI Agent Plu
     };
   }).extensions['com.openai'];
   assert.equal((bundle.pluginJson as { $schema: string }).$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+  assert.ok(openaiExt.interface.shortDescription.length <= 30);
+  assert.equal(openaiExt.interface.termsOfServiceURL, 'https://github.com/Colorado-Startups/guildalf/blob/main/LICENSE');
   assert.equal(openaiExt.interface.brandColor, '#001970');
   assert.equal(openaiExt.interface.composerIcon, './assets/guildalf-icon.png');
   assert.equal(openaiExt.interface.logo, './assets/guildalf-icon.png');
