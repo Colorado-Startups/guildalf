@@ -71,12 +71,18 @@ import {
   syncMemberStreak,
   type AdventureKind,
 } from './gamification.ts';
+import { handleDiscourseWebhook } from './discourse-bridge.ts';
+import { handleMediaServe, handleMediaUpload } from './media.ts';
+import { handleInboundEmail, type ForwardableEmailMessageLike } from './email.ts';
 
 export * from './domain.ts';
 export * from './db.ts';
 export * from './auth.ts';
 export * from './mcp.ts';
 export * from './gamification.ts';
+export * from './discourse-bridge.ts';
+export * from './media.ts';
+export * from './email.ts';
 export { APP_JS } from './static-app.ts';
 export { APP_CSS } from './html.ts';
 export { FAVICON_SVG, getFaviconIcoBytes, getKeeperPngBytes } from './keeper-asset.ts';
@@ -946,6 +952,41 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       return await handleEventsWebhook(request, env);
     }
 
+    if (url.pathname === '/webhooks/discourse') {
+      if (request.method === 'POST') {
+        return await handleDiscourseWebhook(request, env);
+      }
+      const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+      response.headers.set('Allow', 'POST');
+      return response;
+    }
+
+    if (url.pathname === '/api/media') {
+      if (request.method !== 'POST') {
+        const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+        response.headers.set('Allow', 'POST');
+        return response;
+      }
+      if (!env.MEDIA) {
+        return jsonResponse({ error: 'media_bucket_not_configured' }, 503);
+      }
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      return await handleMediaUpload(request, env, auth.member.handle);
+    }
+
+    if (url.pathname.startsWith('/api/media/')) {
+      if (!isRead) {
+        const response = jsonResponse({ error: 'method_not_allowed' }, 405);
+        response.headers.set('Allow', 'GET, HEAD');
+        return response;
+      }
+      if (!env.MEDIA) {
+        return jsonResponse({ error: 'media_bucket_not_configured' }, 503);
+      }
+      return await handleMediaServe(request, env, url.pathname.slice('/api/media/'.length));
+    }
+
     if (url.pathname === '/cdn-cgi/rum') {
       if (request.method === 'POST') {
         return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
@@ -1241,5 +1282,12 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     return handleRequest(request, env);
+  },
+  async email(
+    message: ForwardableEmailMessageLike,
+    env: WorkerEnv,
+    _ctx?: unknown
+  ): Promise<void> {
+    await handleInboundEmail(message, env);
   },
 };

@@ -42,8 +42,11 @@
   //   SESSION_SECRET
   //   GITHUB_WEBHOOK_SECRET
   //   EVENTS_WEBHOOK_SECRET
+  //   DISCOURSE_WEBHOOK_SECRET
   //   GITHUB_CLIENT_ID
   //   GITHUB_CLIENT_SECRET
+  // Optional non-secret var (must be a >=3-label subdomain, never an apex domain):
+  //   "INBOUND_EMAIL_DOMAIN": "guild.example.org"
   "vars": {
     "COMMUNITY_NAME": "My Guild",
     "SITE_URL": "https://guild.example.org",
