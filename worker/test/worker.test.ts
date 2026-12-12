@@ -1,21 +1,32 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import worker, {
+  ALLOWED_AI_CLIENTS,
   CANONICAL_TIERS,
   CO_BRAND_LINE,
+  DEFAULT_COMMUNITY_NAME,
+  DEFAULT_SITE_URL,
   computeProgressionTier,
   evaluatePeerKudosAward,
   handleRequest,
   scoreWelcomeNewcomer,
   signHmacSha256,
   toPublicMember,
+  type D1DatabaseLike,
+  type D1PreparedLike,
+  type WorkerEnv,
 } from '../src/index.ts';
 
-const TEST_ENV = {
+interface TestEnv extends WorkerEnv {
+  GITHUB_WEBHOOK_SECRET: string;
+  EVENTS_WEBHOOK_SECRET: string;
+}
+
+const TEST_ENV: TestEnv = {
   COMMUNITY_NAME: 'Colorado Startups',
   SITE_URL: 'https://community.coloradostartups.org',
   MAIN_SITE_URL: 'https://coloradostartups.org',
@@ -23,6 +34,16 @@ const TEST_ENV = {
   GITHUB_WEBHOOK_SECRET: 'test-github-webhook-secret',
   EVENTS_WEBHOOK_SECRET: 'test-events-webhook-secret',
 };
+
+async function readJson<T>(res: Response): Promise<T> {
+  return (await res.json()) as T;
+}
+
+test('domain exports generic template defaults alongside backwards-compatible Colorado preset constants', () => {
+  assert.equal(DEFAULT_COMMUNITY_NAME, 'My Guild');
+  assert.equal(DEFAULT_SITE_URL, 'https://guild.example.org');
+  assert.equal(ALLOWED_AI_CLIENTS.length, 13);
+});
 
 test('computeProgressionTier aligns with Decision 131 bands and dual tracks', () => {
   assert.equal(computeProgressionTier(0, 0).tier.code, 'L0');
@@ -106,15 +127,22 @@ test('Sparks anti-gaming guards enforce self, daily, pair, and diminishing caps'
 test('GET /health returns ok status and service metadata', async () => {
   const res = await worker.fetch(new Request('https://community.coloradostartups.org/health'), TEST_ENV);
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = await readJson<{ status: string; service: string }>(res);
   assert.equal(body.status, 'ok');
   assert.equal(body.service, 'guildalf');
 });
 
-test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and allowed clients', async () => {
+test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and 13 allowed clients', async () => {
   const res = await worker.fetch(new Request('https://community.coloradostartups.org/mcp'), TEST_ENV);
   assert.equal(res.status, 200);
-  const card = await res.json();
+  const card = await readJson<{
+    service: string;
+    privacy: { public_financial_figures: boolean };
+    tiers: Array<{ code: string; name: string }>;
+    regions: string[];
+    co_brand_line: string;
+    allowed_ai_clients: string[];
+  }>(res);
 
   assert.equal(card.service, 'guildalf');
   assert.equal(card.privacy.public_financial_figures, false);
@@ -125,9 +153,17 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
   );
   assert.equal(card.regions.length, 6);
   assert.equal(card.co_brand_line, CO_BRAND_LINE);
-  assert.ok(card.allowed_ai_clients.includes('gemini'));
-  assert.ok(card.allowed_ai_clients.includes('claude'));
-  assert.ok(!card.allowed_ai_clients.includes('openai'));
+  assert.equal(card.allowed_ai_clients.length, 13);
+  assert.deepEqual(card.allowed_ai_clients, [...ALLOWED_AI_CLIENTS]);
+  const allowedClients: readonly string[] = card.allowed_ai_clients;
+  assert.ok(allowedClients.includes('chatgpt_codex'));
+  assert.ok(allowedClients.includes('claude'));
+  assert.ok(allowedClients.includes('antigravity'));
+  assert.ok(allowedClients.includes('grok_build'));
+  assert.ok(allowedClients.includes('copilot_cli'));
+  assert.ok(allowedClients.includes('enterprise_oauth'));
+  assert.ok(!allowedClients.includes('deepseek'));
+  assert.ok(!allowedClients.includes('qwen_cn'));
 });
 
 test('POST /mcp handles initialize, tools/list, and tools/call JSON-RPC methods', async () => {
@@ -140,7 +176,7 @@ test('POST /mcp handles initialize, tools/list, and tools/call JSON-RPC methods'
     TEST_ENV
   );
   assert.equal(initRes.status, 200);
-  const initBody = await initRes.json();
+  const initBody = await readJson<{ result: { serverInfo: { name: string } } }>(initRes);
   assert.equal(initBody.result.serverInfo.name, 'guildalf');
 
   const listRes = await handleRequest(
@@ -151,7 +187,7 @@ test('POST /mcp handles initialize, tools/list, and tools/call JSON-RPC methods'
     }),
     TEST_ENV
   );
-  const listBody = await listRes.json();
+  const listBody = await readJson<{ result: { tools: unknown[] } }>(listRes);
   assert.equal(listBody.result.tools.length, 4);
 
   const callRes = await handleRequest(
@@ -167,14 +203,25 @@ test('POST /mcp handles initialize, tools/list, and tools/call JSON-RPC methods'
     }),
     TEST_ENV
   );
-  const callBody = await callRes.json();
-  const parsed = JSON.parse(callBody.result.content[0].text);
+  const callBody = await readJson<{ result: { content: Array<{ text: string }> } }>(callRes);
+  const parsed = JSON.parse(callBody.result.content[0].text) as {
+    halls: unknown[];
+    coBrand: string;
+  };
   assert.equal(parsed.halls.length, 6);
   assert.equal(parsed.coBrand, CO_BRAND_LINE);
 });
 
 test('SSR pages render HTML cleanly with strict CSP, Character HUD, co-brand text, and zero dashes', async () => {
-  for (const path of ['/', '/?tab=region', '/tiers?level=L3&track=capital_led', '/leaderboard', '/halls/photon-mountain', '/topics/1', '/?hud=off']) {
+  for (const path of [
+    '/',
+    '/?tab=region',
+    '/tiers?level=L3&track=capital_led',
+    '/leaderboard',
+    '/halls/photon-mountain',
+    '/topics/1',
+    '/?hud=off',
+  ]) {
     const res = await handleRequest(new Request(`https://community.coloradostartups.org${path}`), TEST_ENV);
     assert.equal(res.status, 200, `Expected 200 on ${path}`);
     const csp = res.headers.get('content-security-policy') || '';
@@ -185,6 +232,7 @@ test('SSR pages render HTML cleanly with strict CSP, Character HUD, co-brand tex
     assert.ok(!html.includes('\u2014'), `Found em dash on ${path}`);
     assert.ok(!html.includes(' \u2013 '), `Found spaced en dash on ${path}`);
     assert.equal(html.includes('$' + '99'), false, `Found pricing leak on ${path}`);
+    assert.equal(html.includes('guildalf' + '-pro'), false, `Found pro slug leak on ${path}`);
   }
 });
 
@@ -219,31 +267,31 @@ test('POST /webhooks/github rejects bad signature and awards +25 Sparks on merge
     TEST_ENV
   );
   assert.equal(okRes.status, 200);
-  const okBody = await okRes.json();
+  const okBody = await readJson<{ status: string; storage: string; points: number }>(okRes);
   assert.equal(okBody.status, 'memory_only');
   assert.equal(okBody.storage, 'memory');
   assert.equal(okBody.points, 25);
 });
 
-function createTestD1Env() {
+function createTestD1Env(): { sqlite: DatabaseSync; env: TestEnv & { DB: D1DatabaseLike } } {
   const __dirname = dirname(fileURLToPath(import.meta.url));
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
 
-  const db = {
-    prepare(query) {
-      let params = [];
-      const stmt = {
-        bind(...values) {
-          params = values;
+  const db: D1DatabaseLike = {
+    prepare(query: string): D1PreparedLike {
+      let params: SQLInputValue[] = [];
+      const stmt: D1PreparedLike = {
+        bind(...values: unknown[]) {
+          params = values as SQLInputValue[];
           return stmt;
         },
-        async all() {
-          return { results: sqlite.prepare(query).all(...params) };
+        async all<T = Record<string, unknown>>() {
+          return { results: sqlite.prepare(query).all(...params) as T[] };
         },
-        async first() {
-          return sqlite.prepare(query).get(...params) ?? null;
+        async first<T = Record<string, unknown>>() {
+          return (sqlite.prepare(query).get(...params) as T | undefined) ?? null;
         },
         async run() {
           const info = sqlite.prepare(query).run(...params);
@@ -271,17 +319,18 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
     // 1. JSON API routes against live SQLite/D1 schema.
     const hallsRes = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=level'), env);
     assert.equal(hallsRes.status, 200);
-    const hallsBody = await hallsRes.json();
+    const hallsBody = await readJson<{ halls: unknown[] }>(hallsRes);
     assert.equal(hallsBody.halls.length, 6);
 
     const topicsRes = await handleRequest(new Request('https://community.coloradostartups.org/api/topics?hall=photon-mountain'), env);
     assert.equal(topicsRes.status, 200);
-    const topicsBody = await topicsRes.json();
+    const topicsBody = await readJson<{ topics: unknown[] }>(topicsRes);
     assert.equal(topicsBody.topics.length, 1);
 
     const tiersRes = await handleRequest(new Request('https://community.coloradostartups.org/api/tiers'), env);
     assert.equal(tiersRes.status, 200);
-    assert.equal((await tiersRes.json()).privacy.public_financial_figures, false);
+    const tiersBody = await readJson<{ privacy: { public_financial_figures: boolean } }>(tiersRes);
+    assert.equal(tiersBody.privacy.public_financial_figures, false);
 
     // 2. Webhook awards +25 once and rejects replay with duplicate (0 points).
     const prBody = JSON.stringify({
@@ -298,7 +347,7 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
       }),
       env
     );
-    assert.equal((await firstHook.json()).status, 'awarded');
+    assert.equal((await readJson<{ status: string }>(firstHook)).status, 'awarded');
 
     const replayHook = await handleRequest(
       new Request('https://community.coloradostartups.org/webhooks/github', {
@@ -308,7 +357,7 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
       }),
       env
     );
-    const replayJson = await replayHook.json();
+    const replayJson = await readJson<{ status: string; points: number }>(replayHook);
     assert.equal(replayJson.status, 'duplicate');
     assert.equal(replayJson.points, 0);
 
@@ -317,7 +366,7 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
     const lbText = await lbRes.text();
     assert.equal(lbText.includes('private_metric_usd'), false);
     assert.equal(lbText.includes('550000'), false);
-    const lbJson = JSON.parse(lbText);
+    const lbJson = JSON.parse(lbText) as { members: Array<{ handle: string; sparks30d: number }> };
     assert.equal(lbJson.members[0].handle, 'co-builder');
     assert.equal(lbJson.members[0].sparks30d, 25);
 
@@ -335,7 +384,7 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
       env
     );
     assert.equal(nullMcp.status, 400);
-    assert.equal((await nullMcp.json()).error.code, -32600);
+    assert.equal((await readJson<{ error: { code: number } }>(nullMcp)).error.code, -32600);
 
     const floatTopicsMcp = await handleRequest(
       new Request('https://community.coloradostartups.org/mcp', {
@@ -351,7 +400,8 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
       env
     );
     assert.equal(floatTopicsMcp.status, 200);
-    const floatTopics = JSON.parse((await floatTopicsMcp.json()).result.content[0].text);
+    const floatTopicsBody = await readJson<{ result: { content: Array<{ text: string }> } }>(floatTopicsMcp);
+    const floatTopics = JSON.parse(floatTopicsBody.result.content[0].text) as { topics: unknown[] };
     assert.equal(floatTopics.topics.length, 2);
 
     const nanLbMcp = await handleRequest(
@@ -368,7 +418,11 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
       env
     );
     assert.equal(nanLbMcp.status, 200);
-    assert.equal(JSON.parse((await nanLbMcp.json()).result.content[0].text).leaderboard[0].sparks30d, 25);
+    const nanLbBody = await readJson<{ result: { content: Array<{ text: string }> } }>(nanLbMcp);
+    const nanLb = JSON.parse(nanLbBody.result.content[0].text) as {
+      leaderboard: Array<{ sparks30d: number }>;
+    };
+    assert.equal(nanLb.leaderboard[0].sparks30d, 25);
   } finally {
     sqlite.close();
   }
@@ -395,7 +449,7 @@ test('POST /webhooks/events validates region and awards +20 Sparks on check-in',
     TEST_ENV
   );
   assert.equal(res.status, 200);
-  const body = await res.json();
+  const body = await readJson<{ status: string; storage: string; points: number; region_id: string }>(res);
   assert.equal(body.status, 'memory_only');
   assert.equal(body.storage, 'memory');
   assert.equal(body.points, 20);

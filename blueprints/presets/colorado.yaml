@@ -1,0 +1,107 @@
+# Declarative preset blueprint for Colorado-Startups/guildalf (Decision 131 + 6 Colorado Regions)
+# License: Apache-2.0
+# Strict 3-ecosystem stack: GitHub + Cloudflare (Workers, D1, R2, Email, Workers AI) + AI Desktop MCP
+# Never place literal secrets or tokens in this file.
+
+project:
+  name: guildalf
+  version: "0.2.0"
+  preset: colorado
+  community_name: "Colorado Startups"
+  site_url: "https://community.coloradostartups.org"
+  main_site_url: "https://coloradostartups.org"
+  architecture: cloudflare_native
+  ecosystems: [github, cloudflare, ai_desktop_mcp]
+
+tiers:
+  privacy:
+    expose_financial_figures: false
+    private_field_name: private_metric_usd
+    public_fields: [handle, display_name, tier_code, tier_name, track, home_region, sparks_30d, is_ai_agent]
+  tracks: [exploring, revenue_led, capital_led]
+  levels:
+    - code: L0
+      name: Trailhead
+      band_label: "$0 to $10K"
+      min_usd: 0
+      hall_slug: l0-trailhead
+      tracks: [exploring, revenue_led, capital_led]
+    - code: L1
+      name: Foothills
+      band_label: "$10K to $200K"
+      min_usd: 10000
+      hall_slug: l1-foothills
+      tracks: [revenue_led, capital_led]
+    - code: L2
+      name: Basecamp
+      band_label: "$200K to $1M"
+      min_usd: 200000
+      hall_slug: l2-basecamp
+      tracks: [revenue_led, capital_led]
+    - code: L3
+      name: Timberline
+      band_label: "$1M to $10M"
+      min_usd: 1000000
+      hall_slug: l3-timberline
+      tracks: [revenue_led, capital_led]
+    - code: L4
+      name: Alpine
+      band_label: "$10M to $100M"
+      min_usd: 10000000
+      hall_slug: l4-alpine
+      tracks: [revenue_led, capital_led]
+    - code: L5
+      name: 14er
+      band_label: "$100M+ / Exit"
+      min_usd: 100000000
+      hall_slug: l5-14er
+      tracks: [revenue_led, capital_led]
+
+regions:
+  co_brand_line: "Built jointly by Colorado Startups and Colorado Compute."
+  list:
+    - id: photon-mountain
+      name: Photon Mountain
+      cities: [Boulder, Golden, Arvada, Denver]
+    - id: space-peak
+      name: Space Peak
+      cities: [Colorado Springs, Fountain]
+    - id: fusion-canyon
+      name: Fusion Canyon
+      cities: [Fort Collins, Loveland, Windsor]
+    - id: genome-basin
+      name: Genome Basin
+      cities: [Aurora, Glendale, Cherry Hills Village]
+    - id: aero-plateau
+      name: Aero Plateau
+      cities: [Centennial, Lone Tree, Greenwood Village, Watkins]
+    - id: therma-mesa
+      name: Therma Mesa
+      cities: [Durango, Pagosa Springs]
+
+karma:
+  currency_name: Sparks
+  reset_window_days: 30
+  quarterly_window_days: 90
+  opt_out_supported: true
+  weights:
+    accepted_solution: 15
+    peer_kudos: 10
+    region_event: 20
+    merged_oss_pr: 25
+    welcome_newcomer: 5
+  anti_gaming:
+    peer_kudos_daily_cap: 3
+    peer_kudos_pair_weekly_cap: 1
+    welcome_newcomer_diminishing_after: 5
+    welcome_newcomer_diminishing_weight: 2
+    welcome_newcomer_daily_cap: 10
+    self_award_blocked: true
+
+cloudflare:
+  compute: workers
+  database: d1
+  media_storage: r2
+  email: cloudflare_email_routing
+  ai_models: [workers_ai_qwen3, workers_ai_llama_guard_3, workers_ai_glm_4_7_flash]
+  mcp_endpoint: "/mcp"
