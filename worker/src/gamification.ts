@@ -3,6 +3,7 @@
 // Streak Forger (1 Grace Shield / 30 days), Summit Raids, Bounties, and Segmented Leaderboards.
 
 import {
+  ANTI_GAMING,
   CANONICAL_REGIONS,
   clampInt,
   getTierByCode,
@@ -830,7 +831,7 @@ export async function evaluateMemberTrophies(
     env.DB.prepare(
       `SELECT
          COUNT(*) AS adventure_entries,
-         COALESCE(SUM(CASE WHEN a.kind IN ('raid', 'bounty') AND (ap.completed_at IS NOT NULL OR ap.progress >= 3) THEN 1 ELSE 0 END), 0) AS raid_or_bounty_high_signal,
+         COALESCE(SUM(CASE WHEN a.kind IN ('raid', 'bounty') AND ap.completed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS raid_or_bounty_high_signal,
          COALESCE(SUM(CASE WHEN a.kind = 'rally' AND ap.completed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS completed_rally_count
        FROM adventure_progress ap
        JOIN adventures a ON a.slug = ap.adventure_slug
@@ -1078,8 +1079,12 @@ export async function listBounties(
   memberHandle?: string
 ): Promise<BountyBoardSummary> {
   const allAdventures = await listAdventures(env, memberHandle);
+  const nowMs = Date.now();
   const bountyAndRaid = allAdventures.filter(
-    (a) => a.status === 'active' && (a.kind === 'bounty' || a.kind === 'raid')
+    (a) =>
+      a.status === 'active' &&
+      (a.kind === 'bounty' || a.kind === 'raid') &&
+      (!a.endsAt || Date.parse(a.endsAt) > nowMs)
   );
 
   if (!env.DB) {
@@ -1151,7 +1156,11 @@ export async function contributeToAdventure(
       .first<{ handle: string; home_region: string; sparks_opt_out: number }>(),
     env.DB.prepare(
       `SELECT slug, title, kind, summary, target_value, current_value, status,
-              hall_slug, bounty_sparks, starts_at, ends_at, rewards_json
+              hall_slug, bounty_sparks, starts_at, ends_at, rewards_json,
+              CASE
+                WHEN ends_at IS NOT NULL AND ends_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now') THEN 1
+                ELSE 0
+              END AS is_expired
        FROM adventures
        WHERE slug = ?1`
     )
@@ -1165,7 +1174,7 @@ export async function contributeToAdventure(
   if (!existingAdventure) {
     return { ok: false, status: 404, error: 'adventure_not_found' };
   }
-  if (String(existingAdventure.status) !== 'active') {
+  if (String(existingAdventure.status) !== 'active' || Number(existingAdventure.is_expired) === 1) {
     return { ok: false, status: 409, error: 'adventure_not_active' };
   }
 
@@ -1226,9 +1235,18 @@ export async function contributeToAdventure(
       status: completedNow ? 'completed' : 'active',
     };
   } else {
-    // Shared raids/bounties/rallies advance atomically via CAS so member progress matches accepted delta.
+    // Shared raids/bounties/rallies enforce an atomic per-member cap and expiry check alongside the CAS update.
+    const memberCap = ANTI_GAMING.adventureSharedMaxProgressPerMember;
+    await env.DB.prepare(
+      `INSERT INTO adventure_progress (member_handle, adventure_slug, progress)
+       VALUES (?1, ?2, 0)
+       ON CONFLICT(member_handle, adventure_slug) DO NOTHING`
+    )
+      .bind(input.memberHandle, input.slug)
+      .run();
+
     let updated: Record<string, unknown> | null = null;
-    let acceptedDelta = 0;
+    let finalProgress = 0;
 
     for (let attempt = 0; attempt < 10; attempt++) {
       const latest =
@@ -1236,22 +1254,41 @@ export async function contributeToAdventure(
           ? existingAdventure
           : await env.DB.prepare(
               `SELECT slug, title, kind, summary, target_value, current_value, status,
-                      hall_slug, bounty_sparks, starts_at, ends_at, rewards_json
+                      hall_slug, bounty_sparks, starts_at, ends_at, rewards_json,
+                      CASE
+                        WHEN ends_at IS NOT NULL AND ends_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now') THEN 1
+                        ELSE 0
+                      END AS is_expired
                FROM adventures
                WHERE slug = ?1`
             )
               .bind(input.slug)
               .first<Record<string, unknown>>();
 
-      if (!latest || String(latest.status) !== 'active') {
+      if (!latest || String(latest.status) !== 'active' || Number(latest.is_expired) === 1) {
         return { ok: false, status: 409, error: 'adventure_not_active' };
       }
 
       const prevValue = Math.max(0, Number(latest.current_value || 0));
       const latestTarget = Math.max(1, Number(latest.target_value || 1));
-      acceptedDelta = Math.min(input.delta, Math.max(0, latestTarget - prevValue));
+      const acceptedDelta = Math.min(input.delta, Math.max(0, latestTarget - prevValue));
       if (acceptedDelta <= 0) {
         return { ok: false, status: 409, error: 'adventure_not_active' };
+      }
+
+      const reserved = await env.DB.prepare(
+        `UPDATE adventure_progress
+         SET progress = progress + ?3
+         WHERE member_handle = ?1
+           AND adventure_slug = ?2
+           AND progress + ?3 <= ?4
+         RETURNING progress`
+      )
+        .bind(input.memberHandle, input.slug, acceptedDelta, memberCap)
+        .first<{ progress: number }>();
+
+      if (!reserved) {
+        return { ok: false, status: 429, error: 'adventure_contribution_cap_reached' };
       }
 
       updated = await env.DB.prepare(
@@ -1261,6 +1298,7 @@ export async function contributeToAdventure(
            status = CASE WHEN current_value + ?3 >= target_value THEN 'completed' ELSE 'active' END
          WHERE slug = ?1
            AND status = 'active'
+           AND (ends_at IS NULL OR ends_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
            AND current_value = ?2
            AND current_value + ?3 <= target_value
          RETURNING slug, title, kind, summary, target_value, current_value, status,
@@ -1269,7 +1307,19 @@ export async function contributeToAdventure(
         .bind(input.slug, prevValue, acceptedDelta)
         .first<Record<string, unknown>>();
 
-      if (updated) break;
+      if (updated) {
+        finalProgress = Number(reserved.progress || acceptedDelta);
+        break;
+      }
+
+      // CAS missed (concurrent write or expiry): refund the reserved delta before retrying or returning.
+      await env.DB.prepare(
+        `UPDATE adventure_progress
+         SET progress = MAX(0, progress - ?3)
+         WHERE member_handle = ?1 AND adventure_slug = ?2`
+      )
+        .bind(input.memberHandle, input.slug, acceptedDelta)
+        .run();
     }
 
     if (!updated) {
@@ -1279,20 +1329,37 @@ export async function contributeToAdventure(
     adventureRow = updated;
     completedNow = String(updated.status) === 'completed';
 
-    const progressRow = await env.DB.prepare(
-      `INSERT INTO adventure_progress (member_handle, adventure_slug, progress, completed_at)
-       VALUES (?1, ?2, ?3, CASE WHEN ?4 = 1 THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE NULL END)
-       ON CONFLICT(member_handle, adventure_slug) DO UPDATE SET
-         progress = adventure_progress.progress + excluded.progress,
-         completed_at = COALESCE(adventure_progress.completed_at, excluded.completed_at)
-       RETURNING progress, completed_at`
-    )
-      .bind(input.memberHandle, input.slug, acceptedDelta, completedNow ? 1 : 0)
-      .first<{ progress: number; completed_at: string | null }>();
+    let completedAt: string | null = null;
+    if (completedNow) {
+      const completedRow = await env.DB.prepare(
+        `UPDATE adventure_progress
+         SET completed_at = COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         WHERE member_handle = ?1 AND adventure_slug = ?2
+         RETURNING progress, completed_at`
+      )
+        .bind(input.memberHandle, input.slug)
+        .first<{ progress: number; completed_at: string | null }>();
+      if (completedRow) {
+        finalProgress = Number(completedRow.progress || finalProgress);
+        completedAt = completedRow.completed_at ? String(completedRow.completed_at) : null;
+      }
+    } else {
+      const progressRow = await env.DB.prepare(
+        `SELECT progress, completed_at
+         FROM adventure_progress
+         WHERE member_handle = ?1 AND adventure_slug = ?2`
+      )
+        .bind(input.memberHandle, input.slug)
+        .first<{ progress: number; completed_at: string | null }>();
+      if (progressRow) {
+        finalProgress = Number(progressRow.progress || finalProgress);
+        completedAt = progressRow.completed_at ? String(progressRow.completed_at) : null;
+      }
+    }
 
     memberProgress = {
-      progress: Number(progressRow?.progress || acceptedDelta),
-      completedAt: progressRow?.completed_at ? String(progressRow.completed_at) : null,
+      progress: finalProgress,
+      completedAt,
     };
   }
 

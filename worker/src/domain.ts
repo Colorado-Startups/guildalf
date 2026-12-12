@@ -165,6 +165,7 @@ export const ANTI_GAMING = {
   welcomeNewcomerDiminishingAfter: 5,
   welcomeNewcomerDiminishingWeight: 2,
   welcomeNewcomerDailyCap: 10,
+  adventureSharedMaxProgressPerMember: 5,
   selfAwardBlocked: true,
 } as const;
 

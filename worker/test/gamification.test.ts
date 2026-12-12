@@ -7,6 +7,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  ANTI_GAMING,
   SESSION_COOKIE_NAME,
   TROPHY_CATALOG,
   addIsoWeeks,
@@ -870,6 +871,152 @@ test('Summit Raid and Weekly Bounties enforce atomic single-winner completion un
     // Raid/bounty completion awards overall Sparks without polluting mentors accepted-solution counts.
     const mentorsAfterRaid = await listSegmentedLeaderboard(env, { segment: 'mentors' });
     assert.equal(mentorsAfterRaid.length, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Shared adventures enforce per-member 5-cap under Promise.all, reject expired ends_at, require multi-member raid completion, and withhold Guild Architect on partial progress', async () => {
+  const { sqlite, env } = createD1Harness();
+  try {
+    assert.equal(ANTI_GAMING.adventureSharedMaxProgressPerMember, 5);
+
+    const memberCookies: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      memberCookies.push(
+        await seedMember(sqlite, env, {
+          handle: `guild-member-${i}`,
+          displayName: `Guild Member ${i}`,
+          homeRegion: 'photon-mountain',
+        })
+      );
+    }
+
+    // 1. Expired ends_at returns 409 adventure_not_active.
+    sqlite
+      .prepare("UPDATE adventures SET ends_at = '2020-01-01T00:00:00Z' WHERE slug = 'demo-rally'")
+      .run();
+    const expiredRes = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/demo-rally/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[0] },
+        body: JSON.stringify({ delta: 1 }),
+      }),
+      env
+    );
+    assert.equal(expiredRes.status, 409);
+    assert.equal(((await expiredRes.json()) as { error: string }).error, 'adventure_not_active');
+
+    // 2. Partial progress (delta: 3) on uncompleted weekly-bounty-board (0/5) does NOT unlock guild-architect.
+    const partialBountyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/weekly-bounty-board/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[0] },
+        body: JSON.stringify({ delta: 3 }),
+      }),
+      env
+    );
+    assert.equal(partialBountyRes.status, 200);
+    const partialBody = (await partialBountyRes.json()) as {
+      completed_now: boolean;
+      unlocked_badges: Array<{ slug: string }>;
+    };
+    assert.equal(partialBody.completed_now, false);
+    assert.equal(
+      partialBody.unlocked_badges.some((b) => b.slug === 'guild-architect'),
+      false
+    );
+
+    const evalPartial = await evaluateMemberTrophies(env, 'guild-member-1');
+    assert.equal(
+      evalPartial.earnedBadges.some((b) => b.slug === 'guild-architect'),
+      false
+    );
+
+    // 3. Concurrent Promise.all requests from one member cannot exceed adventureSharedMaxProgressPerMember (5).
+    const soloSpam = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/adventures/monthly-summit-raid/contribute`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[0] },
+            body: JSON.stringify({ delta: 3 }),
+          }),
+          env
+        )
+      )
+    );
+    assert.deepEqual(soloSpam.map((r) => r.status).sort((a, b) => a - b), [200, 429, 429, 429, 429]);
+
+    const topOff = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/monthly-summit-raid/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[0] },
+        body: JSON.stringify({ delta: 2 }),
+      }),
+      env
+    );
+    assert.equal(topOff.status, 200);
+    assert.equal(((await topOff.json()) as { member_progress: { progress: number } }).member_progress.progress, 5);
+
+    const overCap = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/monthly-summit-raid/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[0] },
+        body: JSON.stringify({ delta: 1 }),
+      }),
+      env
+    );
+    assert.equal(overCap.status, 429);
+    assert.equal(((await overCap.json()) as { error: string }).error, 'adventure_contribution_cap_reached');
+
+    // Concurrent delta: 2 race on a fresh member never exceeds cap (4 <= 5).
+    const twoStepRace = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/adventures/monthly-summit-raid/contribute`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[1] },
+            body: JSON.stringify({ delta: 2 }),
+          }),
+          env
+        )
+      )
+    );
+    assert.deepEqual(twoStepRace.map((r) => r.status).sort((a, b) => a - b), [200, 200, 429, 429, 429]);
+    const member2Final = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/monthly-summit-raid/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[1] },
+        body: JSON.stringify({ delta: 1 }),
+      }),
+      env
+    );
+    assert.equal(member2Final.status, 200);
+
+    // 4. Multi-member collaboration (members 3, 4, 5 each contribute 5) completes monthly-summit-raid (10 -> 25).
+    for (let idx = 2; idx <= 4; idx++) {
+      const res = await handleRequest(
+        new Request(`${ORIGIN}/api/adventures/monthly-summit-raid/contribute`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: memberCookies[idx] },
+          body: JSON.stringify({ delta: 5 }),
+        }),
+        env
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        completed_now: boolean;
+        adventure: { currentValue: number; status: string };
+      };
+      if (idx === 4) {
+        assert.equal(body.completed_now, true);
+        assert.equal(body.adventure.currentValue, 25);
+        assert.equal(body.adventure.status, 'completed');
+      } else {
+        assert.equal(body.completed_now, false);
+      }
+    }
   } finally {
     sqlite.close();
   }
