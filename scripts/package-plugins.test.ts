@@ -15,10 +15,12 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_MCP_URL,
   EXPECTED_SERVER_NAME,
   EXPECTED_SERVER_SCHEMA,
   SURFACE_IDS,
   SURFACE_REQUIRED_FILES,
+  buildOpenAiPluginBundle,
   isBlockedPrcHost,
   packagePlugins,
   runCheck,
@@ -259,6 +261,7 @@ test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere'
   );
 
   for (const allowedHost of [
+    'guild.coloradostartups.org',
     'community.coloradostartups.org',
     'guildalf-demo.coloradostartups.workers.dev',
     'deepseek.com.example.org',
@@ -267,6 +270,8 @@ test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere'
     assert.equal(isBlockedPrcHost(allowedHost), false);
     assert.deepEqual(scanForbiddenContent(`https://${allowedHost}/mcp`, 'allowed.json'), []);
   }
+  assert.equal(DEFAULT_MCP_URL, 'https://guild.coloradostartups.org/mcp');
+  assert.doesNotThrow(() => validateMcpUrl('https://guild.coloradostartups.org/mcp'));
   assert.doesNotThrow(() => validateMcpUrl('https://community.coloradostartups.org/mcp'));
   assert.doesNotThrow(() => validateMcpUrl('https://deepseek.com.example.org/mcp'));
 });
@@ -366,5 +371,92 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
     const parsedCheckOut = JSON.parse(stdoutCheckOut) as { status: string };
     assert.equal(parsedCheckOut.status, 'ok');
     assert.equal(existsSync(markerPath), true);
+  });
+});
+
+test('buildOpenAiPluginBundle and CLI --openai-zip emit a valid OpenAI Agent Plugins ZIP', () => {
+  const bundle = buildOpenAiPluginBundle({ repoRoot: REPO_ROOT });
+  assert.deepEqual(bundle.entries, [
+    'assets/guildalf-icon.png',
+    'LICENSE',
+    'mcp.json',
+    'plugin.json',
+    'skills/guildalf/SKILL.md',
+  ]);
+  assert.equal(bundle.zipBytes[0], 0x50);
+  assert.equal(bundle.zipBytes[1], 0x4b);
+  assert.equal(bundle.zipBytes[2], 0x03);
+  assert.equal(bundle.zipBytes[3], 0x04);
+  assert.deepEqual(scanForbiddenContent(JSON.stringify(bundle.pluginJson), 'openai.plugin'), []);
+  assert.deepEqual(scanForbiddenContent(JSON.stringify(bundle.mcpJson), 'openai.mcp'), []);
+
+  const mcpServers = (bundle.mcpJson as {
+    mcpServers: {
+      guildalf: {
+        type: string;
+        url: string;
+        extensions: { 'com.openai': { auth: { type: string } } };
+      };
+    };
+  }).mcpServers;
+  assert.equal(mcpServers.guildalf.type, 'streamable-http');
+  assert.equal(mcpServers.guildalf.url, 'https://guild.coloradostartups.org/mcp');
+  assert.equal(mcpServers.guildalf.extensions['com.openai'].auth.type, 'none');
+
+  const openaiExt = (bundle.pluginJson as {
+    $schema: string;
+    extensions: {
+      'com.openai': {
+        interface: { brandColor: string; composerIcon: string; logo: string };
+        review: {
+          test_cases: {
+            positive: Array<{ tools_triggered: string }>;
+            negative: Array<{ description: string; prompt: string }>;
+          };
+          commerce: boolean;
+        };
+      };
+    };
+  }).extensions['com.openai'];
+  assert.equal((bundle.pluginJson as { $schema: string }).$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+  assert.equal(openaiExt.interface.brandColor, '#001970');
+  assert.equal(openaiExt.interface.composerIcon, './assets/guildalf-icon.png');
+  assert.equal(openaiExt.interface.logo, './assets/guildalf-icon.png');
+  assert.equal(openaiExt.review.commerce, false);
+  assert.equal(openaiExt.review.test_cases.positive.length, 5);
+  assert.equal(openaiExt.review.test_cases.negative.length, 3);
+
+  const coveredTools = openaiExt.review.test_cases.positive.map((c) => c.tools_triggered).join(',');
+  for (const toolName of [
+    'list_halls',
+    'list_topics',
+    'get_founder_tiers',
+    'get_sparks_leaderboard',
+    'get_segmented_leaderboard',
+    'list_trophies',
+    'list_adventures',
+  ]) {
+    assert.ok(coveredTools.includes(toolName), `Expected positive review case for ${toolName}`);
+  }
+
+  withTempDir((zipOut) => {
+    const stdoutZip = execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/package-plugins.ts'), '--out', zipOut, '--openai-zip'],
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    const parsed = JSON.parse(stdoutZip) as { status: string; openaiZipPath?: string; openaiZipBytes?: number };
+    assert.equal(parsed.status, 'ok');
+    assert.equal(parsed.openaiZipPath, join(zipOut, 'guildalf-openai-plugin.zip'));
+    assert.ok((parsed.openaiZipBytes ?? 0) > 1000);
+    assert.equal(existsSync(join(zipOut, 'guildalf-openai-plugin.zip')), true);
+    assert.deepEqual(validateEmittedArtifacts(zipOut, { repoRoot: REPO_ROOT }), []);
+
+    const zipList = execFileSync('unzip', ['-l', join(zipOut, 'guildalf-openai-plugin.zip')], {
+      encoding: 'utf8',
+    });
+    for (const entry of bundle.entries) {
+      assert.ok(zipList.includes(entry), `Expected ZIP entry ${entry} in unzip -l`);
+    }
   });
 });
