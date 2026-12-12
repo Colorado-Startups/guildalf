@@ -12,15 +12,33 @@ import {
   verifyHmacSha256,
 } from './domain.ts';
 import {
+  acceptReply,
+  createModerationFlag,
+  createReply,
+  createTopic,
   getHallBySlug,
   getOverviewStats,
   getTopicDetail,
+  givePeerKudos,
   listHalls,
   listSparksLeaderboard,
   listTopics,
   recordSparkEvent,
+  recordWelcomeNewcomer,
+  searchTopics,
+  updateMemberProfile,
+  type AuthenticatedMember,
+  type UpdateMemberProfileInput,
   type WorkerEnv,
 } from './db.ts';
+import {
+  handleDemoLogin,
+  handleGitHubCallback,
+  handleGitHubLoginStart,
+  handleLogout,
+  readAuthenticatedMember,
+  verifyCsrfOrigin,
+} from './auth.ts';
 import {
   renderHallPage,
   renderHomePage,
@@ -32,6 +50,7 @@ import { buildMcpCard, handleMcpPost } from './mcp.ts';
 
 export * from './domain.ts';
 export * from './db.ts';
+export * from './auth.ts';
 export * from './mcp.ts';
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -42,6 +61,99 @@ function jsonResponse(payload: unknown, status = 200): Response {
       'cache-control': 'no-store',
     },
   });
+}
+
+function parsePositiveIntId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+}
+
+async function parseJsonObjectBody(
+  request: Request
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: number; error: string }> {
+  const bodyResult = await readBoundedText(request);
+  if (!bodyResult.ok) {
+    return { ok: false, status: bodyResult.status, error: bodyResult.error };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyResult.text);
+  } catch {
+    return { ok: false, status: 400, error: 'invalid_json' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, status: 400, error: 'invalid_json_object' };
+  }
+  return { ok: true, data: parsed as Record<string, unknown> };
+}
+
+async function requireAuthenticatedMutation(
+  request: Request,
+  env: WorkerEnv
+): Promise<{ ok: true; member: AuthenticatedMember } | { ok: false; response: Response }> {
+  const member = await readAuthenticatedMember(request, env);
+  if (!member) {
+    return { ok: false, response: jsonResponse({ error: 'unauthorized' }, 401) };
+  }
+  if (!verifyCsrfOrigin(request, env)) {
+    return { ok: false, response: jsonResponse({ error: 'csrf_origin_mismatch' }, 403) };
+  }
+  return { ok: true, member };
+}
+
+function buildProfileUpdateInput(
+  data: Record<string, unknown>
+): { ok: true; input: UpdateMemberProfileInput } | { ok: false; error: string } {
+  const input: UpdateMemberProfileInput = {};
+
+  if (data.display_name !== undefined) {
+    if (typeof data.display_name !== 'string') return { ok: false, error: 'invalid_display_name' };
+    const trimmed = data.display_name.trim();
+    if (!trimmed || trimmed.length > 80) return { ok: false, error: 'invalid_display_name' };
+    input.displayName = trimmed;
+  }
+
+  if (data.home_region !== undefined) {
+    if (typeof data.home_region !== 'string' || !CANONICAL_REGIONS.includes(data.home_region)) {
+      return { ok: false, error: 'unknown_region_id' };
+    }
+    input.homeRegion = data.home_region;
+  }
+
+  if (data.annual_revenue_usd !== undefined) {
+    if (
+      typeof data.annual_revenue_usd !== 'number' ||
+      !Number.isFinite(data.annual_revenue_usd) ||
+      data.annual_revenue_usd < 0
+    ) {
+      return { ok: false, error: 'invalid_financial_metric' };
+    }
+    input.annualRevenueUsd = data.annual_revenue_usd;
+  }
+
+  if (data.total_capital_usd !== undefined) {
+    if (
+      typeof data.total_capital_usd !== 'number' ||
+      !Number.isFinite(data.total_capital_usd) ||
+      data.total_capital_usd < 0
+    ) {
+      return { ok: false, error: 'invalid_financial_metric' };
+    }
+    input.totalCapitalUsd = data.total_capital_usd;
+  }
+
+  if (data.hud_hidden !== undefined) {
+    if (typeof data.hud_hidden !== 'boolean') return { ok: false, error: 'invalid_hud_hidden' };
+    input.hudHidden = data.hud_hidden;
+  }
+
+  if (data.sparks_opt_out !== undefined) {
+    if (typeof data.sparks_opt_out !== 'boolean') return { ok: false, error: 'invalid_sparks_opt_out' };
+    input.sparksOptOut = data.sparks_opt_out;
+  }
+
+  return { ok: true, input };
 }
 
 function htmlResponse(html: string, status = 200): Response {
@@ -190,6 +302,46 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       return jsonResponse({ error: 'method_not_allowed' }, 405);
     }
 
+    if (url.pathname === '/auth/github') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return handleGitHubLoginStart(request, env);
+    }
+
+    if (url.pathname === '/auth/callback') {
+      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return await handleGitHubCallback(request, env);
+    }
+
+    if (url.pathname === '/auth/logout') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return await handleLogout(request, env);
+    }
+
+    if (url.pathname === '/auth/demo') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return await handleDemoLogin(request, env);
+    }
+
+    if (url.pathname === '/api/me') {
+      if (isRead) {
+        const member = await readAuthenticatedMember(request, env);
+        if (!member) return jsonResponse({ error: 'unauthorized' }, 401);
+        return jsonResponse({ member, privacy: { public_financial_figures: false } });
+      }
+      if (request.method === 'POST' || request.method === 'PATCH') {
+        const auth = await requireAuthenticatedMutation(request, env);
+        if (!auth.ok) return auth.response;
+        const body = await parseJsonObjectBody(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+        const validated = buildProfileUpdateInput(body.data);
+        if (!validated.ok) return jsonResponse({ error: validated.error }, 400);
+        const updated = await updateMemberProfile(env, auth.member.handle, validated.input);
+        if (!updated) return jsonResponse({ error: 'member_not_found' }, 404);
+        return jsonResponse({ member: updated, privacy: { public_financial_figures: false } });
+      }
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
     if (url.pathname === '/api/halls') {
       if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       const category = url.searchParams.get('category') || undefined;
@@ -197,9 +349,173 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
     }
 
     if (url.pathname === '/api/topics') {
+      if (isRead) {
+        const hallSlug = url.searchParams.get('hall') || undefined;
+        return jsonResponse({ topics: await listTopics(env, { hallSlug }) });
+      }
+      if (request.method === 'POST') {
+        const auth = await requireAuthenticatedMutation(request, env);
+        if (!auth.ok) return auth.response;
+        const body = await parseJsonObjectBody(request);
+        if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+        const hallSlug = typeof body.data.hall_slug === 'string' ? body.data.hall_slug.trim() : '';
+        const title = typeof body.data.title === 'string' ? body.data.title.trim() : '';
+        const topicBody = typeof body.data.body === 'string' ? body.data.body.trim() : '';
+        if (!hallSlug) return jsonResponse({ error: 'missing_hall_slug' }, 400);
+        if (!title || title.length > 200) return jsonResponse({ error: 'invalid_topic_title' }, 400);
+        if (!topicBody || topicBody.length > 20_000) {
+          return jsonResponse({ error: 'invalid_topic_body' }, 400);
+        }
+        const created = await createTopic(env, {
+          hallSlug,
+          authorHandle: auth.member.handle,
+          title,
+          body: topicBody,
+        });
+        if (!created.ok) return jsonResponse({ error: created.error }, created.status);
+        return jsonResponse({ topic: created.topic }, 201);
+      }
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
+    const topicRepliesMatch = /^\/api\/topics\/([^/]+)\/replies$/.exec(url.pathname);
+    if (topicRepliesMatch) {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const topicId = parsePositiveIntId(topicRepliesMatch[1]);
+      if (!topicId) return jsonResponse({ error: 'invalid_topic_id' }, 400);
+      const body = await parseJsonObjectBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+      const replyBody = typeof body.data.body === 'string' ? body.data.body.trim() : '';
+      if (!replyBody || replyBody.length > 20_000) {
+        return jsonResponse({ error: 'invalid_reply_body' }, 400);
+      }
+      const created = await createReply(env, {
+        topicId,
+        authorHandle: auth.member.handle,
+        body: replyBody,
+      });
+      if (!created.ok) return jsonResponse({ error: created.error }, created.status);
+      return jsonResponse({ reply: created.reply }, 201);
+    }
+
+    const replyAcceptMatch = /^\/api\/replies\/([^/]+)\/accept$/.exec(url.pathname);
+    if (replyAcceptMatch) {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const replyId = parsePositiveIntId(replyAcceptMatch[1]);
+      if (!replyId) return jsonResponse({ error: 'invalid_reply_id' }, 400);
+      const accepted = await acceptReply(env, { replyId, actorHandle: auth.member.handle });
+      if (!accepted.ok) return jsonResponse({ error: accepted.error }, accepted.status);
+      return jsonResponse({
+        ok: true,
+        topic_id: accepted.topicId,
+        reply_id: accepted.replyId,
+        reply_author_handle: accepted.replyAuthorHandle,
+        award: accepted.award,
+      });
+    }
+
+    if (url.pathname === '/api/kudos') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const body = await parseJsonObjectBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+      const receiverHandle =
+        typeof body.data.receiver_handle === 'string' ? body.data.receiver_handle.trim() : '';
+      if (!receiverHandle) return jsonResponse({ error: 'missing_receiver_handle' }, 400);
+      let topicId: number | null = null;
+      if (body.data.topic_id !== undefined && body.data.topic_id !== null) {
+        if (
+          typeof body.data.topic_id !== 'number' ||
+          !Number.isInteger(body.data.topic_id) ||
+          body.data.topic_id < 1
+        ) {
+          return jsonResponse({ error: 'invalid_topic_id' }, 400);
+        }
+        topicId = body.data.topic_id;
+      }
+      const result = await givePeerKudos(env, {
+        giverHandle: auth.member.handle,
+        receiverHandle,
+        topicId,
+      });
+      if (!result.ok) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse(
+        {
+          ok: true,
+          kudos_id: result.kudosId,
+          receiver_handle: result.receiverHandle,
+          awarded_on: result.awardedOn,
+          points: result.points,
+          status: result.awardStatus,
+        },
+        201
+      );
+    }
+
+    if (url.pathname === '/api/welcome') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const body = await parseJsonObjectBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+      const newcomerHandle =
+        typeof body.data.newcomer_handle === 'string' ? body.data.newcomer_handle.trim() : '';
+      if (!newcomerHandle) return jsonResponse({ error: 'missing_newcomer_handle' }, 400);
+      const result = await recordWelcomeNewcomer(env, {
+        welcomerHandle: auth.member.handle,
+        newcomerHandle,
+        regionId: auth.member.homeRegion,
+      });
+      if (!result.ok) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse({
+        ok: true,
+        handle: auth.member.handle,
+        newcomer_handle: newcomerHandle,
+        points: result.points,
+        status: result.status,
+        prior_count_today: result.priorCountToday,
+      });
+    }
+
+    if (url.pathname === '/api/search') {
       if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
-      const hallSlug = url.searchParams.get('hall') || undefined;
-      return jsonResponse({ topics: await listTopics(env, { hallSlug }) });
+      const q = url.searchParams.get('q') || '';
+      const limit = Number.parseInt(url.searchParams.get('limit') || '20', 10) || 20;
+      return jsonResponse(await searchTopics(env, q, { limit }));
+    }
+
+    if (url.pathname === '/api/flags') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      const auth = await requireAuthenticatedMutation(request, env);
+      if (!auth.ok) return auth.response;
+      const body = await parseJsonObjectBody(request);
+      if (!body.ok) return jsonResponse({ error: body.error }, body.status);
+      const targetType = body.data.target_type;
+      if (targetType !== 'topic' && targetType !== 'reply') {
+        return jsonResponse({ error: 'invalid_target_type' }, 400);
+      }
+      if (
+        typeof body.data.target_id !== 'number' ||
+        !Number.isInteger(body.data.target_id) ||
+        body.data.target_id < 1
+      ) {
+        return jsonResponse({ error: 'invalid_target_id' }, 400);
+      }
+      const reason = typeof body.data.reason === 'string' ? body.data.reason.trim() : '';
+      if (!reason || reason.length > 500) return jsonResponse({ error: 'invalid_flag_reason' }, 400);
+      const result = await createModerationFlag(env, {
+        targetType,
+        targetId: body.data.target_id,
+        reporterHandle: auth.member.handle,
+        reason,
+      });
+      if (!result.ok) return jsonResponse({ error: result.error }, result.status);
+      return jsonResponse({ ok: true, flag: result.flag }, 201);
     }
 
     if (url.pathname === '/api/tiers') {
