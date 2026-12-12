@@ -93,6 +93,18 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     };
     assert.equal(chatgptApp.mcp.transport, 'streamable-http');
     assert.equal(chatgptApp.mcp.url, customMcpUrl);
+    const openaiPlugin = JSON.parse(readFileSync(join(outDir, 'openai/plugin.json'), 'utf8')) as {
+      $schema: string;
+      name: string;
+      mcp?: unknown;
+    };
+    assert.equal(openaiPlugin.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+    assert.equal(openaiPlugin.name, 'guildalf');
+    assert.equal(Object.hasOwn(openaiPlugin, 'mcp'), false);
+    const openaiMcp = JSON.parse(readFileSync(join(outDir, 'openai/mcp.json'), 'utf8')) as {
+      mcpServers: { guildalf: { url: string } };
+    };
+    assert.equal(openaiMcp.mcpServers.guildalf.url, customMcpUrl);
 
     // 2) Claude Desktop / Cowork
     const claudePlugin = JSON.parse(readFileSync(join(outDir, 'claude/.claude-plugin/plugin.json'), 'utf8')) as {
@@ -109,23 +121,37 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
 
     // 3) Microsoft 365 Copilot
     const m365 = JSON.parse(readFileSync(join(outDir, 'm365-copilot/m365-copilot-manifest.json'), 'utf8')) as {
+      id: string;
+      accentColor: string;
+      icons: { color: string; outline: string };
       agentConnectors: Array<{
         toolSource: { remoteMcpServer: { mcpServerUrl: string; authorization: { type: string } } };
       }>;
     };
+    assert.match(m365.id, /^[0-9a-f-]{36}$/i);
+    assert.equal(m365.accentColor, '#001970');
+    assert.equal(existsSync(join(outDir, 'm365-copilot', m365.icons.color)), true);
+    assert.equal(existsSync(join(outDir, 'm365-copilot', m365.icons.outline)), true);
     assert.equal(m365.agentConnectors[0].toolSource.remoteMcpServer.mcpServerUrl, customMcpUrl);
     assert.equal(m365.agentConnectors[0].toolSource.remoteMcpServer.authorization.type, 'OAuthPluginVault');
     const m365Notes = readFileSync(join(outDir, 'm365-copilot/OAUTH-PKCE.md'), 'utf8');
     assert.match(m365Notes, /PKCE/);
 
     // 4) Antigravity Desktop
-    const agPlugin = JSON.parse(readFileSync(join(outDir, 'antigravity/plugin.json'), 'utf8')) as { name: string };
+    const agPlugin = JSON.parse(readFileSync(join(outDir, 'antigravity/plugin.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
     assert.equal(agPlugin.name, 'guildalf');
+    assert.equal(Object.hasOwn(agPlugin, 'category'), false);
+    assert.equal(agPlugin.logo, 'assets/logo.svg');
+    assert.equal(existsSync(join(outDir, 'antigravity/assets/logo.svg')), true);
     const agMcp = JSON.parse(readFileSync(join(outDir, 'antigravity/mcp_config.json'), 'utf8')) as {
       mcpServers: { guildalf: { serverUrl: string } };
     };
     assert.equal(agMcp.mcpServers.guildalf.serverUrl, customMcpUrl);
     const agRules = readFileSync(join(outDir, 'antigravity/rules/guildalf.md'), 'utf8');
+    assert.match(agRules, /^---\r?\ntrigger:\s*always_on\r?\n---/);
     assert.ok(agRules.includes('~/.gemini/config/mcp_config.json'));
     assert.equal(existsSync(join(outDir, 'antigravity/rules/AGENTS.md')), false);
 
@@ -235,11 +261,14 @@ test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere'
   for (const allowedHost of [
     'community.coloradostartups.org',
     'guildalf-demo.coloradostartups.workers.dev',
+    'deepseek.com.example.org',
     'localhost',
   ]) {
     assert.equal(isBlockedPrcHost(allowedHost), false);
+    assert.deepEqual(scanForbiddenContent(`https://${allowedHost}/mcp`, 'allowed.json'), []);
   }
   assert.doesNotThrow(() => validateMcpUrl('https://community.coloradostartups.org/mcp'));
+  assert.doesNotThrow(() => validateMcpUrl('https://deepseek.com.example.org/mcp'));
 });
 
 test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catches leaks', () => {
@@ -325,5 +354,17 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
     assert.equal(parsedEmit.surfaces, 13);
     assert.equal(parsedEmit.mcpUrl, 'https://guild.example.org/mcp');
     assert.deepEqual(validateEmittedArtifacts(cliOut, { repoRoot: REPO_ROOT }), []);
+
+    // Verify --check --out preserves pre-existing files in the supplied directory without deleting them.
+    const markerPath = join(cliOut, 'openai/DEPLOY-NOTES.md');
+    writeFileSync(markerPath, '# Deployment Notes\nKeep me intact during --check.\n', 'utf8');
+    const stdoutCheckOut = execFileSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/package-plugins.ts'), '--check', '--out', cliOut],
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    const parsedCheckOut = JSON.parse(stdoutCheckOut) as { status: string };
+    assert.equal(parsedCheckOut.status, 'ok');
+    assert.equal(existsSync(markerPath), true);
   });
 });

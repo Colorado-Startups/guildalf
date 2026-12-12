@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { buildProtectedResourceMetadata } from '../worker/src/mcp.ts';
 
 export const DEFAULT_MCP_URL = 'https://community.coloradostartups.org/mcp';
@@ -85,7 +86,7 @@ const PRC_DOMAINS = [
 const PRC_DOMAIN_PATTERN = new RegExp(
   `(?:^|[^a-z0-9.-])(?:[a-z0-9-]+\\.)*(?:[a-z0-9-]+\\.cn|${PRC_DOMAINS.map((d) =>
     d.replaceAll('.', '\\.')
-  ).join('|')})(?=$|[^a-z0-9-])`,
+  ).join('|')})(?=$|[^a-z0-9.-]|\\.(?=$|[^a-z0-9-]))`,
   'i'
 );
 
@@ -119,10 +120,10 @@ const SECRET_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
 ];
 
 export const SURFACE_REQUIRED_FILES: Readonly<Record<SurfaceId, readonly string[]>> = {
-  openai: ['.codex/config.toml', 'chatgpt-app.json', 'skills/guildalf/SKILL.md'],
+  openai: ['.codex/config.toml', 'chatgpt-app.json', 'plugin.json', 'mcp.json', 'skills/guildalf/SKILL.md'],
   claude: ['.claude-plugin/plugin.json', '.mcp.json', 'skills/guildalf/SKILL.md'],
-  'm365-copilot': ['m365-copilot-manifest.json', 'OAUTH-PKCE.md'],
-  antigravity: ['plugin.json', 'mcp_config.json', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'],
+  'm365-copilot': ['m365-copilot-manifest.json', 'color.png', 'outline.png', 'OAUTH-PKCE.md'],
+  antigravity: ['plugin.json', 'mcp_config.json', 'assets/logo.svg', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'],
   devin: ['mcp_config.json', 'skills/guildalf/SKILL.md'],
   opencode: ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'],
   'grok-build': ['mcp.json', 'skills/guildalf/SKILL.md'],
@@ -320,6 +321,10 @@ export function validateSkillMarkdown(markdown: string): string[] {
 
 function buildAntigravityRulesMarkdown(mcpUrl: string): string {
   return [
+    '---',
+    'trigger: always_on',
+    '---',
+    '',
     '# Guildalf (Antigravity Rules)',
     '',
     'Target MCP config path: `~/.gemini/config/mcp_config.json` (`mcpServers.guildalf.serverUrl`).',
@@ -333,6 +338,93 @@ function buildAntigravityRulesMarkdown(mcpUrl: string): string {
     '4. Respect member Sparks opt-out and HUD visibility flags.',
     '',
   ].join('\n');
+}
+
+function buildAntigravityLogoSvg(): string {
+  return [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Guildalf">',
+    '  <rect x="12" y="12" width="104" height="104" rx="22" fill="#001970"/>',
+    '  <path d="M28 92 L54 44 L70 68 L84 48 L100 92 Z" fill="#005de0"/>',
+    '  <path d="M54 44 L64 60 L74 44 L64 30 Z" fill="#c49a14"/>',
+    '</svg>',
+    '',
+  ].join('\n');
+}
+
+const PNG_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = PNG_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i++) {
+    chunk[4 + i] = type.charCodeAt(i);
+  }
+  chunk.set(data, 8);
+  const crc = crc32(chunk.subarray(4, 8 + data.length));
+  view.setUint32(8 + data.length, crc, false);
+  return chunk;
+}
+
+function buildSolidPng(width: number, height: number, rgba: readonly [number, number, number, number]): Uint8Array {
+  const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = 1 + width * 4;
+  const raw = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0; // filter None
+    for (let x = 0; x < width; x++) {
+      const px = rowStart + 1 + x * 4;
+      raw[px] = rgba[0];
+      raw[px + 1] = rgba[1];
+      raw[px + 2] = rgba[2];
+      raw[px + 3] = rgba[3];
+    }
+  }
+
+  const idatData = deflateSync(raw);
+  const chunks = [
+    signature,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idatData),
+    pngChunk('IEND', new Uint8Array(0)),
+  ];
+  const totalLen = chunks.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const part of chunks) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
 }
 
 function buildM365OAuthNotes(mcpUrl: string, protectedResourceUrl: string): string {
@@ -365,10 +457,14 @@ function buildRegistryOAuthSpec(mcpUrl: string, protectedResourceUrl: string): s
   ].join('\n');
 }
 
-function emitFile(outDir: string, relPath: string, content: string, files: string[]): void {
+function emitFile(outDir: string, relPath: string, content: string | Uint8Array, files: string[]): void {
   const target = join(outDir, relPath);
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, content, 'utf8');
+  if (typeof content === 'string') {
+    writeFileSync(target, content, 'utf8');
+  } else {
+    writeFileSync(target, content);
+  }
   files.push(relPath);
 }
 
@@ -443,7 +539,6 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     outDir,
     'openai/chatgpt-app.json',
     {
-      $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
       name: 'guildalf',
       version: PLUGIN_VERSION,
       description: serverManifest.description,
@@ -472,6 +567,56 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
               'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
             ],
           },
+        },
+      },
+    },
+    files
+  );
+  emitJson(
+    outDir,
+    'openai/plugin.json',
+    {
+      $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+      name: 'guildalf',
+      version: PLUGIN_VERSION,
+      description: serverManifest.description,
+      author: {
+        name: 'Colorado Startups',
+        url: 'https://coloradostartups.org',
+      },
+      homepage: origin,
+      repository: EXPECTED_REPO_URL,
+      license: 'Apache-2.0',
+      keywords: ['guildalf', 'colorado-startups', 'community', 'mcp', 'sparks'],
+      extensions: {
+        'com.openai': {
+          onboardingSkill: './skills/guildalf/SKILL.md',
+          interface: {
+            displayName: 'Guildalf',
+            shortDescription: 'Founder halls, L0-L5 mountain tiers, and 30-day Sparks.',
+            longDescription:
+              'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
+            developerName: 'Colorado Startups',
+            category: 'Productivity',
+            capabilities: ['Read'],
+            websiteURL: origin,
+            defaultPrompt: [
+              'List Guildalf regional halls and summarize active Colorado founder hubs.',
+              'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+            ],
+          },
+        },
+      },
+    },
+    files
+  );
+  emitJson(
+    outDir,
+    'openai/mcp.json',
+    {
+      mcpServers: {
+        guildalf: {
+          url: mcpUrl,
         },
       },
     },
@@ -522,6 +667,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     {
       $schema: 'https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json',
       manifestVersion: '1.30',
+      id: '4b7e2f8c-91a3-4d6e-8c2b-5f7a1d3e9042',
       name: {
         short: 'Guildalf',
         full: 'Guildalf Founder Community for Colorado Startups',
@@ -531,6 +677,11 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
         short: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
         full: serverManifest.description,
       },
+      icons: {
+        color: 'color.png',
+        outline: 'outline.png',
+      },
+      accentColor: '#001970',
       developer: {
         name: 'Colorado Startups',
         websiteUrl: 'https://coloradostartups.org',
@@ -556,6 +707,8 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     },
     files
   );
+  emitFile(outDir, 'm365-copilot/color.png', buildSolidPng(192, 192, [0, 25, 112, 255]), files);
+  emitFile(outDir, 'm365-copilot/outline.png', buildSolidPng(32, 32, [255, 255, 255, 255]), files);
   emitFile(outDir, 'm365-copilot/OAUTH-PKCE.md', buildM365OAuthNotes(mcpUrl, protectedResourceUrl), files);
 
   // 4) Antigravity Desktop
@@ -568,12 +721,12 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       displayName: 'Guildalf',
       version: PLUGIN_VERSION,
       description: serverManifest.description,
+      logo: 'assets/logo.svg',
       suggestedPrompts: [
         'List Guildalf halls and highlight active Colorado regional hubs',
         'Explain the Guildalf L0-L5 progression ladder and private-dollar rule',
         'Show the current 30-day Sparks leaderboard without financial figures',
       ],
-      category: ['Community', 'Developer Tools'],
       author: {
         name: 'Colorado Startups',
         url: 'https://coloradostartups.org',
@@ -597,6 +750,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     },
     files
   );
+  emitFile(outDir, 'antigravity/assets/logo.svg', buildAntigravityLogoSvg(), files);
   emitFile(outDir, 'antigravity/rules/guildalf.md', buildAntigravityRulesMarkdown(mcpUrl), files);
   emitFile(outDir, 'antigravity/skills/guildalf/SKILL.md', skillMarkdown, files);
 
@@ -830,6 +984,20 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
     }
 
     const fullPath = join(resolvedOut, relPath);
+    if (relPath.endsWith('.png')) {
+      const bytes = readFileSync(fullPath);
+      if (
+        bytes.length < 8 ||
+        bytes[0] !== 0x89 ||
+        bytes[1] !== 0x50 ||
+        bytes[2] !== 0x4e ||
+        bytes[3] !== 0x47
+      ) {
+        errors.push(`${relPath}: invalid PNG signature`);
+      }
+      continue;
+    }
+
     const text = readFileSync(fullPath, 'utf8');
     errors.push(...scanForbiddenContent(text, relPath));
 
@@ -868,24 +1036,48 @@ export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: str
   const repoRoot = resolve(options.repoRoot || getDefaultRepoRoot());
   const errors: string[] = [];
 
-  const tempDir = options.outDir ? undefined : mkdtempSync(join(tmpdir(), 'guildalf-plugins-check-'));
-  const targetOutDir = resolve(options.outDir || (tempDir as string));
+  // Validate canonical source files (server.json and SKILL.md) even when checking an existing outDir.
+  try {
+    const serverPath = join(repoRoot, 'server.json');
+    const skillPath = join(repoRoot, 'skills', 'guildalf', 'SKILL.md');
+    const serverRaw = readFileSync(serverPath, 'utf8');
+    errors.push(...validateServerManifest(JSON.parse(serverRaw), serverRaw));
+    errors.push(...validateSkillMarkdown(readFileSync(skillPath, 'utf8')));
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
 
+  if (options.outDir) {
+    const resolvedOutDir = resolve(options.outDir);
+    errors.push(...validateEmittedArtifacts(resolvedOutDir, { repoRoot }));
+    const validatedFiles = collectFilesRecursively(resolvedOutDir);
+    return {
+      ok: errors.length === 0,
+      errors,
+      result: {
+        outDir: resolvedOutDir,
+        mcpUrl: options.mcpUrl || DEFAULT_MCP_URL,
+        surfaces: SURFACE_IDS,
+        files: validatedFiles,
+        excludedSources: ['discourse', 'AGENTS.md', 'CLAUDE.md'].filter((c) => existsSync(join(repoRoot, c))),
+      },
+    };
+  }
+
+  const tempDir = mkdtempSync(join(tmpdir(), 'guildalf-plugins-check-'));
   try {
     const result = packagePlugins({
-      outDir: targetOutDir,
+      outDir: tempDir,
       mcpUrl: options.mcpUrl || DEFAULT_MCP_URL,
       repoRoot,
     });
-    errors.push(...validateEmittedArtifacts(targetOutDir, { repoRoot }));
+    errors.push(...validateEmittedArtifacts(tempDir, { repoRoot }));
     return { ok: errors.length === 0, errors, result };
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
     return { ok: false, errors };
   } finally {
-    if (tempDir) {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    rmSync(tempDir, { recursive: true, force: true });
   }
 }
 
