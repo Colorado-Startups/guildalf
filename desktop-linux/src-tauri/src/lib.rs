@@ -720,8 +720,9 @@ mod tests {
             }).await.unwrap();
             assert_eq!(db.uuid, "db-split-42");
 
+            let d1_id = db.uuid.as_str();
             let url = run_with_cf_fallback_base(&http, &base, primary, fb, |c| async move {
-                c.deploy_guildalf_worker(acct, "my-guild", "export default {}", &db.uuid, None, "Colorado Founders", false).await
+                c.deploy_guildalf_worker(acct, "my-guild", "export default {}", d1_id, None, "Colorado Founders", false).await
             }).await.unwrap();
             assert_eq!(url, "https://my-guild.co-guild.workers.dev");
 
