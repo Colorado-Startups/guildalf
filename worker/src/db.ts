@@ -722,9 +722,9 @@ export async function createReply(
 ): Promise<{ ok: true; reply: ReplySummary } | { ok: false; status: number; error: string }> {
   if (!env.DB) return { ok: false, status: 503, error: 'database_unavailable' };
 
-  const topic = await env.DB.prepare('SELECT id FROM topics WHERE id = ?1')
+  const topic = await env.DB.prepare('SELECT id, author_handle FROM topics WHERE id = ?1')
     .bind(input.topicId)
-    .first<{ id: number }>();
+    .first<{ id: number; author_handle: string }>();
   if (!topic) {
     return { ok: false, status: 404, error: 'topic_not_found' };
   }
@@ -747,6 +747,10 @@ export async function createReply(
 
   if (!author || Number(author.is_ai_agent) === 0) {
     await syncGamificationForMember(env, input.authorHandle);
+  }
+  // Re-evaluate topic author trophies (e.g., Guild Architect at >= 2 distinct non-author replies) without granting a streak check-in.
+  if (topic.author_handle !== input.authorHandle && topic.author_handle !== 'guildalf-steward') {
+    await evaluateMemberTrophies(env, topic.author_handle);
   }
 
   return {

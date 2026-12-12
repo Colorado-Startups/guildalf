@@ -137,6 +137,7 @@ export interface SegmentedLeaderboardEntry extends PublicMemberProfile {
   renown: number;
   segment: LeaderboardSegment;
   segmentSparks: number;
+  windowSparks: number;
   acceptedSolutions: number;
   mentorAssists: number;
   mergedPrs: number;
@@ -781,9 +782,9 @@ export async function evaluateMemberTrophies(
          COUNT(*) AS total_events,
          COALESCE(SUM(CASE WHEN points > 0 THEN 1 ELSE 0 END), 0) AS positive_events,
          COALESCE(SUM(CASE WHEN event_type = 'merged_oss_pr' AND points > 0 THEN 1 ELSE 0 END), 0) AS merged_pr_events,
-         COALESCE(SUM(CASE WHEN event_type = 'accepted_solution' AND points > 0 THEN 1 ELSE 0 END), 0) AS accepted_spark_events,
+         COALESCE(SUM(CASE WHEN event_type = 'accepted_solution' AND (source_ref IS NULL OR source_ref NOT LIKE 'adventure-complete:%') AND points > 0 THEN 1 ELSE 0 END), 0) AS accepted_spark_events,
          COALESCE(SUM(CASE WHEN event_type = 'accepted_solution' AND source_ref LIKE 'mentor-boost:%' AND points > 0 THEN 1 ELSE 0 END), 0) AS mentor_boost_events,
-         COALESCE(SUM(CASE WHEN event_type = 'region_event' AND points > 0 THEN 1 ELSE 0 END), 0) AS region_event_count,
+         COALESCE(SUM(CASE WHEN event_type = 'region_event' AND (source_ref IS NULL OR source_ref NOT LIKE 'adventure-complete:%') AND points > 0 THEN 1 ELSE 0 END), 0) AS region_event_count,
          COALESCE(SUM(CASE WHEN event_type = 'welcome_newcomer' AND points > 0 THEN 1 ELSE 0 END), 0) AS welcome_count,
          COUNT(DISTINCT CASE WHEN region_id IS NOT NULL AND region_id != '' THEN region_id END) AS distinct_spark_regions
        FROM spark_events
@@ -1013,7 +1014,15 @@ function mapAdventureRow(
     rewards: parseRewardsJson(row.rewards_json),
   };
   if (progressMap) {
-    base.memberProgress = progressMap.get(slug) ?? null;
+    const memberProgress = progressMap.get(slug) ?? null;
+    base.memberProgress = memberProgress;
+    if (base.kind === 'onboarding' && memberProgress) {
+      base.currentValue = Math.min(targetValue, memberProgress.progress);
+      base.progressPct = Math.min(100, Math.round((base.currentValue / targetValue) * 100));
+      if (memberProgress.completedAt) {
+        base.status = 'completed';
+      }
+    }
   }
   return base;
 }
@@ -1140,9 +1149,14 @@ export async function contributeToAdventure(
     env.DB.prepare('SELECT handle, home_region, sparks_opt_out FROM members WHERE handle = ?1')
       .bind(input.memberHandle)
       .first<{ handle: string; home_region: string; sparks_opt_out: number }>(),
-    env.DB.prepare('SELECT slug, status FROM adventures WHERE slug = ?1')
+    env.DB.prepare(
+      `SELECT slug, title, kind, summary, target_value, current_value, status,
+              hall_slug, bounty_sparks, starts_at, ends_at, rewards_json
+       FROM adventures
+       WHERE slug = ?1`
+    )
       .bind(input.slug)
-      .first<{ slug: string; status: string }>(),
+      .first<Record<string, unknown>>(),
   ]);
 
   if (!member) {
@@ -1151,44 +1165,136 @@ export async function contributeToAdventure(
   if (!existingAdventure) {
     return { ok: false, status: 404, error: 'adventure_not_found' };
   }
-  if (existingAdventure.status !== 'active') {
+  if (String(existingAdventure.status) !== 'active') {
     return { ok: false, status: 409, error: 'adventure_not_active' };
   }
 
-  // Atomically advance and complete only while active so concurrent requests cannot double-complete.
-  const updated = await env.DB.prepare(
-    `UPDATE adventures
-     SET
-       current_value = MIN(target_value, current_value + ?2),
-       status = CASE WHEN current_value + ?2 >= target_value THEN 'completed' ELSE 'active' END
-     WHERE slug = ?1 AND status = 'active'
-     RETURNING slug, title, kind, summary, target_value, current_value, status,
-               hall_slug, bounty_sparks, starts_at, ends_at, rewards_json`
-  )
-    .bind(input.slug, input.delta)
-    .first<Record<string, unknown>>();
+  const kind = String(existingAdventure.kind) as AdventureKind;
+  const targetValue = Math.max(1, Number(existingAdventure.target_value || 1));
 
-  if (!updated) {
-    return { ok: false, status: 409, error: 'adventure_not_active' };
+  let adventureRow: Record<string, unknown> = existingAdventure;
+  let memberProgress: AdventureMemberProgress;
+  let completedNow = false;
+
+  if (kind === 'onboarding') {
+    // Onboarding adventures stay active for all members; track and complete per member atomically.
+    const existingProgress = await env.DB.prepare(
+      `SELECT progress, completed_at
+       FROM adventure_progress
+       WHERE member_handle = ?1 AND adventure_slug = ?2`
+    )
+      .bind(input.memberHandle, input.slug)
+      .first<{ progress: number; completed_at: string | null }>();
+
+    if (existingProgress?.completed_at) {
+      return { ok: false, status: 409, error: 'adventure_already_completed' };
+    }
+
+    const updatedProgress = await env.DB.prepare(
+      `INSERT INTO adventure_progress (member_handle, adventure_slug, progress, completed_at)
+       VALUES (
+         ?1,
+         ?2,
+         MIN(?4, ?3),
+         CASE WHEN MIN(?4, ?3) >= ?4 THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE NULL END
+       )
+       ON CONFLICT(member_handle, adventure_slug) DO UPDATE SET
+         progress = MIN(?4, adventure_progress.progress + excluded.progress),
+         completed_at = CASE
+           WHEN MIN(?4, adventure_progress.progress + excluded.progress) >= ?4
+           THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+           ELSE NULL
+         END
+       WHERE adventure_progress.completed_at IS NULL
+       RETURNING progress, completed_at`
+    )
+      .bind(input.memberHandle, input.slug, input.delta, targetValue)
+      .first<{ progress: number; completed_at: string | null }>();
+
+    if (!updatedProgress) {
+      return { ok: false, status: 409, error: 'adventure_already_completed' };
+    }
+
+    completedNow = Boolean(updatedProgress.completed_at);
+    memberProgress = {
+      progress: Number(updatedProgress.progress || 0),
+      completedAt: updatedProgress.completed_at ? String(updatedProgress.completed_at) : null,
+    };
+    adventureRow = {
+      ...existingAdventure,
+      current_value: memberProgress.progress,
+      status: completedNow ? 'completed' : 'active',
+    };
+  } else {
+    // Shared raids/bounties/rallies advance atomically via CAS so member progress matches accepted delta.
+    let updated: Record<string, unknown> | null = null;
+    let acceptedDelta = 0;
+
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const latest =
+        attempt === 0
+          ? existingAdventure
+          : await env.DB.prepare(
+              `SELECT slug, title, kind, summary, target_value, current_value, status,
+                      hall_slug, bounty_sparks, starts_at, ends_at, rewards_json
+               FROM adventures
+               WHERE slug = ?1`
+            )
+              .bind(input.slug)
+              .first<Record<string, unknown>>();
+
+      if (!latest || String(latest.status) !== 'active') {
+        return { ok: false, status: 409, error: 'adventure_not_active' };
+      }
+
+      const prevValue = Math.max(0, Number(latest.current_value || 0));
+      const latestTarget = Math.max(1, Number(latest.target_value || 1));
+      acceptedDelta = Math.min(input.delta, Math.max(0, latestTarget - prevValue));
+      if (acceptedDelta <= 0) {
+        return { ok: false, status: 409, error: 'adventure_not_active' };
+      }
+
+      updated = await env.DB.prepare(
+        `UPDATE adventures
+         SET
+           current_value = current_value + ?3,
+           status = CASE WHEN current_value + ?3 >= target_value THEN 'completed' ELSE 'active' END
+         WHERE slug = ?1
+           AND status = 'active'
+           AND current_value = ?2
+           AND current_value + ?3 <= target_value
+         RETURNING slug, title, kind, summary, target_value, current_value, status,
+                   hall_slug, bounty_sparks, starts_at, ends_at, rewards_json`
+      )
+        .bind(input.slug, prevValue, acceptedDelta)
+        .first<Record<string, unknown>>();
+
+      if (updated) break;
+    }
+
+    if (!updated) {
+      return { ok: false, status: 409, error: 'adventure_not_active' };
+    }
+
+    adventureRow = updated;
+    completedNow = String(updated.status) === 'completed';
+
+    const progressRow = await env.DB.prepare(
+      `INSERT INTO adventure_progress (member_handle, adventure_slug, progress, completed_at)
+       VALUES (?1, ?2, ?3, CASE WHEN ?4 = 1 THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE NULL END)
+       ON CONFLICT(member_handle, adventure_slug) DO UPDATE SET
+         progress = adventure_progress.progress + excluded.progress,
+         completed_at = COALESCE(adventure_progress.completed_at, excluded.completed_at)
+       RETURNING progress, completed_at`
+    )
+      .bind(input.memberHandle, input.slug, acceptedDelta, completedNow ? 1 : 0)
+      .first<{ progress: number; completed_at: string | null }>();
+
+    memberProgress = {
+      progress: Number(progressRow?.progress || acceptedDelta),
+      completedAt: progressRow?.completed_at ? String(progressRow.completed_at) : null,
+    };
   }
-
-  const completedNow = String(updated.status) === 'completed';
-
-  const progressRow = await env.DB.prepare(
-    `INSERT INTO adventure_progress (member_handle, adventure_slug, progress, completed_at)
-     VALUES (?1, ?2, ?3, CASE WHEN ?4 = 1 THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE NULL END)
-     ON CONFLICT(member_handle, adventure_slug) DO UPDATE SET
-       progress = adventure_progress.progress + excluded.progress,
-       completed_at = COALESCE(adventure_progress.completed_at, excluded.completed_at)
-     RETURNING progress, completed_at`
-  )
-    .bind(input.memberHandle, input.slug, input.delta, completedNow ? 1 : 0)
-    .first<{ progress: number; completed_at: string | null }>();
-
-  const memberProgress: AdventureMemberProgress = {
-    progress: Number(progressRow?.progress || input.delta),
-    completedAt: progressRow?.completed_at ? String(progressRow.completed_at) : null,
-  };
 
   await syncMemberStreak(env, input.memberHandle);
 
@@ -1196,8 +1302,7 @@ export async function contributeToAdventure(
   const unlockedFromReward = new Set<TrophySlug>();
 
   if (completedNow) {
-    const bountySparks = Math.max(0, Number(updated.bounty_sparks || 0));
-    const kind = String(updated.kind) as AdventureKind;
+    const bountySparks = Math.max(0, Number(adventureRow.bounty_sparks || 0));
     if (bountySparks > 0) {
       const eventType =
         kind === 'rally' || kind === 'cup' || kind === 'onboarding'
@@ -1214,7 +1319,7 @@ export async function contributeToAdventure(
       award = { status: 'completed_no_bounty', points: 0 };
     }
 
-    const rewards = parseRewardsJson(updated.rewards_json);
+    const rewards = parseRewardsJson(adventureRow.rewards_json);
     const rewardBadgeRaw = typeof rewards.badge === 'string' ? rewards.badge.trim() : '';
     if (rewardBadgeRaw && TROPHY_SPEC_MAP.has(rewardBadgeRaw)) {
       const rewardSlug = rewardBadgeRaw as TrophySlug;
@@ -1241,7 +1346,7 @@ export async function contributeToAdventure(
     unlockedMap.set(badge.slug, badge);
   }
 
-  const adventure = mapAdventureRow(updated);
+  const adventure = mapAdventureRow(adventureRow);
   adventure.memberProgress = memberProgress;
 
   return {
@@ -1277,7 +1382,12 @@ export function parseLeaderboardSegment(
 
 export async function listSegmentedLeaderboard(
   env: WorkerEnv,
-  options: { segment?: string; windowDays?: number; limit?: number } = {}
+  options: {
+    segment?: string;
+    windowDays?: number;
+    limit?: number;
+    legacyWindowAlias?: boolean;
+  } = {}
 ): Promise<SegmentedLeaderboardEntry[]> {
   if (!env.DB) return [];
 
@@ -1326,8 +1436,8 @@ export async function listSegmentedLeaderboard(
             COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days') THEN se.points ELSE 0 END), 0) AS sparks_30d,
             COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-90 days') THEN se.points ELSE 0 END), 0) AS sparks_90d,
             COALESCE(SUM(CASE WHEN se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN se.points ELSE 0 END), 0) AS window_sparks,
-            COALESCE(SUM(CASE WHEN se.event_type = 'accepted_solution' AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN se.points ELSE 0 END), 0) AS mentor_sparks,
-            COALESCE(SUM(CASE WHEN se.event_type = 'accepted_solution' AND (se.source_ref IS NULL OR se.source_ref NOT LIKE 'mentor-boost:%') AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN 1 ELSE 0 END), 0) AS accepted_solutions,
+            COALESCE(SUM(CASE WHEN se.event_type = 'accepted_solution' AND (se.source_ref IS NULL OR se.source_ref NOT LIKE 'adventure-complete:%') AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN se.points ELSE 0 END), 0) AS mentor_sparks,
+            COALESCE(SUM(CASE WHEN se.event_type = 'accepted_solution' AND (se.source_ref IS NULL OR (se.source_ref NOT LIKE 'mentor-boost:%' AND se.source_ref NOT LIKE 'adventure-complete:%')) AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN 1 ELSE 0 END), 0) AS accepted_solutions,
             COALESCE(SUM(CASE WHEN se.event_type = 'accepted_solution' AND se.source_ref LIKE 'mentor-boost:%' AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN 1 ELSE 0 END), 0) AS mentor_assists,
             COALESCE(SUM(CASE WHEN se.event_type = 'merged_oss_pr' AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN se.points ELSE 0 END), 0) AS builder_sparks,
             COALESCE(SUM(CASE WHEN se.event_type = 'merged_oss_pr' AND se.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1) THEN 1 ELSE 0 END), 0) AS merged_prs,
@@ -1345,6 +1455,7 @@ export async function listSegmentedLeaderboard(
     .all<Record<string, unknown>>();
 
   return results.map((r) => {
+    const windowSparks = Number(r.window_sparks || 0);
     const base = toPublicMember({
       handle: String(r.handle),
       display_name: String(r.display_name),
@@ -1352,7 +1463,7 @@ export async function listSegmentedLeaderboard(
       track: String(r.track) as PublicMemberProfile['track'],
       home_region: String(r.home_region),
       is_ai_agent: Number(r.is_ai_agent || 0),
-      sparks_30d: Number(r.sparks_30d || 0),
+      sparks_30d: options.legacyWindowAlias ? windowSparks : Number(r.sparks_30d || 0),
       sparks_90d: Number(r.sparks_90d || 0),
     });
 
@@ -1361,13 +1472,14 @@ export async function listSegmentedLeaderboard(
         ? Number(r.mentor_sparks || 0)
         : parsed.segment === 'builders'
           ? Number(r.builder_sparks || 0)
-          : Number(r.window_sparks || 0);
+          : windowSparks;
 
     return {
       ...base,
       renown: Number(r.renown || 0),
       segment: parsed.segment,
       segmentSparks,
+      windowSparks,
       acceptedSolutions: Number(r.accepted_solutions || 0),
       mentorAssists: Number(r.mentor_assists || 0),
       mergedPrs: Number(r.merged_prs || 0),

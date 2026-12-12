@@ -748,6 +748,8 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (!parsedSegment.ok) {
         return jsonResponse({ error: parsedSegment.error }, 400);
       }
+      const hasSegment = url.searchParams.has('segment');
+      const hasWindow = url.searchParams.has('window');
       const windowRaw = url.searchParams.get('window') ?? url.searchParams.get('days');
       const windowDays = clampInt(
         windowRaw ? Number.parseInt(windowRaw, 10) : 30,
@@ -761,6 +763,7 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         segment: parsedSegment.segment,
         windowDays,
         limit,
+        legacyWindowAlias: !hasSegment && !hasWindow,
       });
       return jsonResponse({
         segment: parsedSegment.segment,

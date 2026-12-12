@@ -335,14 +335,31 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
       env
     );
 
-    // Evaluate concurrently to confirm idempotency and single unlock notification.
+    // Carol's 2nd reply immediately unlocks Guild Architect for Alice without extra evaluation calls.
+    const aliceTrophiesRes = await handleRequest(
+      new Request(`${ORIGIN}/api/trophies?handle=alice-all8`),
+      env
+    );
+    const aliceTrophiesBody = (await aliceTrophiesRes.json()) as {
+      member: { total_renown: number; earned_badges: Array<{ slug: string }> };
+    };
+    assert.ok(aliceTrophiesBody.member.earned_badges.some((b) => b.slug === 'guild-architect'));
+    assert.equal(aliceTrophiesBody.member.total_renown, 335);
+
+    // Evaluate concurrently on a new SQLite-seeded PR event to confirm idempotent single-unlock reporting.
+    sqlite
+      .prepare(
+        `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+         VALUES ('bob-space', 'merged_oss_pr', 25, 'space-peak', 'Colorado-Startups/guildalf#90')`
+      )
+      .run();
     const concurrentEvals = await Promise.all(
-      Array.from({ length: 4 }, () => evaluateMemberTrophies(env, 'alice-all8'))
+      Array.from({ length: 4 }, () => evaluateMemberTrophies(env, 'bob-space'))
     );
-    const architectUnlocks = concurrentEvals.filter((res) =>
-      res.newlyUnlocked.some((b) => b.slug === 'guild-architect')
+    const smithUnlocks = concurrentEvals.filter((res) =>
+      res.newlyUnlocked.some((b) => b.slug === 'open-source-smith')
     );
-    assert.equal(architectUnlocks.length, 1);
+    assert.equal(smithUnlocks.length, 1);
 
     const finalEval = await evaluateMemberTrophies(env, 'alice-all8');
     assert.equal(finalEval.earnedBadges.length, 8);
@@ -772,6 +789,87 @@ test('Summit Raid and Weekly Bounties enforce atomic single-winner completion un
     assert.equal(quietBody.award.status, 'opted_out');
     assert.equal(quietBody.award.points, 0);
     assert.equal(quietBody.note, 'Silent fix');
+
+    // Final delta > remaining target only credits the accepted delta to member_progress.
+    sqlite
+      .prepare("UPDATE adventures SET current_value = 2 WHERE slug = 'demo-rally'")
+      .run();
+    const cappedRallyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/demo-rally/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: cookies[1] },
+        body: JSON.stringify({ delta: 3 }),
+      }),
+      env
+    );
+    assert.equal(cappedRallyRes.status, 200);
+    const cappedRallyBody = (await cappedRallyRes.json()) as {
+      completed_now: boolean;
+      adventure: { currentValue: number; status: string };
+      member_progress: { progress: number };
+    };
+    assert.equal(cappedRallyBody.completed_now, true);
+    assert.equal(cappedRallyBody.adventure.currentValue, 3);
+    assert.equal(cappedRallyBody.adventure.status, 'completed');
+    assert.equal(cappedRallyBody.member_progress.progress, 1);
+
+    // Onboarding (first-ascent) completes per member without closing for other members, and never awards Region Champion.
+    const onboardCookieA = await seedMember(sqlite, env, {
+      handle: 'onboard-a',
+      displayName: 'Onboard A',
+      homeRegion: 'fusion-canyon',
+    });
+    const onboardCookieB = await seedMember(sqlite, env, {
+      handle: 'onboard-b',
+      displayName: 'Onboard B',
+      homeRegion: 'space-peak',
+    });
+
+    const onboardA = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/first-ascent/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: onboardCookieA },
+        body: JSON.stringify({ delta: 4 }),
+      }),
+      env
+    );
+    assert.equal(onboardA.status, 200);
+    const onboardABody = (await onboardA.json()) as {
+      completed_now: boolean;
+      unlocked_badges: Array<{ slug: string }>;
+    };
+    assert.equal(onboardABody.completed_now, true);
+    assert.ok(onboardABody.unlocked_badges.some((b) => b.slug === 'pathfinder'));
+    assert.equal(
+      onboardABody.unlocked_badges.some((b) => b.slug === 'region-champion'),
+      false
+    );
+
+    // Second founder can still complete first-ascent independently; first founder cannot repeat.
+    const onboardB = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/first-ascent/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: onboardCookieB },
+        body: JSON.stringify({ delta: 4 }),
+      }),
+      env
+    );
+    assert.equal(onboardB.status, 200);
+    assert.equal(((await onboardB.json()) as { completed_now: boolean }).completed_now, true);
+
+    const onboardARepeat = await handleRequest(
+      new Request(`${ORIGIN}/api/adventures/first-ascent/contribute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: onboardCookieA },
+        body: JSON.stringify({ delta: 1 }),
+      }),
+      env
+    );
+    assert.equal(onboardARepeat.status, 409);
+
+    // Raid/bounty completion awards overall Sparks without polluting mentors accepted-solution counts.
+    const mentorsAfterRaid = await listSegmentedLeaderboard(env, { segment: 'mentors' });
+    assert.equal(mentorsAfterRaid.length, 0);
   } finally {
     sqlite.close();
   }
@@ -991,6 +1089,32 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
     assert.equal(evalHttpBody.handle, 'l0-newcomer');
     assert.ok(evalHttpBody.total_renown >= 90);
     assert.ok(evalHttpBody.earned_badges.some((b) => b.slug === 'region-champion'));
+
+    // Legacy ?days=7 leaderboard uses the 7-day window in sparks30d for backward compatibility.
+    await seedMember(sqlite, env, {
+      handle: 'older-builder',
+      displayName: 'Older Builder',
+      tierCode: 'L1',
+      track: 'revenue_led',
+      homeRegion: 'space-peak',
+    });
+    sqlite
+      .prepare(
+        `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref, created_at)
+         VALUES ('older-builder', 'merged_oss_pr', 25, 'space-peak', 'repo#older', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-12 days'))`
+      )
+      .run();
+    const legacy7dRes = await handleRequest(new Request(`${ORIGIN}/api/leaderboard?days=7`), env);
+    assert.equal(legacy7dRes.status, 200);
+    const legacy7dBody = (await legacy7dRes.json()) as {
+      window_days: number;
+      members: Array<{ handle: string; sparks30d: number; sparks90d: number }>;
+    };
+    assert.equal(legacy7dBody.window_days, 7);
+    const older7d = legacy7dBody.members.find((m) => m.handle === 'older-builder');
+    assert.ok(older7d);
+    assert.equal(older7d.sparks30d, 0);
+    assert.equal(older7d.sparks90d, 25);
   } finally {
     sqlite.close();
   }
