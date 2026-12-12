@@ -110,10 +110,26 @@ module Guildalf
       REGIONS.include?(region_id.to_s)
     end
 
+    def self.parse_finite_non_negative_float(raw_value)
+      num =
+        if raw_value.is_a?(Numeric)
+          raw_value.to_f
+        else
+          Float(raw_value.to_s.strip, exception: false)
+        end
+      return nil if num.nil? || !num.finite? || num.negative?
+
+      num
+    end
+
     # Computes canonical progression tier from max(annual_revenue_usd, total_capital_usd).
     def self.compute_progression_tier(annual_revenue_usd:, total_capital_usd:)
-      rev = [annual_revenue_usd.to_f, 0.0].max
-      cap = [total_capital_usd.to_f, 0.0].max
+      raw_rev = annual_revenue_usd.to_f
+      raw_cap = total_capital_usd.to_f
+      raise ArgumentError, "Financial metrics must be finite numbers" unless raw_rev.finite? && raw_cap.finite?
+
+      rev = [raw_rev, 0.0].max
+      cap = [raw_cap, 0.0].max
       metric = [rev, cap].max
 
       chosen = TIERS["L0"]
@@ -250,6 +266,10 @@ module Guildalf
       base_points = WEIGHTS[type]
       return { allowed: false, points: 0, reason: "unknown_event_type" } if base_points.nil?
 
+      if receiver_id.nil? || receiver_id.to_s.strip.empty?
+        return { allowed: false, points: 0, reason: "missing_receiver" }
+      end
+
       if receiver_opted_out
         return { allowed: false, points: 0, reason: "receiver_opted_out" }
       end
@@ -262,6 +282,10 @@ module Guildalf
       week_cutoff = now - (7 * 24 * 60 * 60)
 
       if type == "peer_kudos"
+        if giver_id.nil? || giver_id.to_s.strip.empty?
+          return { allowed: false, points: 0, reason: "missing_giver" }
+        end
+
         daily_given = recent_events.count do |ev|
           ev[:event_type].to_s == "peer_kudos" &&
             ev[:giver_id].to_s == giver_id.to_s &&

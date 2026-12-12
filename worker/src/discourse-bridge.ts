@@ -3,8 +3,10 @@
 
 import { recordSparkEvent, type WorkerEnv } from './db.ts';
 import {
+  ANTI_GAMING,
   CANONICAL_REGIONS,
   KARMA_WEIGHTS,
+  evaluatePeerKudosAward,
   readBoundedText,
   scoreWelcomeNewcomer,
   verifyHmacSha256,
@@ -22,6 +24,8 @@ export interface DiscourseBridgeEnv extends WorkerEnv {
 export interface ParsedDiscourseKarmaEvent {
   discourseEvent: DiscourseSupportedEvent;
   handle: string;
+  giverHandle?: string | null;
+  topicId?: number | null;
   eventType: KarmaEventType;
   points: number;
   regionId: string | null;
@@ -72,6 +76,10 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+function skipResponse(reason: string): Response {
+  return jsonResponse({ ok: true, skipped: true, status: 'skipped', reason }, 202);
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
@@ -100,6 +108,24 @@ function firstEntityId(...candidates: unknown[]): string {
     }
   }
   return '';
+}
+
+function firstPositiveInt(...candidates: unknown[]): number | null {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate > 0) {
+      return candidate;
+    }
+    if (typeof candidate === 'string' && /^\d+$/.test(candidate.trim())) {
+      const parsed = Number.parseInt(candidate.trim(), 10);
+      if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return null;
+}
+
+function sameHandle(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 function isSystemOrBotHandle(handle: string, userObj?: Record<string, unknown>): boolean {
@@ -233,7 +259,7 @@ function parseTopicSolvedPayload(
     asRecord(topic?.created_by)?.username,
     payload.topic_author_username
   );
-  if (topicAuthor && topicAuthor === handle) {
+  if (sameHandle(topicAuthor, handle)) {
     return { ok: true, action: 'skip', reason: 'self_award_blocked' };
   }
 
@@ -257,6 +283,7 @@ function parseTopicSolvedPayload(
     event: {
       discourseEvent: 'topic_solved',
       handle,
+      topicId: firstPositiveInt(topic?.id, solved?.topic_id, post?.topic_id, payload.topic_id),
       eventType: 'accepted_solution',
       points: KARMA_WEIGHTS.accepted_solution,
       regionId: extractDiscourseRegionId(payload),
@@ -321,7 +348,7 @@ function parsePostCreatedPayload(
   if (isSystemOrBotHandle(handle, userObj)) {
     return { ok: true, action: 'skip', reason: 'system_or_bot_user' };
   }
-  if (topicAuthor && topicAuthor === handle) {
+  if (sameHandle(topicAuthor, handle)) {
     return { ok: true, action: 'skip', reason: 'self_award_blocked' };
   }
 
@@ -341,6 +368,7 @@ function parsePostCreatedPayload(
     event: {
       discourseEvent: 'post_created',
       handle,
+      topicId: firstPositiveInt(post.topic_id, topic?.id, payload.topic_id),
       eventType: 'welcome_newcomer',
       points,
       regionId: extractDiscourseRegionId(payload),
@@ -386,13 +414,13 @@ function parseUserBadgeGrantedPayload(
     return { ok: true, action: 'skip', reason: 'system_or_bot_user' };
   }
 
-  const giverHandle = firstString(
-    grantedBy?.username,
-    userBadge.granted_by_username,
-    payload.giver_handle
-  );
-  if (giverHandle && giverHandle === handle) {
+  const giverHandle =
+    firstString(grantedBy?.username, userBadge.granted_by_username, payload.giver_handle) || null;
+  if (sameHandle(giverHandle, handle)) {
     return { ok: true, action: 'skip', reason: 'self_award_blocked' };
+  }
+  if (eventType === 'peer_kudos' && !giverHandle) {
+    return { ok: true, action: 'skip', reason: 'missing_giver_handle' };
   }
 
   const entityId = firstEntityId(userBadge.id, payload.user_badge_id, payload.id, eventIdHeader);
@@ -414,6 +442,8 @@ function parseUserBadgeGrantedPayload(
     event: {
       discourseEvent: 'user_badge_granted',
       handle,
+      giverHandle,
+      topicId: firstPositiveInt(userBadge.topic_id, payload.topic_id),
       eventType,
       points,
       regionId: extractDiscourseRegionId(payload),
@@ -443,48 +473,241 @@ export function parseDiscourseWebhookPayload(input: {
   return { ok: true, action: 'skip', reason: 'unsupported_event' };
 }
 
-async function resolveD1WelcomeScoring(
+async function ensureMemberExists(
+  env: DiscourseBridgeEnv,
+  handle: string,
+  regionId: string | null
+): Promise<void> {
+  if (!env.DB) return;
+  const safeRegion = regionId || 'photon-mountain';
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO members (handle, display_name, tier_code, track, home_region, private_metric_usd, hud_hidden, sparks_opt_out, is_ai_agent)
+     VALUES (?1, ?1, 'L0', 'exploring', ?2, 0, 0, 0, 0)`
+  )
+    .bind(handle, safeRegion)
+    .run();
+}
+
+async function recordAtomicWelcomeSpark(
   env: DiscourseBridgeEnv,
   event: ParsedDiscourseKarmaEvent
-): Promise<{ action: 'award'; points: number } | { action: 'duplicate' } | { action: 'skip'; reason: string }> {
+): Promise<{ status: 'awarded' | 'duplicate' | 'opted_out'; points: number } | { status: 'skipped'; reason: string }> {
   if (!env.DB) {
-    return { action: 'award', points: event.points };
+    return { status: 'awarded', points: event.points };
+  }
+
+  await ensureMemberExists(env, event.handle, event.regionId);
+
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+     SELECT
+       ?1,
+       'welcome_newcomer',
+       CASE
+         WHEN (
+           SELECT COUNT(*) FROM spark_events
+           WHERE lower(member_handle) = lower(?1)
+             AND event_type = 'welcome_newcomer'
+             AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+         ) >= ?4 THEN ?5
+         ELSE ?6
+       END,
+       ?2,
+       ?3
+     WHERE (
+       SELECT sparks_opt_out FROM members WHERE handle = ?1
+     ) = 0
+     AND (
+       SELECT COUNT(*) FROM spark_events
+       WHERE lower(member_handle) = lower(?1)
+         AND event_type = 'welcome_newcomer'
+         AND created_at >= strftime('%Y-%m-%d', 'now') || 'T00:00:00Z'
+     ) < ?7
+     AND NOT EXISTS (
+       SELECT 1 FROM spark_events
+       WHERE member_handle = ?1
+         AND event_type = 'welcome_newcomer'
+         AND source_ref = ?3
+     )
+     RETURNING id, points`
+  )
+    .bind(
+      event.handle,
+      event.regionId ?? null,
+      event.sourceRef,
+      ANTI_GAMING.welcomeNewcomerDiminishingAfter,
+      ANTI_GAMING.welcomeNewcomerDiminishingWeight,
+      KARMA_WEIGHTS.welcome_newcomer,
+      ANTI_GAMING.welcomeNewcomerDailyCap
+    )
+    .first<{ id: number; points: number }>();
+
+  if (inserted) {
+    return { status: 'awarded', points: Number(inserted.points) };
+  }
+
+  const [memberRow, existingRow] = await Promise.all([
+    env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
+      .bind(event.handle)
+      .first<{ sparks_opt_out: number }>(),
+    env.DB.prepare(
+      `SELECT id FROM spark_events
+       WHERE member_handle = ?1 AND event_type = 'welcome_newcomer' AND source_ref = ?2
+       LIMIT 1`
+    )
+      .bind(event.handle, event.sourceRef)
+      .first<{ id: number }>(),
+  ]);
+
+  if (memberRow && Number(memberRow.sparks_opt_out) === 1) {
+    return { status: 'opted_out', points: 0 };
+  }
+  if (existingRow) {
+    return { status: 'duplicate', points: 0 };
+  }
+  return { status: 'skipped', reason: 'daily_welcome_cap_reached' };
+}
+
+async function recordAtomicPeerKudosSpark(
+  env: DiscourseBridgeEnv,
+  event: ParsedDiscourseKarmaEvent
+): Promise<
+  | { status: 'awarded' | 'duplicate' | 'opted_out' | 'memory_only'; points: number }
+  | { status: 'skipped'; reason: string }
+> {
+  const giverHandle = event.giverHandle?.trim();
+  if (!giverHandle) {
+    return { status: 'skipped', reason: 'missing_giver_handle' };
+  }
+
+  if (sameHandle(giverHandle, event.handle)) {
+    return { status: 'skipped', reason: 'self_award_blocked' };
+  }
+
+  if (!env.DB) {
+    const precheck = evaluatePeerKudosAward({
+      giverHandle: giverHandle.toLowerCase(),
+      receiverHandle: event.handle.toLowerCase(),
+      giverCountToday: 0,
+      pairCountPast7Days: 0,
+    });
+    if (!precheck.allowed) {
+      return { status: 'skipped', reason: precheck.reason || 'kudos_rejected' };
+    }
+    return { status: 'memory_only', points: precheck.points };
   }
 
   const existing = await env.DB.prepare(
     `SELECT 1 AS found
      FROM spark_events
-     WHERE member_handle = ?1 AND event_type = ?2 AND source_ref = ?3
+     WHERE member_handle = ?1 AND event_type = 'peer_kudos' AND source_ref = ?2
      LIMIT 1`
   )
-    .bind(event.handle, event.eventType, event.sourceRef)
+    .bind(event.handle, event.sourceRef)
     .first<{ found: number }>();
 
   if (existing) {
-    return { action: 'duplicate' };
+    return { status: 'duplicate', points: 0 };
   }
 
-  const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS c
-     FROM spark_events
-     WHERE member_handle = ?1
-       AND event_type = 'welcome_newcomer'
-       AND created_at >= strftime('%Y-%m-%dT00:00:00Z', 'now')`
-  )
+  await ensureMemberExists(env, giverHandle, event.regionId);
+  await ensureMemberExists(env, event.handle, event.regionId);
+
+  const receiver = await env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
     .bind(event.handle)
-    .first<{ c: number }>();
+    .first<{ sparks_opt_out: number }>();
 
-  const points = scoreWelcomeNewcomer(Number(row?.c || 0));
-  if (points <= 0) {
-    return { action: 'skip', reason: 'daily_welcome_cap_reached' };
+  if (receiver && Number(receiver.sparks_opt_out) === 1) {
+    return { status: 'opted_out', points: 0 };
   }
-  return { action: 'award', points };
+
+  const precheck = evaluatePeerKudosAward({
+    giverHandle: giverHandle.toLowerCase(),
+    receiverHandle: event.handle.toLowerCase(),
+    giverCountToday: 0,
+    pairCountPast7Days: 0,
+    receiverOptedOut: false,
+  });
+  if (!precheck.allowed) {
+    return { status: 'skipped', reason: precheck.reason || 'kudos_rejected' };
+  }
+
+  const inserted = await env.DB.prepare(
+    `INSERT INTO kudos_log (giver_handle, receiver_handle, topic_id, awarded_on)
+     SELECT ?1, ?2, ?3, strftime('%Y-%m-%d', 'now')
+     WHERE (
+       SELECT COUNT(*) FROM kudos_log
+       WHERE lower(giver_handle) = lower(?1)
+         AND awarded_on = strftime('%Y-%m-%d', 'now')
+     ) < ?4
+     AND (
+       SELECT COUNT(*) FROM kudos_log
+       WHERE lower(giver_handle) = lower(?1)
+         AND lower(receiver_handle) = lower(?2)
+         AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
+     ) < ?5
+     RETURNING id, awarded_on`
+  )
+    .bind(
+      giverHandle,
+      event.handle,
+      event.topicId ?? null,
+      ANTI_GAMING.peerKudosDailyCap,
+      ANTI_GAMING.peerKudosPairWeeklyCap
+    )
+    .first<{ id: number; awarded_on: string }>();
+
+  if (!inserted) {
+    const [todayRow, pairRow] = await Promise.all([
+      env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM kudos_log
+         WHERE lower(giver_handle) = lower(?1)
+           AND awarded_on = strftime('%Y-%m-%d', 'now')`
+      )
+        .bind(giverHandle)
+        .first<{ c: number }>(),
+      env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM kudos_log
+         WHERE lower(giver_handle) = lower(?1)
+           AND lower(receiver_handle) = lower(?2)
+           AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')`
+      )
+        .bind(giverHandle, event.handle)
+        .first<{ c: number }>(),
+    ]);
+
+    const diag = evaluatePeerKudosAward({
+      giverHandle: giverHandle.toLowerCase(),
+      receiverHandle: event.handle.toLowerCase(),
+      giverCountToday: Number(todayRow?.c || 0),
+      pairCountPast7Days: Number(pairRow?.c || 0),
+      receiverOptedOut: false,
+    });
+    return { status: 'skipped', reason: diag.reason || 'kudos_cap_reached' };
+  }
+
+  const recorded = await recordSparkEvent(env, {
+    handle: event.handle,
+    eventType: 'peer_kudos',
+    points: precheck.points,
+    regionId: event.regionId,
+    sourceRef: event.sourceRef,
+  });
+
+  if (recorded.status === 'duplicate') {
+    await env.DB.prepare('DELETE FROM kudos_log WHERE id = ?1')
+      .bind(Number(inserted.id))
+      .run();
+    return { status: 'duplicate', points: 0 };
+  }
+
+  return recorded;
 }
 
 /**
  * Handles signed Discourse webhook requests (`POST /webhooks/discourse`) across the HTTP boundary.
- * Verifies `X-Discourse-Event-Signature` (`sha256=<hex>`), filters private fields, and writes
- * deduplicated Sparks events (`sourceRef = "discourse:<event>:<id>"`) into D1.
+ * Verifies `X-Discourse-Event-Signature` (`sha256=<hex>`), filters private fields, enforces
+ * atomic anti-gaming caps, and writes deduplicated Sparks events (`sourceRef = "discourse:<event>:<id>"`).
  */
 export async function handleDiscourseWebhook(
   request: Request,
@@ -499,8 +722,13 @@ export async function handleDiscourseWebhook(
     return jsonResponse({ error: bodyResult.error }, bodyResult.status);
   }
 
+  const webhookSecret = env.DISCOURSE_WEBHOOK_SECRET?.trim();
+  if (!webhookSecret) {
+    return jsonResponse({ error: 'webhook_secret_not_configured' }, 503);
+  }
+
   const signature = resolveDiscourseSignature(request.headers.get('x-discourse-event-signature'));
-  const valid = await verifyHmacSha256(env.DISCOURSE_WEBHOOK_SECRET, bodyResult.text, signature);
+  const valid = await verifyHmacSha256(webhookSecret, bodyResult.text, signature);
   if (!valid) {
     return jsonResponse({ error: 'invalid_signature' }, 401);
   }
@@ -535,39 +763,33 @@ export async function handleDiscourseWebhook(
     return jsonResponse({ error: parsed.error }, parsed.status);
   }
   if (parsed.action === 'skip') {
-    return jsonResponse({ status: 'skipped', reason: parsed.reason }, 202);
+    return skipResponse(parsed.reason);
   }
 
   const event = parsed.event;
-  let finalPoints = event.points;
+  let recorded: { status: 'awarded' | 'duplicate' | 'opted_out' | 'memory_only'; points: number };
 
   if (event.eventType === 'welcome_newcomer' && env.DB) {
-    const scoring = await resolveD1WelcomeScoring(env, event);
-    if (scoring.action === 'duplicate') {
-      return jsonResponse({
-        status: 'duplicate',
-        discourse_event: event.discourseEvent,
-        event_type: event.eventType,
-        handle: event.handle,
-        region_id: event.regionId,
-        source_ref: event.sourceRef,
-        points: 0,
-        storage: 'd1',
-      });
+    const welcomeOutcome = await recordAtomicWelcomeSpark(env, event);
+    if (welcomeOutcome.status === 'skipped') {
+      return skipResponse(welcomeOutcome.reason);
     }
-    if (scoring.action === 'skip') {
-      return jsonResponse({ status: 'skipped', reason: scoring.reason }, 202);
+    recorded = welcomeOutcome;
+  } else if (event.eventType === 'peer_kudos') {
+    const kudosOutcome = await recordAtomicPeerKudosSpark(env, event);
+    if (kudosOutcome.status === 'skipped') {
+      return skipResponse(kudosOutcome.reason);
     }
-    finalPoints = scoring.points;
+    recorded = kudosOutcome;
+  } else {
+    recorded = await recordSparkEvent(env, {
+      handle: event.handle,
+      eventType: event.eventType,
+      points: event.points,
+      regionId: event.regionId,
+      sourceRef: event.sourceRef,
+    });
   }
-
-  const recorded = await recordSparkEvent(env, {
-    handle: event.handle,
-    eventType: event.eventType,
-    points: finalPoints,
-    regionId: event.regionId,
-    sourceRef: event.sourceRef,
-  });
 
   console.log(
     JSON.stringify({

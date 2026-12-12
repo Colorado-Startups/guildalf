@@ -9,6 +9,7 @@ import { service } from "@ember/service";
 import { apiInitializer } from "discourse/lib/api";
 
 const HUD_STORAGE_KEY = "guildalf_hud_hidden";
+const DEFAULT_REGION_GAMES_URL = "/halls";
 
 const REGION_LABELS = {
   "photon-mountain": "Photon Mountain",
@@ -25,12 +26,35 @@ const TRACK_LABELS = {
   exploring: "Exploring",
 };
 
-function readHiddenPreference() {
-  try {
-    return window.localStorage.getItem(HUD_STORAGE_KEY) === "true";
-  } catch {
-    return false;
+function sanitizeRegionGamesUrl(rawUrl) {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!trimmed) {
+    return DEFAULT_REGION_GAMES_URL;
   }
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    // Fall back to safe relative halls route on invalid URLs.
+  }
+  return DEFAULT_REGION_GAMES_URL;
+}
+
+function readRawHiddenPreference() {
+  try {
+    return window.localStorage.getItem(HUD_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function readHiddenPreference() {
+  return readRawHiddenPreference() === "true";
 }
 
 function writeHiddenPreference(hidden) {
@@ -77,7 +101,7 @@ class GuildalfHud extends Component {
   }
 
   get regionGamesUrl() {
-    return settings.guildalf_region_games_url || "/c/region-games";
+    return sanitizeRegionGamesUrl(settings.guildalf_region_games_url);
   }
 
   get showTrackCrest() {
@@ -168,7 +192,7 @@ class GuildalfHud extends Component {
 }
 
 export default apiInitializer("1.14.0", (api) => {
-  if (settings.guildalf_hud_default_visible === false && !readHiddenPreference()) {
+  if (settings.guildalf_hud_default_visible === false && readRawHiddenPreference() === null) {
     writeHiddenPreference(true);
   }
   api.renderInOutlet("above-main-container", GuildalfHud);

@@ -11,6 +11,8 @@ import {
   extractBlueprintRegions,
   generateAppYml,
   parseBlueprintYaml,
+  parseCliArgs,
+  resolvePresetPath,
   validateBlueprint,
 } from '../../discourse/generate-app-yml.ts';
 import type { D1DatabaseLike, D1PreparedLike } from '../src/db.ts';
@@ -40,6 +42,7 @@ function createTestD1Env(): { sqlite: DatabaseSync; env: DiscourseBridgeEnv & { 
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0001_init.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0002_seed_colorado.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0003_trophies_adventures.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -155,7 +158,7 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
   assert.match(firstRun, /GUILDALF_WEBHOOK_SECRET: "\$\{DISCOURSE_WEBHOOK_SECRET\}"/);
   assert.match(firstRun, /GUILDALF_WEBHOOK_EVENTS: "topic_solved,user_badge_granted,post_created"/);
   assert.match(firstRun, /GUILDALF_EXPOSE_FINANCIAL_FIGURES: false/);
-  assert.match(firstRun, /Colorado-Startups\/guildalf\.git/);
+  assert.match(firstRun, /git clone --depth 1 'https:\/\/github\.com\/Colorado-Startups\/guildalf\.git' guildalf-src/);
   assert.match(firstRun, /discourse\/plugin \$home\/plugins\/discourse-guildalf/);
   const leakPattern = new RegExp(
     '\\u2014| \\u2013 |\\$' + '9' + '9\\b|guildalf' + '-pro|communitas',
@@ -187,7 +190,7 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
   assert.deepEqual(webhookConfig.events, ['topic_solved', 'user_badge_granted', 'post_created']);
 });
 
-test('discourse/generate-app-yml.ts rejects Discourse core fork, exposed financials, and non-auto R2 region', () => {
+test('discourse/generate-app-yml.ts rejects Discourse core fork, SSRF/PRC hosts, shell injection, empty overrides, and preset traversal', () => {
   const blueprint = parseBlueprintYaml(
     readFileSync(resolve(REPO_ROOT, 'blueprints/presets/colorado.yaml'), 'utf8')
   );
@@ -206,6 +209,86 @@ test('discourse/generate-app-yml.ts rejects Discourse core fork, exposed financi
     () => generateAppYml(broken),
     /discourse_fork must be false.*expose_financial_figures must be false.*region must be "auto"/s
   );
+
+  // Empty / whitespace-only overrides must throw rather than silently falling back.
+  for (const badHost of ['', '   ', 'forum.example.cn', 'api.deepseek.com', 'localhost', '127.0.0.1', '10.0.0.1', '172.16.0.5', '192.168.1.1', '169.254.169.254', '::1', 'fc00::1', 'fe80::1', 'forum.org;rm -rf /']) {
+    assert.throws(
+      () => generateAppYml(blueprint, { hostname: badHost }),
+      `Expected hostname "${badHost}" to be rejected`
+    );
+    assert.throws(
+      () => buildDiscourseMcpConfig({ hostname: badHost }),
+      `Expected MCP hostname "${badHost}" to be rejected`
+    );
+  }
+
+  for (const badUrl of [
+    '',
+    '   ',
+    'https://',
+    'http://guild.example.org',
+    'https://user:pass@guild.example.org',
+    'https://guild.example.cn',
+    'https://127.0.0.1/hook',
+    'https://169.254.169.254/latest/meta-data',
+    'https://[::1]/hook',
+    'https://guild.example.org;id',
+  ]) {
+    assert.throws(
+      () => generateAppYml(blueprint, { workerSiteUrl: badUrl }),
+      `Expected workerSiteUrl "${badUrl}" to be rejected`
+    );
+    assert.throws(
+      () => buildDiscourseWebhookConfig(blueprint, { workerSiteUrl: badUrl }),
+      `Expected webhook workerSiteUrl "${badUrl}" to be rejected`
+    );
+  }
+
+  assert.throws(() => buildDiscourseMcpConfig({ hostname: 'http://forum.example.org' }));
+  assert.throws(() => buildDiscourseMcpConfig({ hostname: 'https://' }));
+  assert.throws(() => buildDiscourseMcpConfig({ hostname: 'https://user:pass@forum.example.org' }));
+
+  // Reject unsafe R2, email, env identifier, integer bound, and git clone URL configs.
+  const badR2 = structuredClone(blueprint);
+  badR2.cloudflare = {
+    ...badR2.cloudflare,
+    r2: {
+      region: 'auto',
+      endpoint: 'https://169.254.169.254',
+      cdn_url: '  ',
+      access_key_id_env: 'bad-env-name',
+    },
+  };
+  assert.throws(() => generateAppYml(badR2));
+
+  const badEmail = structuredClone(blueprint);
+  badEmail.cloudflare = {
+    ...badEmail.cloudflare,
+    email_routing: {
+      smtp_host: 'localhost',
+      smtp_port: 70000,
+      inbound_domain: '   ',
+      smtp_user_env: 'not valid',
+    },
+  };
+  assert.throws(() => generateAppYml(badEmail));
+
+  const badRepo = structuredClone(blueprint);
+  badRepo.project = {
+    ...badRepo.project,
+    plugin_repo: "https://github.com/Colorado-Startups/guildalf.git'; touch /tmp/pwned #",
+  };
+  assert.throws(() => generateAppYml(badRepo));
+
+  const badWindow = structuredClone(blueprint);
+  badWindow.karma = { ...badWindow.karma, reset_window_days: 0 };
+  assert.throws(() => generateAppYml(badWindow));
+
+  // Reject --preset path traversal while accepting valid preset names.
+  assert.throws(() => resolvePresetPath('../../etc/passwd'), /Invalid preset name/);
+  assert.throws(() => resolvePresetPath('foo/bar'), /Invalid preset name/);
+  assert.throws(() => parseCliArgs(['--preset', '../secrets']), /Invalid preset name/);
+  assert.match(resolvePresetPath('colorado'), /blueprints\/presets\/colorado\.yaml$/);
 });
 
 test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma weights match CANONICAL_TIERS 1-for-1', () => {
@@ -222,12 +305,10 @@ test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma 
     readFileSync(resolve(REPO_ROOT, 'blueprints/presets/colorado.yaml'), 'utf8')
   );
 
-  // Extract the TIERS = { ... }.freeze block and parse each tier block deterministically.
   const tiersMatch = karmaEngineRb.match(/TIERS = \{([\s\S]*?)\n\s*\}\.freeze/);
   assert.ok(tiersMatch, 'Could not find TIERS constant in karma_engine.rb');
 
-  const tierEntryRegex =
-    /"(L[0-5])"\s*=>\s*\{([\s\S]*?)\}/g;
+  const tierEntryRegex = /"(L[0-5])"\s*=>\s*\{([\s\S]*?)\}/g;
   const rubyTiers: Array<{
     code: string;
     name: string;
@@ -274,7 +355,6 @@ test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma 
   assert.equal(rubyTiers[4].name, 'Alpine');
   assert.doesNotMatch(karmaEngineRb, /\bRidgeline\b|\bSummit\b|communitas/i);
 
-  // Verify REGIONS and WEIGHTS parity.
   const regionsBlock = karmaEngineRb.match(/REGIONS = %w\[([\s\S]*?)\]\.freeze/)?.[1] || '';
   const rubyRegions = regionsBlock.trim().split(/\s+/);
   assert.deepEqual(rubyRegions, CANONICAL_REGIONS);
@@ -290,10 +370,14 @@ test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma 
   assert.match(karmaEngineRb, new RegExp(`DEFAULT_WELCOME_DIMINISHED_POINTS = ${ANTI_GAMING.welcomeNewcomerDiminishingWeight}\\b`));
   assert.match(karmaEngineRb, new RegExp(`DEFAULT_WELCOME_DAILY_CAP = ${ANTI_GAMING.welcomeNewcomerDailyCap}\\b`));
 
-  // Verify private_metric_usd redaction & Brand Navy HUD component.
+  // Verify private_metric_usd redaction, real PluginStore/ScoreEvent history in LevelsController, and Brand Navy HUD component.
   assert.match(pluginRb, /guildalf_private_metric_usd/);
   assert.match(karmaEngineRb, /redact_private_fields/);
+  assert.match(karmaEngineRb, /missing_giver/);
   assert.match(controllerRb, /private_metric_usd/);
+  assert.match(controllerRb, /PluginStore/);
+  assert.match(controllerRb, /GamificationScoreEvent/);
+  assert.match(controllerRb, /invalid_private_metric/);
 
   const themeAbout = JSON.parse(
     readFileSync(resolve(REPO_ROOT, 'discourse/theme-component/about.json'), 'utf8')
@@ -309,6 +393,9 @@ test('discourse/plugin/ Ruby tier names, min_usd thresholds, regions, and Karma 
   assert.match(hudScss, /#001970/i);
   assert.match(hudGjs, /@glimmer\/component/);
   assert.match(hudGjs, /currentUser\?\.guildalf/);
+  assert.match(hudGjs, /sanitizeRegionGamesUrl/);
+  assert.match(hudGjs, /DEFAULT_REGION_GAMES_URL = "\/halls"/);
+  assert.match(hudGjs, /readRawHiddenPreference\(\) === null/);
   assert.match(hudGjs, /hideHud/);
   assert.match(hudGjs, /showHud/);
 });
@@ -363,9 +450,47 @@ test('worker/src/discourse-bridge.ts exports version and pure parser helpers', (
   } else {
     assert.fail('Expected parsedWelcome to award +2 points');
   }
+
+  const parsedKudos = parseDiscourseWebhookPayload({
+    eventName: 'user_badge_granted',
+    payload: {
+      user_badge: {
+        id: 601,
+        badge: { slug: 'peer-kudos', name: 'Peer Kudos' },
+        user: { username: 'receiver-co' },
+        granted_by: { username: 'giver-co' },
+      },
+    },
+  });
+  assert.equal(parsedKudos.ok, true);
+  if (parsedKudos.ok && parsedKudos.action === 'award') {
+    assert.equal(parsedKudos.event.eventType, 'peer_kudos');
+    assert.equal(parsedKudos.event.giverHandle, 'giver-co');
+    assert.equal(parsedKudos.event.handle, 'receiver-co');
+  } else {
+    assert.fail('Expected parsedKudos to preserve giverHandle');
+  }
 });
 
-test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, enforces D1 deduplication and welcome caps', async () => {
+test('handleDiscourseWebhook returns 503 when DISCOURSE_WEBHOOK_SECRET is missing or whitespace-only', async () => {
+  const payload = { topic: { id: 10 }, post: { username: 'solver-co' } };
+
+  const missingSecretRes = await handleDiscourseWebhook(
+    await signedDiscourseRequest('topic_solved', payload, { signatureOverride: 'sha256=' + '0'.repeat(64) }),
+    { ...BRIDGE_TEST_ENV, DISCOURSE_WEBHOOK_SECRET: undefined }
+  );
+  assert.equal(missingSecretRes.status, 503);
+  assert.equal(((await missingSecretRes.json()) as { error: string }).error, 'webhook_secret_not_configured');
+
+  const whitespaceSecretRes = await handleDiscourseWebhook(
+    await signedDiscourseRequest('topic_solved', payload, { signatureOverride: null }),
+    { ...BRIDGE_TEST_ENV, DISCOURSE_WEBHOOK_SECRET: '   \t\n  ' }
+  );
+  assert.equal(whitespaceSecretRes.status, 503);
+  assert.equal(((await whitespaceSecretRes.json()) as { error: string }).error, 'webhook_secret_not_configured');
+});
+
+test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks, enforces D1 deduplication and atomic welcome/kudos caps', async () => {
   const { sqlite, env } = createTestD1Env();
   try {
     // 1. Rejects non-POST and invalid/missing HMAC signatures.
@@ -391,7 +516,20 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
     );
     assert.equal(badSigRes.status, 401);
 
-    // 2. topic_solved awards +15 accepted_solution and deduplicates on discourse:topic_solved:<id>.
+    // 2. topic_solved awards +15 accepted_solution, blocks case-insensitive self-award, and deduplicates.
+    const selfSolvedMixedCase = await handleDiscourseWebhook(
+      await signedDiscourseRequest('topic_solved', {
+        topic: { id: 41, author_username: 'Asker-CO' },
+        post: { id: 900, username: 'asker-co' },
+      }),
+      env
+    );
+    assert.equal(selfSolvedMixedCase.status, 202);
+    const selfSolvedBody = (await selfSolvedMixedCase.json()) as { ok: boolean; skipped: boolean; reason: string };
+    assert.equal(selfSolvedBody.ok, true);
+    assert.equal(selfSolvedBody.skipped, true);
+    assert.equal(selfSolvedBody.reason, 'self_award_blocked');
+
     const solvedPayload = {
       topic: { id: 42, category_slug: 'photon-mountain', author_username: 'asker-co' },
       post: { id: 901, username: 'solver-co' },
@@ -425,7 +563,7 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
     assert.equal(solvedReplayBody.status, 'duplicate');
     assert.equal(solvedReplayBody.points, 0);
 
-    // 3. post_created awards +5 for first 5 welcomes/day, +2 on 6th..10th, and skips after 10/day.
+    // 3. post_created awards +5 for first 5 welcomes/day, +2 on 6th..10th, and enforces atomic 10/day cap.
     for (let i = 1; i <= 10; i++) {
       const welcomeRes = await handleDiscourseWebhook(
         await signedDiscourseRequest('post_created', {
@@ -450,7 +588,6 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
       assert.equal(welcomeBody.source_ref, `discourse:post_created:${1000 + i}`);
     }
 
-    // 11th welcome in a single day hits the daily cap (10/day) and skips cleanly.
     const eleventhWelcome = await handleDiscourseWebhook(
       await signedDiscourseRequest('post_created', {
         post: {
@@ -464,10 +601,10 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
       env
     );
     assert.equal(eleventhWelcome.status, 202);
-    assert.equal(
-      ((await eleventhWelcome.json()) as { reason: string }).reason,
-      'daily_welcome_cap_reached'
-    );
+    const eleventhBody = (await eleventhWelcome.json()) as { ok: boolean; skipped: boolean; reason: string };
+    assert.equal(eleventhBody.ok, true);
+    assert.equal(eleventhBody.skipped, true);
+    assert.equal(eleventhBody.reason, 'daily_welcome_cap_reached');
 
     // Replaying welcome #1 even after reaching daily cap still returns duplicate (0 points).
     const welcomeReplay = await handleDiscourseWebhook(
@@ -486,14 +623,32 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
     assert.equal(welcomeReplayBody.status, 'duplicate');
     assert.equal(welcomeReplayBody.points, 0);
 
-    // Self-welcome is blocked cleanly.
+    // Concurrent welcome burst for a fresh welcomer never exceeds 10 awards/day.
+    const burstWelcomes = await Promise.all(
+      Array.from({ length: 12 }, (_, idx) =>
+        signedDiscourseRequest('post_created', {
+          post: {
+            id: 3000 + idx,
+            post_number: 2,
+            category_slug: 'tavern',
+            username: 'burst-greeter',
+            topic_author_username: `burst-newcomer-${idx}`,
+          },
+        }).then((req) => handleDiscourseWebhook(req, env))
+      )
+    );
+    const burstStatuses = burstWelcomes.map((r) => r.status);
+    assert.equal(burstStatuses.filter((s) => s === 200).length, 10);
+    assert.equal(burstStatuses.filter((s) => s === 202).length, 2);
+
+    // Case-insensitive self-welcome is blocked cleanly.
     const selfWelcome = await handleDiscourseWebhook(
       await signedDiscourseRequest('post_created', {
         post: {
           id: 1099,
           post_number: 2,
           category_slug: 'tavern',
-          username: 'solo-founder',
+          username: 'Solo-Founder',
           topic_author_username: 'solo-founder',
         },
       }),
@@ -526,17 +681,45 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
     );
     assert.equal(oversizedRes.status, 413);
 
-    // 4. user_badge_granted maps guildalf-eligible badges and skips unmapped system badges.
-    const badgeRes = await handleDiscourseWebhook(
+    // 4. user_badge_granted maps guildalf-eligible badges, enforces atomic peer_kudos caps, and rejects unattributed kudos.
+    const anonymousKudos = await handleDiscourseWebhook(
       await signedDiscourseRequest('user_badge_granted', {
         user_badge: {
-          id: 77,
+          id: 76,
           badge: { slug: 'peer-kudos', name: 'Peer Kudos' },
           user: { username: 'helper-co' },
-          granted_by: { username: 'solver-co' },
         },
-        region_id: 'space-peak',
       }),
+      env
+    );
+    assert.equal(anonymousKudos.status, 202);
+    assert.equal(((await anonymousKudos.json()) as { reason: string }).reason, 'missing_giver_handle');
+
+    const selfKudosMixedCase = await handleDiscourseWebhook(
+      await signedDiscourseRequest('user_badge_granted', {
+        user_badge: {
+          id: 760,
+          badge: { slug: 'peer-kudos', name: 'Peer Kudos' },
+          user: { username: 'Helper-Co' },
+          granted_by: { username: 'helper-co' },
+        },
+      }),
+      env
+    );
+    assert.equal(selfKudosMixedCase.status, 202);
+    assert.equal(((await selfKudosMixedCase.json()) as { reason: string }).reason, 'self_award_blocked');
+
+    const badgePayload = {
+      user_badge: {
+        id: 77,
+        badge: { slug: 'peer-kudos', name: 'Peer Kudos' },
+        user: { username: 'helper-co' },
+        granted_by: { username: 'solver-co' },
+      },
+      region_id: 'space-peak',
+    };
+    const badgeRes = await handleDiscourseWebhook(
+      await signedDiscourseRequest('user_badge_granted', badgePayload),
       env
     );
     assert.equal(badgeRes.status, 200);
@@ -552,6 +735,54 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks across events, 
     assert.equal(badgeBody.points, 10);
     assert.equal(badgeBody.source_ref, 'discourse:user_badge_granted:77');
     assert.equal(badgeBody.region_id, 'space-peak');
+
+    // Replay of the exact same kudos badge returns duplicate (0 points), not a cap error.
+    const badgeReplay = await handleDiscourseWebhook(
+      await signedDiscourseRequest('user_badge_granted', badgePayload),
+      env
+    );
+    assert.equal(badgeReplay.status, 200);
+    assert.equal(((await badgeReplay.json()) as { status: string }).status, 'duplicate');
+
+    // Same pair within 7 days (new badge id) hits weekly_pair_cap_reached (1/week/pair).
+    const pairCapRes = await handleDiscourseWebhook(
+      await signedDiscourseRequest('user_badge_granted', {
+        user_badge: {
+          id: 770,
+          badge: { slug: 'peer-kudos', name: 'Peer Kudos' },
+          user: { username: 'helper-co' },
+          granted_by: { username: 'Solver-CO' },
+        },
+      }),
+      env
+    );
+    assert.equal(pairCapRes.status, 202);
+    const pairCapBody = (await pairCapRes.json()) as { ok: boolean; skipped: boolean; reason: string };
+    assert.equal(pairCapBody.ok, true);
+    assert.equal(pairCapBody.skipped, true);
+    assert.equal(pairCapBody.reason, 'weekly_pair_cap_reached');
+
+    // Concurrent peer_kudos burst from a fresh giver to 5 receivers awards at most 3/day.
+    const kudosBurst = await Promise.all(
+      Array.from({ length: 5 }, (_, idx) =>
+        signedDiscourseRequest('user_badge_granted', {
+          user_badge: {
+            id: 4000 + idx,
+            badge: { slug: 'peer-kudos', name: 'Peer Kudos' },
+            user: { username: `kudos-rx-${idx}` },
+            granted_by: { username: 'kudos-burst-giver' },
+          },
+        }).then((req) => handleDiscourseWebhook(req, env))
+      )
+    );
+    assert.equal(kudosBurst.filter((r) => r.status === 200).length, 3);
+    const skippedKudosBodies = await Promise.all(
+      kudosBurst.filter((r) => r.status === 202).map((r) => r.json() as Promise<{ reason: string }>)
+    );
+    assert.equal(skippedKudosBodies.length, 2);
+    for (const skipped of skippedKudosBodies) {
+      assert.equal(skipped.reason, 'daily_giver_cap_reached');
+    }
 
     const unmappedBadge = await handleDiscourseWebhook(
       await signedDiscourseRequest('user_badge_granted', {
