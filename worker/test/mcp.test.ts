@@ -17,9 +17,17 @@ const EXPECTED_ANNOTATIONS = {
 };
 
 test('every MCP tool declares read-only, non-destructive, idempotent, closed-world annotations', () => {
-  assert.equal(MCP_TOOLS.length, 4);
+  assert.equal(MCP_TOOLS.length, 7);
   const names = MCP_TOOLS.map((tool) => tool.name);
-  assert.deepEqual(names, ['list_halls', 'list_topics', 'get_founder_tiers', 'get_sparks_leaderboard']);
+  assert.deepEqual(names, [
+    'list_halls',
+    'list_topics',
+    'get_founder_tiers',
+    'get_sparks_leaderboard',
+    'list_trophies',
+    'list_adventures',
+    'get_segmented_leaderboard',
+  ]);
 
   for (const tool of MCP_TOOLS) {
     assert.deepEqual(tool.annotations, EXPECTED_ANNOTATIONS, `Unexpected annotations for ${tool.name}`);
@@ -46,9 +54,82 @@ test('POST /mcp tools/list includes annotations on every returned tool', async (
   };
   assert.equal(payload.jsonrpc, '2.0');
   assert.equal(payload.id, 'mcp-tools-1');
-  assert.equal(payload.result.tools.length, 4);
+  assert.equal(payload.result.tools.length, 7);
   for (const tool of payload.result.tools) {
     assert.deepEqual(tool.annotations, EXPECTED_ANNOTATIONS);
+  }
+});
+
+test('POST /mcp validates arguments strictly on list_trophies, list_adventures, and get_segmented_leaderboard', async () => {
+  const env = { SITE_URL: 'https://community.coloradostartups.org' };
+
+  const trophiesRes = await handleMcpPost(
+    new Request('https://community.coloradostartups.org/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 't1',
+        method: 'tools/call',
+        params: { name: 'list_trophies', arguments: {} },
+      }),
+    }),
+    env
+  );
+  assert.equal(trophiesRes.status, 200);
+  const trophiesPayload = (await trophiesRes.json()) as {
+    result: { content: Array<{ text: string }> };
+  };
+  const trophiesData = JSON.parse(trophiesPayload.result.content[0].text) as {
+    catalog: Array<{ slug: string }>;
+    privacy: { public_financial_figures: boolean };
+  };
+  assert.equal(trophiesData.catalog.length, 8);
+  assert.equal(trophiesData.privacy.public_financial_figures, false);
+
+  const adventuresRes = await handleMcpPost(
+    new Request('https://community.coloradostartups.org/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'a1',
+        method: 'tools/call',
+        params: { name: 'list_adventures', arguments: { kind: 'raid' } },
+      }),
+    }),
+    env
+  );
+  const adventuresPayload = (await adventuresRes.json()) as {
+    result: { content: Array<{ text: string }> };
+  };
+  const adventuresData = JSON.parse(adventuresPayload.result.content[0].text) as {
+    adventures: Array<{ slug: string; kind: string }>;
+  };
+  assert.equal(adventuresData.adventures.length, 1);
+  assert.equal(adventuresData.adventures[0].slug, 'monthly-summit-raid');
+
+  const invalidCalls = [
+    { name: 'list_trophies', arguments: { unexpected: 1 } },
+    { name: 'list_trophies', arguments: { handle: 'bad handle!' } },
+    { name: 'list_adventures', arguments: { kind: 'invalid_kind' } },
+    { name: 'list_adventures', arguments: { include_open_quests: 'yes' } },
+    { name: 'get_segmented_leaderboard', arguments: { segment: 'region:invalid-place' } },
+    { name: 'get_segmented_leaderboard', arguments: { window_days: 30.5 } },
+    { name: 'get_segmented_leaderboard', arguments: { limit: 500 } },
+  ];
+
+  for (const params of invalidCalls) {
+    const res = await handleMcpPost(
+      new Request('https://community.coloradostartups.org/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'bad', method: 'tools/call', params }),
+      }),
+      env
+    );
+    const body = (await res.json()) as { error?: { code: number } };
+    assert.equal(body.error?.code, -32602, `Expected -32602 for ${JSON.stringify(params)}`);
   }
 });
 

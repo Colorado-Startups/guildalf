@@ -188,7 +188,7 @@ test('POST /mcp handles initialize, tools/list, and tools/call JSON-RPC methods'
     TEST_ENV
   );
   const listBody = await readJson<{ result: { tools: unknown[] } }>(listRes);
-  assert.equal(listBody.result.tools.length, 4);
+  assert.equal(listBody.result.tools.length, 7);
 
   const callRes = await handleRequest(
     new Request('https://community.coloradostartups.org/mcp', {

@@ -13,6 +13,16 @@ import {
   readBoundedText,
 } from './domain.ts';
 import { listHalls, listSparksLeaderboard, listTopics, type WorkerEnv } from './db.ts';
+import {
+  ADVENTURE_KINDS,
+  TROPHY_CATALOG,
+  getMemberTrophies,
+  listAdventures,
+  listBounties,
+  listSegmentedLeaderboard,
+  parseLeaderboardSegment,
+  type AdventureKind,
+} from './gamification.ts';
 
 const READ_ONLY_TOOL_ANNOTATIONS = {
   readOnlyHint: true,
@@ -76,6 +86,72 @@ export const MCP_TOOLS = [
       properties: {
         window_days: { type: 'integer', minimum: 7, maximum: 90, description: 'Rolling window in days (default 30).' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max members to return (default 25).' },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+  },
+  {
+    name: 'list_trophies',
+    description: 'List the 8 canonical Guildalf trophies with Renown values and optional member trophy and streak status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        handle: {
+          type: 'string',
+          description: 'Optional member handle to inspect earned trophies, total Renown, and streak status.',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+  },
+  {
+    name: 'list_adventures',
+    description: 'List Summit Raids, Weekly Bounties, onboarding quests, and regional rallies with progress and bounty Sparks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['onboarding', 'bounty', 'raid', 'cup', 'rally'],
+          description: 'Optional adventure kind filter.',
+        },
+        handle: {
+          type: 'string',
+          description: 'Optional member handle to attach personal adventure progress.',
+        },
+        include_open_quests: {
+          type: 'boolean',
+          description: 'Include unclaimed Quest Board topics alongside adventures (default false).',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+  },
+  {
+    name: 'get_segmented_leaderboard',
+    description: 'Return segmented Sparks Karma and Renown standings (overall, newcomers, mentors, builders, or region:<id>) with AI disclosure and zero dollar metrics.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        segment: {
+          type: 'string',
+          description: 'Segment: overall, newcomers, mentors, builders, or region:<region_id>.',
+        },
+        window_days: {
+          type: 'integer',
+          minimum: 7,
+          maximum: 90,
+          description: 'Rolling window in days (default 30).',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description: 'Max members to return (default 25).',
+        },
       },
       additionalProperties: false,
     },
@@ -145,6 +221,21 @@ function rpcError(id: unknown, code: number, message: string, httpStatus = 200):
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+const HANDLE_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/;
+
+function hasOnlyAllowedKeys(obj: Record<string, unknown>, allowed: readonly string[]): boolean {
+  const allowedSet = new Set(allowed);
+  return Object.keys(obj).every((key) => allowedSet.has(key));
+}
+
+function validateOptionalHandle(raw: unknown): { ok: true; handle?: string } | { ok: false } {
+  if (raw === undefined) return { ok: true };
+  if (typeof raw !== 'string') return { ok: false };
+  const trimmed = raw.trim();
+  if (!HANDLE_RE.test(trimmed)) return { ok: false };
+  return { ok: true, handle: trimmed };
 }
 
 export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<Response> {
@@ -236,6 +327,127 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
           {
             type: 'text',
             text: JSON.stringify({ windowDays, leaderboard, weights: KARMA_WEIGHTS, antiGaming: ANTI_GAMING }),
+          },
+        ],
+      });
+    }
+
+    if (toolName === 'list_trophies') {
+      if (!hasOnlyAllowedKeys(args, ['handle'])) {
+        return rpcError(id, -32602, 'Unexpected arguments for list_trophies');
+      }
+      const handleCheck = validateOptionalHandle(args.handle);
+      if (!handleCheck.ok) {
+        return rpcError(id, -32602, 'Invalid member handle');
+      }
+      const member = handleCheck.handle ? await getMemberTrophies(env, handleCheck.handle) : null;
+      return rpcOk(id, {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              catalog: TROPHY_CATALOG,
+              handle: handleCheck.handle ?? null,
+              found: handleCheck.handle ? Boolean(member) : null,
+              member,
+              privacy: { public_financial_figures: false },
+            }),
+          },
+        ],
+      });
+    }
+
+    if (toolName === 'list_adventures') {
+      if (!hasOnlyAllowedKeys(args, ['kind', 'handle', 'include_open_quests'])) {
+        return rpcError(id, -32602, 'Unexpected arguments for list_adventures');
+      }
+      let kind: AdventureKind | undefined;
+      if (args.kind !== undefined) {
+        if (typeof args.kind !== 'string' || !ADVENTURE_KINDS.includes(args.kind as AdventureKind)) {
+          return rpcError(id, -32602, 'Invalid adventure kind filter');
+        }
+        kind = args.kind as AdventureKind;
+      }
+      const handleCheck = validateOptionalHandle(args.handle);
+      if (!handleCheck.ok) {
+        return rpcError(id, -32602, 'Invalid member handle');
+      }
+      if (args.include_open_quests !== undefined && typeof args.include_open_quests !== 'boolean') {
+        return rpcError(id, -32602, 'Invalid include_open_quests flag');
+      }
+      const includeOpenQuests = args.include_open_quests === true;
+      const adventures = await listAdventures(env, handleCheck.handle, kind);
+      const openQuests = includeOpenQuests
+        ? (await listBounties(env, handleCheck.handle)).openQuests
+        : undefined;
+      return rpcOk(id, {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              adventures,
+              ...(openQuests !== undefined ? { openQuests } : {}),
+              privacy: { public_financial_figures: false },
+            }),
+          },
+        ],
+      });
+    }
+
+    if (toolName === 'get_segmented_leaderboard') {
+      if (!hasOnlyAllowedKeys(args, ['segment', 'window_days', 'limit'])) {
+        return rpcError(id, -32602, 'Unexpected arguments for get_segmented_leaderboard');
+      }
+      if (args.segment !== undefined && typeof args.segment !== 'string') {
+        return rpcError(id, -32602, 'Invalid leaderboard segment');
+      }
+      const parsedSegment = parseLeaderboardSegment(
+        typeof args.segment === 'string' ? args.segment : 'overall'
+      );
+      if (!parsedSegment.ok) {
+        return rpcError(id, -32602, 'Invalid leaderboard segment');
+      }
+      let windowDays = 30;
+      if (args.window_days !== undefined) {
+        if (
+          typeof args.window_days !== 'number' ||
+          !Number.isInteger(args.window_days) ||
+          args.window_days < 7 ||
+          args.window_days > 90
+        ) {
+          return rpcError(id, -32602, 'Invalid window_days');
+        }
+        windowDays = args.window_days;
+      }
+      let limit = 25;
+      if (args.limit !== undefined) {
+        if (
+          typeof args.limit !== 'number' ||
+          !Number.isInteger(args.limit) ||
+          args.limit < 1 ||
+          args.limit > 100
+        ) {
+          return rpcError(id, -32602, 'Invalid limit');
+        }
+        limit = args.limit;
+      }
+      const leaderboard = await listSegmentedLeaderboard(env, {
+        segment: parsedSegment.segment,
+        windowDays,
+        limit,
+      });
+      return rpcOk(id, {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              segment: parsedSegment.segment,
+              windowDays,
+              limit,
+              leaderboard,
+              weights: KARMA_WEIGHTS,
+              privacy: { public_financial_figures: false },
+            }),
           },
         ],
       });
