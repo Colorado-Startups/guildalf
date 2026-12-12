@@ -5,7 +5,7 @@ Thank you for contributing to `Colorado-Startups/guildalf`. Every pull request f
 ```mermaid
 flowchart LR
   Issue["Issue or Proposal"] --> Branch["Feature Branch"]
-  Branch --> Test["node --test worker/test/*.test.mjs"]
+  Branch --> Test["typecheck + node --experimental-strip-types --test"]
   Test --> Sign["git commit -s (DCO)"]
   Sign --> PR["Pull Request (disclose AI assistance)"]
   PR --> CI["GitHub Actions CI"]
@@ -25,7 +25,8 @@ flowchart LR
 ## Local Verification
 
 ```bash
-node --test worker/test/*.test.mjs
+npm --prefix worker run typecheck
+node --experimental-strip-types --test worker/test/*.test.ts scripts/*.test.ts
 ```
 
 ## Security Reports

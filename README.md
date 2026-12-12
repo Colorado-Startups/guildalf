@@ -23,10 +23,13 @@ flowchart LR
 | Layer | Component | What It Ships | License |
 | --- | --- | --- | --- |
 | Declarative config | [`blueprints/guildalf.yaml`](blueprints/guildalf.yaml) | Exact Decision 131 `L0`-`L5` tiers (`Trailhead` to `14er`), 6 Colorado regions, 30-day Sparks weights, anti-gaming caps | Apache-2.0 |
-| Database schema | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables for halls, topics, replies, spark events, kudos logs, and server-only `private_metric_usd` | Apache-2.0 |
+| Database schema & FTS5 | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables for halls, topics, replies, spark events, kudos logs, sessions, trophies, adventures, streak ledger, FTS5 search, and server-only `private_metric_usd` | Apache-2.0 |
 | Domain & Karma engine | [`worker/src/domain.ts`](worker/src/domain.ts) | Dual-track progression (`Revenue-Led` / `Capital-Led`), private-dollar redaction, anti-gaming kudos & welcome caps, HMAC verification | Apache-2.0 |
-| Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | Streamable HTTP `/mcp` discovery and JSON-RPC 2.0 tools (`list_halls`, `list_topics`, `get_founder_tiers`, `get_sparks_leaderboard`) | Apache-2.0 |
-| Brand Navy SSR UI | [`worker/src/html.ts`](worker/src/html.ts) | Character HUD strip (`L0`-`L5`, Track crest, 30d Sparks, hide toggle), 6 Region Halls, Leaderboard, tight CSP allowing only Cloudflare Web Analytics | Apache-2.0 |
+| Auth & CRUD guardrails | [`worker/src/auth.ts`](worker/src/auth.ts) | GitHub OAuth, HMAC-SHA256 session cookies, explicit Demo Mode, and Origin/Referer CSRF verification | Apache-2.0 |
+| Trophies, Streaks & Raids | [`worker/src/gamification.ts`](worker/src/gamification.ts) | 8 canonical Trophies, permanent Renown, 1.5x Stage-Down Mentor boost, Streak Forger (1 Grace Shield / 30d), Summit Raids, Bounties, Segmented Leaderboards | Apache-2.0 |
+| Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | Streamable HTTP `/mcp` discovery and 7 read-only JSON-RPC 2.0 tools with RFC 9728 protected-resource metadata | Apache-2.0 |
+| Brand Navy Web App UI | [`worker/src/html.ts`](worker/src/html.ts) | Interactive SSR views + external [`static-app.ts`](worker/src/static-app.ts) (`/app.js`), [`keeper-asset.ts`](worker/src/keeper-asset.ts) portrait & favicons, Character HUD, Trophies, Quests, FTS5 Search, and strict `script-src 'self'` CSP | Apache-2.0 |
+| Optional Discourse bridge | [`worker/src/discourse-bridge.ts`](worker/src/discourse-bridge.ts) | HMAC-SHA256 Discourse Adventure webhook Karma sync for the optional [`discourse/`](discourse/LICENSE-SCOPE.md) plugin | Apache-2.0 / GPL-2.0 (`discourse/`) |
 | Edge router & webhooks | [`worker/src/index.ts`](worker/src/index.ts) | HTML routes, JSON APIs, GitHub merged-PR webhook (`+25` Sparks), and Events check-in webhook (`+20` Sparks) | Apache-2.0 |
 
 ## Founder Tiers and Privacy
@@ -57,8 +60,9 @@ Founders advance on `max(Annual Customer Revenue, Total Capital Raised)` across 
 Requirements: Node.js 24 or later and Wrangler CLI.
 
 ```bash
-# 1. Run unit tests
-node --test worker/test/*.test.mjs
+# 1. Typecheck and run unit tests
+npm --prefix worker run typecheck
+node --experimental-strip-types --test worker/test/*.test.ts scripts/*.test.ts
 
 # 2. Apply local D1 migrations and run locally
 cd worker
