@@ -18,7 +18,7 @@ VALUES
   ('fusion-canyon', 'Fusion Canyon', 'region', NULL, 'fusion-canyon', 'Fort Collins, Loveland, Windsor, and Greeley clean-energy, hardware, and deep-tech builders.', 22),
   ('genome-basin', 'Genome Basin', 'region', NULL, 'genome-basin', 'Aurora, Glendale, and Cherry Hills Village biotech, health, and life sciences founders.', 23),
   ('aero-plateau', 'Aero Plateau', 'region', NULL, 'aero-plateau', 'Centennial, Lone Tree, and Greenwood Village aviation and autonomous systems hub.', 24),
-  ('therma-mesa', 'Therma Mesa', 'region', NULL, 'therma-mesa', 'Durango, Bayfield, and Ignacio geothermal, rural tech, and Southern Colorado builders.', 25),
+  ('therma-mesa', 'Therma Mesa', 'region', NULL, 'therma-mesa', 'Durango, Bayfield, and Ignacio geothermal, rural tech, and Southwest Colorado builders.', 25),
   ('quest-board', 'Quest Board and Build Logs', 'guild', NULL, NULL, 'Share weekly product demos, ask technical questions, and earn Sparks for accepted solutions.', 30),
   ('tavern', 'Guild Tavern and Introductions', 'guild', NULL, NULL, 'Introduce what you are building in Colorado and connect with founders in your stage and region.', 31);
 
