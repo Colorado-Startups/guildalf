@@ -15,10 +15,10 @@ VALUES
   ('l5-14er', 'L5 14er ($100M+ / Exit)', 'level', 'L5', NULL, 'Peer room for breakout operators, mentors, and Colorado ecosystem stewards.', 15),
   ('photon-mountain', 'Photon Mountain', 'region', NULL, 'photon-mountain', 'Boulder, Golden, Arvada, and Denver quantum, photonics, and software founders.', 20),
   ('space-peak', 'Space Peak', 'region', NULL, 'space-peak', 'Colorado Springs and Fountain aerospace, defense, and orbital systems builders.', 21),
-  ('fusion-canyon', 'Fusion Canyon', 'region', NULL, 'fusion-canyon', 'Fort Collins, Loveland, and Windsor clean-energy, hardware, and deep-tech builders.', 22),
+  ('fusion-canyon', 'Fusion Canyon', 'region', NULL, 'fusion-canyon', 'Fort Collins, Loveland, Windsor, and Greeley clean-energy, hardware, and deep-tech builders.', 22),
   ('genome-basin', 'Genome Basin', 'region', NULL, 'genome-basin', 'Aurora, Glendale, and Cherry Hills Village biotech, health, and life sciences founders.', 23),
-  ('aero-plateau', 'Aero Plateau', 'region', NULL, 'aero-plateau', 'Centennial, Lone Tree, Greenwood Village, and Watkins aviation and autonomous systems hub.', 24),
-  ('therma-mesa', 'Therma Mesa', 'region', NULL, 'therma-mesa', 'Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 25),
+  ('aero-plateau', 'Aero Plateau', 'region', NULL, 'aero-plateau', 'Centennial, Lone Tree, and Greenwood Village aviation and autonomous systems hub.', 24),
+  ('therma-mesa', 'Therma Mesa', 'region', NULL, 'therma-mesa', 'Durango, Bayfield, and Ignacio geothermal, rural tech, and Southern Colorado builders.', 25),
   ('quest-board', 'Quest Board and Build Logs', 'guild', NULL, NULL, 'Share weekly product demos, ask technical questions, and earn Sparks for accepted solutions.', 30),
   ('tavern', 'Guild Tavern and Introductions', 'guild', NULL, NULL, 'Introduce what you are building in Colorado and connect with founders in your stage and region.', 31);
 

@@ -124,7 +124,7 @@ export const REGION_SPECS: readonly RegionSpec[] = [
   {
     id: 'fusion-canyon',
     name: 'Fusion Canyon',
-    cities: ['Fort Collins', 'Loveland', 'Windsor'],
+    cities: ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
     summary: 'Clean-energy, hardware, and deep-tech hubs across Northern Colorado.',
   },
   {
@@ -136,13 +136,13 @@ export const REGION_SPECS: readonly RegionSpec[] = [
   {
     id: 'aero-plateau',
     name: 'Aero Plateau',
-    cities: ['Centennial', 'Lone Tree', 'Greenwood Village', 'Watkins'],
+    cities: ['Centennial', 'Lone Tree', 'Greenwood Village'],
     summary: 'Aviation, autonomous flight, and South Metro enterprise corridor.',
   },
   {
     id: 'therma-mesa',
     name: 'Therma Mesa',
-    cities: ['Durango', 'Pagosa Springs'],
+    cities: ['Durango', 'Bayfield', 'Ignacio'],
     summary: 'Geothermal, clean tech, and Southwest Colorado founders.',
   },
 ] as const;
