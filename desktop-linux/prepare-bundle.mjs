@@ -10,6 +10,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SRC_DIR = join(HERE, 'src');
 export const DEFAULT_DIST_DIR = join(HERE, 'dist');
+const CHARACTER_KIT_REGISTRY_DIR = resolve(
+  HERE,
+  '..',
+  'worker',
+  'node_modules',
+  '@colorado-startups',
+  'character-kit',
+  'registry'
+);
 
 const FORBIDDEN_PATTERNS = [
   { name: 'em dash', re: /\u2014/ },
@@ -22,10 +31,33 @@ const FORBIDDEN_PATTERNS = [
 
 export function compileTsToJs(tsSource) {
   const stripped = stripTypeScriptTypes(tsSource, { mode: 'strip' });
-  return stripped.replace(
-    /((?:import|export)\s+[^'";]*?\s+from\s+['"])(\.[^'"]+)\.ts(['"])/g,
-    '$1$2.js$3'
-  );
+  return stripped
+    .replace(
+      /((?:import|export)\s+[^'";]*?\s+from\s+['"])(\.[^'"]+)\.ts(['"])/g,
+      '$1$2.js$3'
+    )
+    .replace(
+      /((?:import|export)\s+[^'";]*?\s+from\s+['"])@colorado-startups\/character-kit\/registry(['"])/g,
+      '$1./character-kit-registry.js$2'
+    );
+}
+
+export function buildBrowserRegistryModule() {
+  const indexMjsPath = join(CHARACTER_KIT_REGISTRY_DIR, 'index.mjs');
+  const jsonPath = join(CHARACTER_KIT_REGISTRY_DIR, 'ai-clients.json');
+  if (!existsSync(indexMjsPath) || !existsSync(jsonPath)) {
+    throw new Error(
+      `Missing @colorado-startups/character-kit registry at ${CHARACTER_KIT_REGISTRY_DIR}. Run npm ci --prefix worker first.`
+    );
+  }
+  const jsonText = readFileSync(jsonPath, 'utf8').trim();
+  const mjsText = readFileSync(indexMjsPath, 'utf8');
+  const importRe =
+    /^import\s+registryData\s+from\s+['"]\.\/ai-clients\.json['"]\s+with\s+\{\s*type:\s*['"]json['"]\s*\};/m;
+  if (!importRe.test(mjsText)) {
+    throw new Error('Unexpected registry/index.mjs header format; cannot inline ai-clients.json for browser bundle.');
+  }
+  return mjsText.replace(importRe, `const registryData = ${jsonText};`);
 }
 
 export function auditDistHygiene(distDir) {
@@ -33,7 +65,7 @@ export function auditDistHygiene(distDir) {
   const entries = readdirSync(distDir, { withFileTypes: true });
   const files = entries.filter((e) => e.isFile()).map((e) => e.name);
 
-  for (const required of ['index.html', 'approve.html', 'styles.css', 'app.js', 'approve.js', 'quests.js', 'mcp-zip.js']) {
+  for (const required of ['index.html', 'approve.html', 'styles.css', 'app.js', 'approve.js', 'quests.js', 'mcp-zip.js', 'character-kit-registry.js']) {
     if (!files.includes(required)) {
       errors.push(`Missing built bundle artifact: ${required}`);
     }
@@ -103,6 +135,9 @@ export function prepareBundle(options = {}) {
       emitted.push(entry.name);
     }
   }
+
+  writeFileSync(join(distDir, 'character-kit-registry.js'), buildBrowserRegistryModule(), 'utf8');
+  emitted.push('character-kit-registry.js');
 
   const errors = auditDistHygiene(distDir);
   if (errors.length > 0) {

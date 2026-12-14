@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Guildalf Desktop: 5-Quest 800 XP setup state machine (browser + Node safe, zero dependencies).
+// Guildalf Desktop: 5-Quest 800 XP setup state machine (browser + Node safe).
+
+import { AI_CLIENTS, isAllowedAiClient } from './character-kit-registry.js';
 
                                                        
                                                        
@@ -7,21 +9,35 @@
                                                                
                                                                                                  
 
-export const ALLOWED_SURFACES = [
-  'openai',
-  'claude',
-  'm365-copilot',
-  'antigravity',
-  'devin',
-  'opencode',
-  'grok-build',
-  'lmstudio',
-  'anythingllm',
-  'goose',
-  'zed',
-  'copilot',
+const EXCLUDED_KIT_CLIENTS = new Set(['ollama', 'cursor', 'windsurf']);
+
+function toSurfaceIds(client                             )           {
+  if (client.configFormat === 'toml' && client.aliases.length === 1) {
+    return [client.aliases[0]];
+  }
+  if (client.remoteConfigKind === 'vscodeServers') {
+    return ['copilot'];
+  }
+  if (client.id === 'lmstudio') {
+    return [client.id, ...client.aliases];
+  }
+  return [client.id];
+}
+
+const derivedKitSurfaces = AI_CLIENTS.filter(
+  (client) => isAllowedAiClient(client.id) && !EXCLUDED_KIT_CLIENTS.has(client.id)
+);
+const leadSurface = derivedKitSurfaces.find(
+  (client) => client.configFormat === 'toml' && client.aliases.length === 2
+);
+const orderedKitSurfaces = leadSurface
+  ? [leadSurface, ...derivedKitSurfaces.filter((client) => client !== leadSurface)]
+  : derivedKitSurfaces;
+
+export const ALLOWED_SURFACES                    = Object.freeze([
+  ...orderedKitSurfaces.flatMap(toSurfaceIds),
   'mcp-registry',
-]         ;
+]);
 
                                                           
 

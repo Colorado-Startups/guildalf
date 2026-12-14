@@ -2,6 +2,35 @@
 // Standalone browser enhancement bundle served from GET /app.js under strict CSP (script-src 'self').
 // Uses strict DOM element builders and textContent only (zero innerHTML, zero eval, zero inline handlers).
 
+import { getClient, renderClientRecipe } from '@colorado-startups/character-kit/registry';
+import { ALLOWED_AI_CLIENTS } from './domain.ts';
+
+const MCP_URL_PLACEHOLDER = 'https://mcp-url-placeholder.invalid/mcp';
+
+function resolveKitClientForGuildalfId(clientId: string) {
+  if (clientId === 'copilot_cli') {
+    return getClient('github-copilot');
+  }
+  const dashed = clientId.replaceAll('_', '-');
+  const compact = clientId.replaceAll('_', '');
+  const firstPart = clientId.split('_')[0];
+  return getClient(clientId) || getClient(dashed) || getClient(compact) || getClient(firstPart);
+}
+
+const MCP_SNIPPET_TEMPLATES: Record<string, string> = Object.fromEntries(
+  ALLOWED_AI_CLIENTS.map((clientId) => {
+    const kitClient = resolveKitClientForGuildalfId(clientId);
+    const snippet = kitClient
+      ? renderClientRecipe(kitClient, {
+          slug: 'guildalf',
+          name: 'Guildalf',
+          mcpUrl: MCP_URL_PLACEHOLDER,
+        }).remoteConfig
+      : JSON.stringify({ mcpServers: { guildalf: { url: MCP_URL_PLACEHOLDER } } }, null, 2);
+    return [clientId, snippet];
+  })
+);
+
 export const APP_JS = `'use strict';
 (function () {
   function readMeta(name) {
@@ -897,32 +926,12 @@ export const APP_JS = `'use strict';
     });
   }
 
+  var MCP_URL_PLACEHOLDER = ${JSON.stringify(MCP_URL_PLACEHOLDER)};
+  var MCP_SNIPPET_TEMPLATES = ${JSON.stringify(MCP_SNIPPET_TEMPLATES)};
+
   function buildMcpSnippet(clientId, mcpUrl) {
-    if (clientId === 'chatgpt_codex') {
-      return '[mcp_servers.guildalf]\\nurl = "' + mcpUrl + '"\\n\\n# ChatGPT / Codex CLI (.codex/config.toml)';
-    }
-    if (clientId === 'claude') {
-      return JSON.stringify({ mcpServers: { guildalf: { type: 'http', url: mcpUrl } } }, null, 2);
-    }
-    if (clientId === 'antigravity') {
-      return JSON.stringify({ mcpServers: { guildalf: { serverUrl: mcpUrl } } }, null, 2);
-    }
-    if (clientId === 'opencode') {
-      return JSON.stringify({ mcp: { servers: { guildalf: { type: 'remote', url: mcpUrl } } } }, null, 2);
-    }
-    if (clientId === 'zed') {
-      return '[context_servers.guildalf]\\nurl = "' + mcpUrl + '"';
-    }
-    if (clientId === 'goose') {
-      return 'extensions:\\n  guildalf:\\n    type: streamable_http\\n    uri: "' + mcpUrl + '"';
-    }
-    if (clientId === 'anythingllm') {
-      return JSON.stringify({ mcpServers: { guildalf: { type: 'streamable', url: mcpUrl } } }, null, 2);
-    }
-    if (clientId === 'devin' || clientId === 'copilot_cli' || clientId === 'm365_copilot') {
-      return JSON.stringify({ mcpServers: { guildalf: { transport: 'http', url: mcpUrl } } }, null, 2);
-    }
-    return JSON.stringify({ mcpServers: { guildalf: { url: mcpUrl } } }, null, 2);
+    var tpl = MCP_SNIPPET_TEMPLATES[clientId] || MCP_SNIPPET_TEMPLATES[${JSON.stringify(ALLOWED_AI_CLIENTS[0])}] || '';
+    return tpl.split(MCP_URL_PLACEHOLDER).join(mcpUrl);
   }
 
   function bindMcpHelper() {
@@ -938,7 +947,7 @@ export const APP_JS = `'use strict';
     helper.addEventListener('click', function (e) {
       var btn = e.target.closest('button[data-js-mcp-client]');
       if (!btn) return;
-      var clientId = btn.getAttribute('data-js-mcp-client') || 'chatgpt_codex';
+      var clientId = btn.getAttribute('data-js-mcp-client') || ${JSON.stringify(ALLOWED_AI_CLIENTS[0])};
       helper.querySelectorAll('button[data-js-mcp-client]').forEach(function (b) {
         b.setAttribute('aria-current', b === btn ? 'true' : 'false');
       });

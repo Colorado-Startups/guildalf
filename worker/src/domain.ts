@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Core Guildalf domain model, Decision 131 tiers, privacy filters, Sparks Karma rules, and HMAC helpers.
 
+import { AI_CLIENTS, isAllowedAiClient } from '@colorado-startups/character-kit/registry';
+
 export type TierCode = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5';
 export type FounderTrack = 'exploring' | 'revenue_led' | 'capital_led';
 export type KarmaEventType =
@@ -169,22 +171,37 @@ export const ANTI_GAMING = {
   selfAwardBlocked: true,
 } as const;
 
-// Verified non-PRC AI desktop and CLI MCP surfaces (OpenAI/ChatGPT Codex and Grok Build permitted; PRC-hosted clients excluded).
-export const ALLOWED_AI_CLIENTS = [
-  'chatgpt_codex',
-  'claude',
-  'm365_copilot',
-  'antigravity',
-  'devin',
-  'opencode',
-  'grok_build',
-  'lm_studio',
-  'anythingllm',
-  'goose',
-  'zed',
-  'copilot_cli',
+// Verified non-PRC AI desktop and CLI MCP surfaces derived from @colorado-startups/character-kit/registry.
+const EXCLUDED_KIT_CLIENTS = new Set(['ollama', 'cursor', 'windsurf']);
+
+function toGuildalfClientSlugs(client: (typeof AI_CLIENTS)[number]): string[] {
+  if (client.configFormat === 'toml' && client.aliases.length > 0) {
+    return [client.aliases.join('_').replaceAll('-', '_')];
+  }
+  if (client.remoteConfigKind === 'vscodeServers') {
+    return ['copilot_cli'];
+  }
+  if (client.id === 'lmstudio') {
+    const primary = client.name.split(' / ')[0].toLowerCase().replace(' ', '_');
+    return [primary, ...client.aliases];
+  }
+  return [client.id.replaceAll('-', '_')];
+}
+
+const derivedKitClients = AI_CLIENTS.filter(
+  (client) => isAllowedAiClient(client.id) && !EXCLUDED_KIT_CLIENTS.has(client.id)
+);
+const leadKitClient = derivedKitClients.find(
+  (client) => client.configFormat === 'toml' && client.aliases.length === 2
+);
+const orderedKitClients = leadKitClient
+  ? [leadKitClient, ...derivedKitClients.filter((client) => client !== leadKitClient)]
+  : derivedKitClients;
+
+export const ALLOWED_AI_CLIENTS: readonly string[] = Object.freeze([
+  ...orderedKitClients.flatMap(toGuildalfClientSlugs),
   'enterprise_oauth',
-] as const;
+]);
 
 export const MAX_REQUEST_BODY_BYTES = 256 * 1024;
 
