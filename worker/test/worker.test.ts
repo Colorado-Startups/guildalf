@@ -20,6 +20,7 @@ import worker, {
   type D1PreparedLike,
   type WorkerEnv,
 } from '../src/index.ts';
+import { REGION_SPECS } from '../src/domain.ts';
 
 interface TestEnv extends WorkerEnv {
   GITHUB_WEBHOOK_SECRET: string;
@@ -281,6 +282,7 @@ function createTestD1Env(): { sqlite: DatabaseSync; env: TestEnv & { DB: D1Datab
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -529,4 +531,43 @@ test('worker/wrangler.demo.jsonc configures public Demo Mode sandbox with zero s
   const demoHtml = await demoHome.text();
   assert.match(demoHtml, /Guildalf Open Demo/);
   assert.match(demoHtml, /Demo Sign-In/);
+});
+
+test('0004_update_region_summaries updates pre-seeded halls and matches preset YAML cities', async () => {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const { sqlite, env } = createTestD1Env();
+  sqlite
+    .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
+    .run('Fort Collins, Loveland, and Windsor clean-energy, hardware, and deep-tech builders.', 'fusion-canyon');
+  sqlite
+    .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
+    .run('Centennial, Lone Tree, Greenwood Village, and Watkins aviation and autonomous systems hub.', 'aero-plateau');
+  sqlite
+    .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
+    .run('Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 'therma-mesa');
+
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+
+  const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
+  assert.equal(res.status, 200);
+  const body = await readJson<{ halls: Array<{ slug: string; summary: string }> }>(res);
+  const bySlug = new Map(body.halls.map((h) => [h.slug, h.summary]));
+  assert.match(bySlug.get('fusion-canyon') ?? '', /Greeley/);
+  assert.doesNotMatch(bySlug.get('aero-plateau') ?? '', /Watkins/);
+  assert.match(bySlug.get('therma-mesa') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
+  assert.doesNotMatch(bySlug.get('therma-mesa') ?? '', /Pagosa Springs/);
+
+  const presetText = readFileSync(resolve(__dirname, '../../blueprints/presets/colorado.yaml'), 'utf8');
+  const expectedCities: Record<string, string[]> = {
+    'photon-mountain': ['Boulder', 'Golden', 'Arvada', 'Denver'],
+    'space-peak': ['Colorado Springs', 'Fountain'],
+    'fusion-canyon': ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
+    'genome-basin': ['Aurora', 'Glendale', 'Cherry Hills Village'],
+    'aero-plateau': ['Centennial', 'Lone Tree', 'Greenwood Village'],
+    'therma-mesa': ['Durango', 'Bayfield', 'Ignacio'],
+  };
+  for (const spec of REGION_SPECS) {
+    assert.deepEqual(spec.cities, expectedCities[spec.id]);
+    assert.equal(presetText.includes(`cities: [${spec.cities.join(', ')}]`), true, `preset missing ${spec.id}`);
+  }
 });
