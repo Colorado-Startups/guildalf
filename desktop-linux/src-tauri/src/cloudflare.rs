@@ -126,7 +126,11 @@ return out.length ? Response.json(out, {{ status: 200 }}) : new Response(null, {
 const res = dispatchRpc(rpc, env);\n    \
 if (res === null) return new Response(null, {{ status: 202 }});\n    \
 return Response.json(res, {{ status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200 }});\n  }}\n  \
-return Response.json({{ ok: true, service: 'guildalf', script: '{clean}', mcpUrl: `${{u.origin}}/mcp` }}, {{ status: 200 }});\n}} }};\n"
+if (u.pathname === '/') {{\n    \
+if (req.method !== 'GET' && req.method !== 'HEAD') return Response.json({{ error: 'method_not_allowed' }}, {{ status: 405, headers: {{ allow: 'GET, HEAD' }} }});\n    \
+const res = Response.json({{ ok: true, service: 'guildalf', script: '{clean}', mcpUrl: `${{u.origin}}/mcp` }}, {{ status: 200 }});\n    \
+return req.method === 'HEAD' ? new Response(null, {{ status: 200, headers: res.headers }}) : res;\n  }}\n  \
+return Response.json({{ error: 'not_found' }}, {{ status: 404 }});\n}} }};\n"
     )
 }
 
@@ -330,6 +334,10 @@ mod tests {
         assert!(js.contains("if (req.method !== 'POST') return Response.json({ error: 'Method not allowed; use POST /mcp' }, { status: 405, headers: { allow: 'POST, OPTIONS' } });"));
         assert!(js.contains("'/health'"));
         assert!(!js.contains(&format!("/.well-known/{}-{}-{}", "oauth", "protected", "resource")));
+        assert!(js.contains("if (u.pathname === '/')"));
+        assert!(js.contains("if (req.method !== 'GET' && req.method !== 'HEAD') return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { allow: 'GET, HEAD' } });"));
+        assert!(js.ends_with("return Response.json({ error: 'not_found' }, { status: 404 });\n} };\n"));
+        assert!(!js.ends_with("{ status: 200 });\n} };\n"));
     }
 
     #[test]
