@@ -15,6 +15,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
+import {
+  AI_CLIENTS,
+  PRC_BLOCKED_DOMAINS,
+  getClient,
+  isAllowedAiClient,
+  renderClientRecipe,
+  resolveClientId,
+  type AiClientEntry,
+} from '../worker/node_modules/@colorado-startups/character-kit/registry/index.mjs';
 
 export const DEFAULT_MCP_URL = 'https://guild.coloradostartups.org/mcp';
 export const EXPECTED_SERVER_SCHEMA =
@@ -23,21 +32,44 @@ export const EXPECTED_SERVER_NAME = 'io.github.Colorado-Startups/guildalf';
 export const EXPECTED_REPO_URL = 'https://github.com/Colorado-Startups/guildalf';
 export const PLUGIN_VERSION = '0.3.0';
 
-export const SURFACE_IDS = [
-  'openai',
-  'claude',
-  'm365-copilot',
-  'antigravity',
-  'devin',
-  'opencode',
-  'grok-build',
-  'lmstudio',
-  'anythingllm',
-  'goose',
-  'zed',
-  'copilot',
+const OPENAI_CLIENT_ID = resolveClientId('chatgpt');
+const OLLAMA_CLIENT_ID = resolveClientId('ollmcp');
+const RECIPE_URL_PLACEHOLDER = 'https://mcp.invalid/mcp-placeholder';
+const EXCLUDED_KIT_CLIENTS = new Set(['cursor']);
+
+function isGuildalfPackagedClient(client: AiClientEntry): boolean {
+  if (!isAllowedAiClient(client.id) || EXCLUDED_KIT_CLIENTS.has(client.id)) {
+    return false;
+  }
+  if (client.remoteConfigKind === 'windsurfServerUrl' || client.id === OLLAMA_CLIENT_ID) {
+    return false;
+  }
+  return true;
+}
+
+function toSurfaceIds(client: AiClientEntry): string[] {
+  if (client.remoteConfigKind === 'tomlMcpServers' && client.id !== OPENAI_CLIENT_ID) {
+    return [client.aliases[0]];
+  }
+  if (client.remoteConfigKind === 'vscodeServers') {
+    return ['copilot'];
+  }
+  if (client.configFormat === 'json' && client.remoteConfigKind === 'mcpServers' && client.remoteCliTemplate === null) {
+    return [client.id, ...client.aliases];
+  }
+  return [client.id];
+}
+
+const derivedKitSurfaces = AI_CLIENTS.filter(isGuildalfPackagedClient);
+const leadKitSurface = derivedKitSurfaces.find((client) => client.id === OPENAI_CLIENT_ID);
+const orderedKitSurfaces = leadKitSurface
+  ? [leadKitSurface, ...derivedKitSurfaces.filter((client) => client !== leadKitSurface)]
+  : derivedKitSurfaces;
+
+export const SURFACE_IDS: readonly string[] = Object.freeze([
+  ...orderedKitSurfaces.flatMap(toSurfaceIds),
   'mcp-registry',
-] as const;
+]);
 
 export type SurfaceId = (typeof SURFACE_IDS)[number];
 
@@ -61,36 +93,15 @@ export interface CheckOptions {
   repoRoot?: string;
 }
 
-const PRC_DOMAINS = [
-  'deepseek.com',
-  'moonshot.ai',
-  'moonshot.cn',
-  'zhipuai.cn',
-  'bigmodel.cn',
-  'baichuan-ai.com',
-  'minimax.chat',
-  'minimaxi.com',
-  '01.ai',
-  'aliyun.com',
-  'alibabacloud.com',
-  'aliyuncs.com',
-  'volces.com',
-  'bytedance.com',
-  'baidu.com',
-  'tencent.com',
-  'sensetime.com',
-  'lingyiwanwu.com',
-] as const;
-
 const PRC_DOMAIN_PATTERN = new RegExp(
-  `(?:^|[^a-z0-9.-])(?:[a-z0-9-]+\\.)*(?:[a-z0-9-]+\\.cn|${PRC_DOMAINS.map((d) =>
+  `(?:^|[^a-z0-9.-])(?:[a-z0-9-]+\\.)*(?:[a-z0-9-]+\\.cn|${PRC_BLOCKED_DOMAINS.map((d) =>
     d.replaceAll('.', '\\.')
   ).join('|')})(?=$|[^a-z0-9.-]|\\.(?=$|[^a-z0-9-]))`,
   'i'
 );
 
 const PRC_HOST_EXACT_PATTERN = new RegExp(
-  `(?:^|\\.)(?:cn|${PRC_DOMAINS.map((d) => d.replaceAll('.', '\\.')).join('|')})$`,
+  `(?:^|\\.)(?:cn|${PRC_BLOCKED_DOMAINS.map((d) => d.replaceAll('.', '\\.')).join('|')})$`,
   'i'
 );
 
@@ -118,21 +129,61 @@ const SECRET_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
   { name: 'PEM private key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
 ];
 
-export const SURFACE_REQUIRED_FILES: Readonly<Record<SurfaceId, readonly string[]>> = {
-  openai: ['.codex/config.toml', 'chatgpt-app.json', 'plugin.json', 'mcp.json', 'skills/guildalf/SKILL.md'],
-  claude: ['.claude-plugin/plugin.json', '.mcp.json', 'skills/guildalf/SKILL.md'],
-  'm365-copilot': ['m365-copilot-manifest.json', 'color.png', 'outline.png', 'OAUTH-PKCE.md'],
-  antigravity: ['plugin.json', 'mcp_config.json', 'assets/logo.svg', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'],
-  devin: ['mcp_config.json', 'skills/guildalf/SKILL.md'],
-  opencode: ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'],
-  'grok-build': ['mcp.json', 'skills/guildalf/SKILL.md'],
-  lmstudio: ['mcp.json'],
-  anythingllm: ['anythingllm_mcp_servers.json'],
-  goose: ['config.yaml'],
-  zed: ['extension.toml', 'settings.json'],
-  copilot: ['mcp-config.json'],
-  'mcp-registry': ['server.json', 'OAUTH-SPEC.md'],
-};
+function resolveKitClientForSurface(surfaceId: SurfaceId): AiClientEntry | null {
+  if (surfaceId === 'mcp-registry') return null;
+  if (surfaceId === 'copilot') {
+    return AI_CLIENTS.find((c) => c.remoteConfigKind === 'vscodeServers') || null;
+  }
+  return getClient(surfaceId);
+}
+
+function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
+  if (surfaceId === 'mcp-registry') {
+    return ['server.json', 'OAUTH-SPEC.md'];
+  }
+  const kitClient = resolveKitClientForSurface(surfaceId);
+  if (!kitClient) {
+    return ['mcp.json'];
+  }
+  if (kitClient.id === OPENAI_CLIENT_ID) {
+    return ['.codex/config.toml', 'chatgpt-app.json', 'plugin.json', 'mcp.json', 'skills/guildalf/SKILL.md'];
+  }
+  if (!kitClient.configPath.includes('/') && kitClient.configFormat === 'json') {
+    return ['.claude-plugin/plugin.json', '.mcp.json', 'skills/guildalf/SKILL.md'];
+  }
+  if (kitClient.configFormat === 'portal') {
+    return [`${surfaceId}-manifest.json`, 'color.png', 'outline.png', 'OAUTH-PKCE.md'];
+  }
+  if (kitClient.configPath.includes('.gemini')) {
+    return ['plugin.json', 'mcp_config.json', 'assets/logo.svg', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'];
+  }
+  if (kitClient.remoteConfigKind === 'opencodeMcp') {
+    return ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'];
+  }
+  if (kitClient.remoteConfigKind === 'tomlMcpServers') {
+    return ['mcp.json', 'skills/guildalf/SKILL.md'];
+  }
+  if (kitClient.id !== surfaceId && kitClient.aliases.includes(surfaceId)) {
+    return [`${surfaceId}_mcp_servers.json`];
+  }
+  if (kitClient.remoteConfigKind === 'gooseYaml') {
+    return ['config.yaml'];
+  }
+  if (kitClient.remoteConfigKind === 'zedContextServers') {
+    return ['extension.toml', 'settings.json'];
+  }
+  if (kitClient.remoteConfigKind === 'vscodeServers') {
+    return ['mcp-config.json'];
+  }
+  if (kitClient.configPath.endsWith('mcp_config.json')) {
+    return ['mcp_config.json', 'skills/guildalf/SKILL.md'];
+  }
+  return ['mcp.json'];
+}
+
+export const SURFACE_REQUIRED_FILES: Readonly<Record<SurfaceId, readonly string[]>> = Object.freeze(
+  Object.fromEntries(SURFACE_IDS.map((surface) => [surface, requiredFilesForSurface(surface)]))
+);
 
 function getDefaultRepoRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -454,19 +505,17 @@ function buildRegistryOAuthSpec(mcpUrl: string): string {
   ].join('\n');
 }
 
-function emitFile(outDir: string, relPath: string, content: string | Uint8Array, files: string[]): void {
-  const target = join(outDir, relPath);
-  mkdirSync(dirname(target), { recursive: true });
-  if (typeof content === 'string') {
-    writeFileSync(target, content, 'utf8');
-  } else {
-    writeFileSync(target, content);
-  }
-  files.push(relPath);
+interface PlannedFile {
+  relPath: string;
+  content: string | Uint8Array;
 }
 
-function emitJson(outDir: string, relPath: string, payload: unknown, files: string[]): void {
-  emitFile(outDir, relPath, `${JSON.stringify(payload, null, 2)}\n`, files);
+function queueFile(planned: PlannedFile[], relPath: string, content: string | Uint8Array): void {
+  planned.push({ relPath, content });
+}
+
+function queueJson(planned: PlannedFile[], relPath: string, payload: unknown): void {
+  queueFile(planned, relPath, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 export function packagePlugins(options: PackageOptions = {}): PackageResult {
@@ -506,410 +555,361 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     }
   }
 
+  // Render all surface recipes in memory before deleting/clearing surface directories on disk.
+  const planned: PlannedFile[] = [];
+
+  for (const surface of SURFACE_IDS) {
+    if (surface === 'mcp-registry') {
+      queueFile(planned, `${surface}/server.json`, `${JSON.stringify(serverManifest, null, 2)}\n`);
+      queueFile(planned, `${surface}/OAUTH-SPEC.md`, buildRegistryOAuthSpec(mcpUrl));
+      continue;
+    }
+
+    const kitClient = resolveKitClientForSurface(surface);
+    if (!kitClient) continue;
+    const recipe = renderClientRecipe(kitClient, {
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: RECIPE_URL_PLACEHOLDER,
+    });
+    const renderRemoteConfig = () => recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => mcpUrl);
+
+    if (kitClient.id === OPENAI_CLIENT_ID) {
+      queueFile(
+        planned,
+        `${surface}/.codex/config.toml`,
+        [
+          '# Guildalf MCP server configuration for OpenAI Codex CLI and IDE',
+          '',
+          renderRemoteConfig(),
+          '',
+        ].join('\n')
+      );
+      queueJson(planned, `${surface}/chatgpt-app.json`, {
+        name: 'guildalf',
+        version: PLUGIN_VERSION,
+        description: serverManifest.description,
+        license: 'Apache-2.0',
+        homepage: origin,
+        repository: EXPECTED_REPO_URL,
+        mcp: {
+          transport: 'streamable-http',
+          url: mcpUrl,
+        },
+        extensions: {
+          'com.openai': {
+            onboardingSkill: './skills/guildalf/SKILL.md',
+            interface: {
+              displayName: 'Guildalf',
+              shortDescription: 'Founder halls, tiers, Sparks.',
+              longDescription:
+                'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
+              developerName: 'Colorado Startups',
+              category: 'Productivity',
+              capabilities: ['Read'],
+              websiteURL: origin,
+              defaultPrompt: [
+                'List Guildalf regional halls and summarize active Colorado founder hubs.',
+                'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+              ],
+            },
+          },
+        },
+      });
+      queueJson(planned, `${surface}/plugin.json`, {
+        $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+        name: 'guildalf',
+        version: PLUGIN_VERSION,
+        description: serverManifest.description,
+        author: {
+          name: 'Colorado Startups',
+          url: 'https://coloradostartups.org',
+        },
+        homepage: origin,
+        repository: EXPECTED_REPO_URL,
+        license: 'Apache-2.0',
+        keywords: ['guildalf', 'colorado-startups', 'community', 'mcp', 'sparks'],
+        extensions: {
+          'com.openai': {
+            onboardingSkill: './skills/guildalf/SKILL.md',
+            interface: {
+              displayName: 'Guildalf',
+              shortDescription: 'Founder halls, tiers, Sparks.',
+              longDescription:
+                'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
+              developerName: 'Colorado Startups',
+              category: 'Productivity',
+              capabilities: ['Read'],
+              websiteURL: origin,
+              defaultPrompt: [
+                'List Guildalf regional halls and summarize active Colorado founder hubs.',
+                'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+              ],
+            },
+          },
+        },
+      });
+      queueJson(planned, `${surface}/mcp.json`, {
+        mcpServers: {
+          guildalf: {
+            url: mcpUrl,
+          },
+        },
+      });
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+    if (!kitClient.configPath.includes('/') && kitClient.configFormat === 'json') {
+      queueJson(planned, `${surface}/.claude-plugin/plugin.json`, {
+        name: 'guildalf',
+        displayName: 'Guildalf',
+        version: PLUGIN_VERSION,
+        description: serverManifest.description,
+        author: {
+          name: 'Colorado Startups',
+          url: 'https://coloradostartups.org',
+        },
+        homepage: origin,
+        repository: EXPECTED_REPO_URL,
+        license: 'Apache-2.0',
+        keywords: ['guildalf', 'colorado-startups', 'community', 'mcp', 'sparks'],
+        skills: ['./skills/'],
+      });
+      queueJson(planned, `${surface}/.mcp.json`, {
+        mcpServers: {
+          guildalf: {
+            type: 'http',
+            url: mcpUrl,
+          },
+        },
+      });
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+    if (kitClient.configFormat === 'portal') {
+      queueJson(planned, `${surface}/${surface}-manifest.json`, {
+        $schema: 'https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json',
+        manifestVersion: '1.30',
+        id: '4b7e2f8c-91a3-4d6e-8c2b-5f7a1d3e9042',
+        name: {
+          short: 'Guildalf',
+          full: 'Guildalf Founder Community for Colorado Startups',
+        },
+        version: PLUGIN_VERSION,
+        description: {
+          short: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
+          full: serverManifest.description,
+        },
+        icons: {
+          color: 'color.png',
+          outline: 'outline.png',
+        },
+        accentColor: '#001970',
+        developer: {
+          name: 'Colorado Startups',
+          websiteUrl: 'https://coloradostartups.org',
+          privacyUrl: `${origin}/tiers`,
+          termsOfUseUrl: `${EXPECTED_REPO_URL}/blob/main/LICENSE`,
+        },
+        agentConnectors: [
+          {
+            id: 'guildalf-mcp',
+            displayName: 'Guildalf',
+            description: 'Read Guildalf halls, topics, L0-L5 founder tiers, and 30-day Sparks standings.',
+            toolSource: {
+              remoteMcpServer: {
+                mcpServerUrl: mcpUrl,
+                authorization: {
+                  type: 'OAuthPluginVault',
+                  referenceId: 'guildalf-oauth-pkce',
+                },
+              },
+            },
+          },
+        ],
+      });
+      queueFile(planned, `${surface}/color.png`, buildSolidPng(192, 192, [0, 25, 112, 255]));
+      queueFile(planned, `${surface}/outline.png`, buildSolidPng(32, 32, [255, 255, 255, 255]));
+      queueFile(planned, `${surface}/OAUTH-PKCE.md`, buildM365OAuthNotes(mcpUrl));
+      continue;
+    }
+
+    if (kitClient.configPath.includes('.gemini')) {
+      queueJson(planned, `${surface}/plugin.json`, {
+        $schema: 'https://antigravity.google/schemas/v1/plugin.json',
+        name: 'guildalf',
+        displayName: 'Guildalf',
+        version: PLUGIN_VERSION,
+        description: serverManifest.description,
+        logo: 'assets/logo.svg',
+        suggestedPrompts: [
+          'List Guildalf halls and highlight active Colorado regional hubs',
+          'Explain the Guildalf L0-L5 progression ladder and private-dollar rule',
+          'Show the current 30-day Sparks leaderboard without financial figures',
+        ],
+        author: {
+          name: 'Colorado Startups',
+          url: 'https://coloradostartups.org',
+        },
+        homepage: origin,
+        repository: EXPECTED_REPO_URL,
+        license: 'Apache-2.0',
+        keywords: ['guildalf', 'colorado-startups', 'mcp', 'sparks', 'community'],
+      });
+      queueJson(planned, `${surface}/mcp_config.json`, {
+        mcpServers: {
+          guildalf: {
+            serverUrl: mcpUrl,
+          },
+        },
+      });
+      queueFile(planned, `${surface}/assets/logo.svg`, buildAntigravityLogoSvg());
+      queueFile(planned, `${surface}/rules/guildalf.md`, buildAntigravityRulesMarkdown(mcpUrl));
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'opencodeMcp') {
+      queueJson(planned, `${surface}/package.json`, {
+        name: `guildalf-${surface}-plugin`,
+        version: PLUGIN_VERSION,
+        description: serverManifest.description,
+        license: 'Apache-2.0',
+        repository: {
+          type: 'git',
+          url: `${EXPECTED_REPO_URL}.git`,
+        },
+        homepage: origin,
+        keywords: ['guildalf', surface, 'mcp', 'agentskills'],
+        files: ['opencode.json', 'skills/'],
+      });
+      queueJson(planned, `${surface}/opencode.json`, {
+        $schema: 'https://opencode.ai/config.json',
+        mcp: {
+          servers: {
+            guildalf: {
+              type: 'remote',
+              url: mcpUrl,
+            },
+          },
+        },
+      });
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'tomlMcpServers') {
+      queueJson(planned, `${surface}/mcp.json`, {
+        mcpServers: {
+          guildalf: {
+            url: mcpUrl,
+          },
+        },
+      });
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+    if (kitClient.id !== surface && kitClient.aliases.includes(surface)) {
+      queueJson(planned, `${surface}/${surface}_mcp_servers.json`, {
+        mcpServers: {
+          guildalf: {
+            type: 'streamable',
+            url: mcpUrl,
+          },
+        },
+      });
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'gooseYaml') {
+      queueFile(
+        planned,
+        `${surface}/config.yaml`,
+        [
+          'extensions:',
+          '  guildalf:',
+          '    enabled: true',
+          '    name: guildalf',
+          '    display_name: Guildalf',
+          '    type: streamable_http',
+          `    uri: "${mcpUrl}"`,
+          '    timeout: 300',
+          '',
+        ].join('\n')
+      );
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'zedContextServers') {
+      queueFile(
+        planned,
+        `${surface}/extension.toml`,
+        [
+          'id = "guildalf"',
+          'name = "Guildalf"',
+          `version = "${PLUGIN_VERSION}"`,
+          'schema_version = 1',
+          'authors = ["Colorado Startups <community@coloradostartups.org>"]',
+          `description = ${JSON.stringify(serverManifest.description)}`,
+          `repository = "${EXPECTED_REPO_URL}"`,
+          '',
+          '[context_servers.guildalf]',
+          'name = "Guildalf"',
+          '',
+        ].join('\n')
+      );
+      queueFile(planned, `${surface}/settings.json`, `${renderRemoteConfig()}\n`);
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'vscodeServers') {
+      queueJson(planned, `${surface}/mcp-config.json`, {
+        mcpServers: {
+          guildalf: {
+            type: 'http',
+            url: mcpUrl,
+            tools: ['*'],
+          },
+        },
+      });
+      continue;
+    }
+
+    if (kitClient.configPath.endsWith('mcp_config.json')) {
+      queueJson(planned, `${surface}/mcp_config.json`, {
+        mcpServers: {
+          guildalf: {
+            url: mcpUrl,
+            transport: 'http',
+          },
+        },
+      });
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+    queueFile(planned, `${surface}/mcp.json`, `${renderRemoteConfig()}\n`);
+  }
+
   mkdirSync(outDir, { recursive: true });
   for (const surface of SURFACE_IDS) {
     rmSync(join(outDir, surface), { recursive: true, force: true });
   }
 
   const files: string[] = [];
-
-  // 1) OpenAI ChatGPT / Codex
-  emitFile(
-    outDir,
-    'openai/.codex/config.toml',
-    [
-      '# Guildalf MCP server configuration for OpenAI Codex CLI and IDE',
-      '',
-      '[mcp_servers.guildalf]',
-      `url = "${mcpUrl}"`,
-      '',
-    ].join('\n'),
-    files
-  );
-  emitJson(
-    outDir,
-    'openai/chatgpt-app.json',
-    {
-      name: 'guildalf',
-      version: PLUGIN_VERSION,
-      description: serverManifest.description,
-      license: 'Apache-2.0',
-      homepage: origin,
-      repository: EXPECTED_REPO_URL,
-      mcp: {
-        transport: 'streamable-http',
-        url: mcpUrl,
-      },
-      extensions: {
-        'com.openai': {
-          onboardingSkill: './skills/guildalf/SKILL.md',
-          interface: {
-            displayName: 'Guildalf',
-            shortDescription: 'Founder halls, tiers, Sparks.',
-            longDescription:
-              'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
-            developerName: 'Colorado Startups',
-            category: 'Productivity',
-            capabilities: ['Read'],
-            websiteURL: origin,
-            defaultPrompt: [
-              'List Guildalf regional halls and summarize active Colorado founder hubs.',
-              'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
-            ],
-          },
-        },
-      },
-    },
-    files
-  );
-  emitJson(
-    outDir,
-    'openai/plugin.json',
-    {
-      $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-      name: 'guildalf',
-      version: PLUGIN_VERSION,
-      description: serverManifest.description,
-      author: {
-        name: 'Colorado Startups',
-        url: 'https://coloradostartups.org',
-      },
-      homepage: origin,
-      repository: EXPECTED_REPO_URL,
-      license: 'Apache-2.0',
-      keywords: ['guildalf', 'colorado-startups', 'community', 'mcp', 'sparks'],
-      extensions: {
-        'com.openai': {
-          onboardingSkill: './skills/guildalf/SKILL.md',
-          interface: {
-            displayName: 'Guildalf',
-            shortDescription: 'Founder halls, tiers, Sparks.',
-            longDescription:
-              'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
-            developerName: 'Colorado Startups',
-            category: 'Productivity',
-            capabilities: ['Read'],
-            websiteURL: origin,
-            defaultPrompt: [
-              'List Guildalf regional halls and summarize active Colorado founder hubs.',
-              'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
-            ],
-          },
-        },
-      },
-    },
-    files
-  );
-  emitJson(
-    outDir,
-    'openai/mcp.json',
-    {
-      mcpServers: {
-        guildalf: {
-          url: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-  emitFile(outDir, 'openai/skills/guildalf/SKILL.md', skillMarkdown, files);
-
-  // 2) Claude Desktop / Cowork
-  emitJson(
-    outDir,
-    'claude/.claude-plugin/plugin.json',
-    {
-      name: 'guildalf',
-      displayName: 'Guildalf',
-      version: PLUGIN_VERSION,
-      description: serverManifest.description,
-      author: {
-        name: 'Colorado Startups',
-        url: 'https://coloradostartups.org',
-      },
-      homepage: origin,
-      repository: EXPECTED_REPO_URL,
-      license: 'Apache-2.0',
-      keywords: ['guildalf', 'colorado-startups', 'community', 'mcp', 'sparks'],
-      skills: ['./skills/'],
-    },
-    files
-  );
-  emitJson(
-    outDir,
-    'claude/.mcp.json',
-    {
-      mcpServers: {
-        guildalf: {
-          type: 'http',
-          url: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-  emitFile(outDir, 'claude/skills/guildalf/SKILL.md', skillMarkdown, files);
-
-  // 3) Microsoft 365 Copilot
-  emitJson(
-    outDir,
-    'm365-copilot/m365-copilot-manifest.json',
-    {
-      $schema: 'https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json',
-      manifestVersion: '1.30',
-      id: '4b7e2f8c-91a3-4d6e-8c2b-5f7a1d3e9042',
-      name: {
-        short: 'Guildalf',
-        full: 'Guildalf Founder Community for Colorado Startups',
-      },
-      version: PLUGIN_VERSION,
-      description: {
-        short: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
-        full: serverManifest.description,
-      },
-      icons: {
-        color: 'color.png',
-        outline: 'outline.png',
-      },
-      accentColor: '#001970',
-      developer: {
-        name: 'Colorado Startups',
-        websiteUrl: 'https://coloradostartups.org',
-        privacyUrl: `${origin}/tiers`,
-        termsOfUseUrl: `${EXPECTED_REPO_URL}/blob/main/LICENSE`,
-      },
-      agentConnectors: [
-        {
-          id: 'guildalf-mcp',
-          displayName: 'Guildalf',
-          description: 'Read Guildalf halls, topics, L0-L5 founder tiers, and 30-day Sparks standings.',
-          toolSource: {
-            remoteMcpServer: {
-              mcpServerUrl: mcpUrl,
-              authorization: {
-                type: 'OAuthPluginVault',
-                referenceId: 'guildalf-oauth-pkce',
-              },
-            },
-          },
-        },
-      ],
-    },
-    files
-  );
-  emitFile(outDir, 'm365-copilot/color.png', buildSolidPng(192, 192, [0, 25, 112, 255]), files);
-  emitFile(outDir, 'm365-copilot/outline.png', buildSolidPng(32, 32, [255, 255, 255, 255]), files);
-  emitFile(outDir, 'm365-copilot/OAUTH-PKCE.md', buildM365OAuthNotes(mcpUrl), files);
-
-  // 4) Antigravity Desktop
-  emitJson(
-    outDir,
-    'antigravity/plugin.json',
-    {
-      $schema: 'https://antigravity.google/schemas/v1/plugin.json',
-      name: 'guildalf',
-      displayName: 'Guildalf',
-      version: PLUGIN_VERSION,
-      description: serverManifest.description,
-      logo: 'assets/logo.svg',
-      suggestedPrompts: [
-        'List Guildalf halls and highlight active Colorado regional hubs',
-        'Explain the Guildalf L0-L5 progression ladder and private-dollar rule',
-        'Show the current 30-day Sparks leaderboard without financial figures',
-      ],
-      author: {
-        name: 'Colorado Startups',
-        url: 'https://coloradostartups.org',
-      },
-      homepage: origin,
-      repository: EXPECTED_REPO_URL,
-      license: 'Apache-2.0',
-      keywords: ['guildalf', 'colorado-startups', 'mcp', 'sparks', 'community'],
-    },
-    files
-  );
-  emitJson(
-    outDir,
-    'antigravity/mcp_config.json',
-    {
-      mcpServers: {
-        guildalf: {
-          serverUrl: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-  emitFile(outDir, 'antigravity/assets/logo.svg', buildAntigravityLogoSvg(), files);
-  emitFile(outDir, 'antigravity/rules/guildalf.md', buildAntigravityRulesMarkdown(mcpUrl), files);
-  emitFile(outDir, 'antigravity/skills/guildalf/SKILL.md', skillMarkdown, files);
-
-  // 5) Devin Desktop
-  emitJson(
-    outDir,
-    'devin/mcp_config.json',
-    {
-      mcpServers: {
-        guildalf: {
-          url: mcpUrl,
-          transport: 'http',
-        },
-      },
-    },
-    files
-  );
-  emitFile(outDir, 'devin/skills/guildalf/SKILL.md', skillMarkdown, files);
-
-  // 6) OpenCode Desktop
-  emitJson(
-    outDir,
-    'opencode/package.json',
-    {
-      name: 'guildalf-opencode-plugin',
-      version: PLUGIN_VERSION,
-      description: serverManifest.description,
-      license: 'Apache-2.0',
-      repository: {
-        type: 'git',
-        url: `${EXPECTED_REPO_URL}.git`,
-      },
-      homepage: origin,
-      keywords: ['guildalf', 'opencode', 'mcp', 'agentskills'],
-      files: ['opencode.json', 'skills/'],
-    },
-    files
-  );
-  emitJson(
-    outDir,
-    'opencode/opencode.json',
-    {
-      $schema: 'https://opencode.ai/config.json',
-      mcp: {
-        servers: {
-          guildalf: {
-            type: 'remote',
-            url: mcpUrl,
-          },
-        },
-      },
-    },
-    files
-  );
-  emitFile(outDir, 'opencode/skills/guildalf/SKILL.md', skillMarkdown, files);
-
-  // 7) Grok Build
-  emitJson(
-    outDir,
-    'grok-build/mcp.json',
-    {
-      mcpServers: {
-        guildalf: {
-          url: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-  emitFile(outDir, 'grok-build/skills/guildalf/SKILL.md', skillMarkdown, files);
-
-  // 8) LM Studio
-  emitJson(
-    outDir,
-    'lmstudio/mcp.json',
-    {
-      mcpServers: {
-        guildalf: {
-          url: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-
-  // 9) AnythingLLM
-  emitJson(
-    outDir,
-    'anythingllm/anythingllm_mcp_servers.json',
-    {
-      mcpServers: {
-        guildalf: {
-          type: 'streamable',
-          url: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-
-  // 10) Goose Desktop
-  emitFile(
-    outDir,
-    'goose/config.yaml',
-    [
-      'extensions:',
-      '  guildalf:',
-      '    enabled: true',
-      '    name: guildalf',
-      '    display_name: Guildalf',
-      '    type: streamable_http',
-      `    uri: "${mcpUrl}"`,
-      '    timeout: 300',
-      '',
-    ].join('\n'),
-    files
-  );
-
-  // 11) Zed Desktop
-  emitFile(
-    outDir,
-    'zed/extension.toml',
-    [
-      'id = "guildalf"',
-      'name = "Guildalf"',
-      `version = "${PLUGIN_VERSION}"`,
-      'schema_version = 1',
-      'authors = ["Colorado Startups <community@coloradostartups.org>"]',
-      `description = ${JSON.stringify(serverManifest.description)}`,
-      `repository = "${EXPECTED_REPO_URL}"`,
-      '',
-      '[context_servers.guildalf]',
-      'name = "Guildalf"',
-      '',
-    ].join('\n'),
-    files
-  );
-  emitJson(
-    outDir,
-    'zed/settings.json',
-    {
-      context_servers: {
-        guildalf: {
-          url: mcpUrl,
-        },
-      },
-    },
-    files
-  );
-
-  // 12) GitHub / VS Code Copilot CLI
-  emitJson(
-    outDir,
-    'copilot/mcp-config.json',
-    {
-      mcpServers: {
-        guildalf: {
-          type: 'http',
-          url: mcpUrl,
-          tools: ['*'],
-        },
-      },
-    },
-    files
-  );
-
-  // 13) Official MCP Registry & Enterprise
-  emitFile(outDir, 'mcp-registry/server.json', `${JSON.stringify(serverManifest, null, 2)}\n`, files);
-  emitFile(outDir, 'mcp-registry/OAUTH-SPEC.md', buildRegistryOAuthSpec(mcpUrl), files);
+  for (const entry of planned) {
+    const target = join(outDir, entry.relPath);
+    mkdirSync(dirname(target), { recursive: true });
+    if (typeof entry.content === 'string') {
+      writeFileSync(target, entry.content, 'utf8');
+    } else {
+      writeFileSync(target, entry.content);
+    }
+    files.push(entry.relPath);
+  }
 
   return {
     outDir,

@@ -124,11 +124,30 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
   }
   for (const [name, entry] of parsed.entries()) {
     assert.equal(entry.crc32, crc32(entry.data), `CRC32 mismatch on ZIP entry ${name}`);
+    if (name.endsWith('.json')) {
+      assert.doesNotThrow(
+        () => JSON.parse(new TextDecoder().decode(entry.data)),
+        `Expected valid JSON in ZIP entry ${name}`
+      );
+    }
   }
   assert.equal(
     parsed.has(`mcp-registry/.well-known/${['oauth', 'protected', 'resource'].join('-')}`),
     false
   );
+  const grokMcp = JSON.parse(new TextDecoder().decode(parsed.get('grok-build/mcp.json')!.data));
+  assert.equal(grokMcp.mcpServers.guildalf.url, 'https://community.coloradostartups.org/mcp');
+  const agMcp = JSON.parse(new TextDecoder().decode(parsed.get('antigravity/mcp_config.json')!.data));
+  assert.equal(agMcp.mcpServers.guildalf.serverUrl, 'https://community.coloradostartups.org/mcp');
+  const copilotMcp = JSON.parse(new TextDecoder().decode(parsed.get('copilot/mcp-config.json')!.data));
+  assert.equal(copilotMcp.mcpServers.guildalf.type, 'http');
+  assert.deepEqual(copilotMcp.mcpServers.guildalf.tools, ['*']);
+  const claudeMcp = JSON.parse(new TextDecoder().decode(parsed.get('claude/.mcp.json')!.data));
+  assert.equal(claudeMcp.mcpServers.guildalf.type, 'http');
+  const devinMcp = JSON.parse(new TextDecoder().decode(parsed.get('devin/mcp_config.json')!.data));
+  assert.equal(devinMcp.mcpServers.guildalf.transport, 'http');
+  const anythingMcp = JSON.parse(new TextDecoder().decode(parsed.get('anythingllm/anythingllm_mcp_servers.json')!.data));
+  assert.equal(anythingMcp.mcpServers.guildalf.type, 'streamable');
   const chatgptApp = JSON.parse(new TextDecoder().decode(parsed.get('openai/chatgpt-app.json')!.data));
   assert.equal(Object.hasOwn(chatgptApp.mcp, 'oauth_protected_resource'), false);
 
@@ -176,6 +195,33 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
   assert.equal(wrangler.d1_databases[0].database_name, 'custom_founders_db');
   assert.equal(wrangler.d1_databases[0].database_id, 'd1-uuid-99');
   assert.equal(wrangler.r2_buckets[0].bucket_name, 'guild-media');
+
+  for (const testUrl of ['http://127.0.0.1:8787/mcp', 'https://guild.example.org/mcp?tenant=demo']) {
+    const customZip = buildMcpBundleZip({
+      communityName: 'Colorado Founders',
+      mcpUrl: testUrl,
+      forumMode: 'cloudflare',
+    });
+    const customParsed = parseZipEntries(customZip);
+    for (const surface of SURFACE_IDS) {
+      assert.ok(
+        Array.from(customParsed.keys()).some((k) => k.startsWith(`${surface}/`)),
+        `Missing surface ${surface}/ for ${testUrl}`
+      );
+    }
+    for (const [name, entry] of customParsed.entries()) {
+      if (name.endsWith('.json')) {
+        assert.doesNotThrow(
+          () => JSON.parse(new TextDecoder().decode(entry.data)),
+          `Expected valid JSON in ${name} for ${testUrl}`
+        );
+      }
+    }
+    const zedSettings = JSON.parse(new TextDecoder().decode(customParsed.get('zed/settings.json')!.data));
+    assert.equal(zedSettings.context_servers.guildalf.url, testUrl);
+    const lmMcp = JSON.parse(new TextDecoder().decode(customParsed.get('lmstudio/mcp.json')!.data));
+    assert.equal(lmMcp.mcpServers.guildalf.url, testUrl);
+  }
 });
 
 test('5-quest 800 XP state machine strips secrets and enforces prerequisites', async () => {

@@ -69,9 +69,10 @@ sudo apt-get install -y \
   libgtk-3-dev
 ```
 
-Build the strict TS bundle, run unit tests, and run Rust tests:
+Install the Worker JS toolchain (including `@colorado-startups/character-kit`), build the strict TS bundle, run unit tests, and run Rust tests:
 
 ```bash
+npm ci --prefix worker
 node desktop-linux/prepare-bundle.mjs
 node --test desktop-linux/test/*.test.ts
 cargo test --locked --manifest-path desktop-linux/src-tauri/Cargo.toml

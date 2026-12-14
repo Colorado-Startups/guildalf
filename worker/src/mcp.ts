@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Guildalf Streamable HTTP MCP discovery (GET /mcp) and JSON-RPC 2.0 handler (POST /mcp).
 
+import { LEGACY_PROTOCOL_VERSION } from '@colorado-startups/character-kit/worker';
 import {
   ALLOWED_AI_CLIENTS,
   ANTI_GAMING,
@@ -171,7 +172,7 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
     service: 'guildalf',
     version: SERVICE_VERSION,
     community: env.COMMUNITY_NAME || 'Colorado Startups',
-    mcp_protocol_version: env.MCP_PROTOCOL_VERSION || '2025-06-18',
+    mcp_protocol_version: env.MCP_PROTOCOL_VERSION || LEGACY_PROTOCOL_VERSION,
     mcp_endpoint: `${siteUrl}/mcp`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
@@ -252,7 +253,7 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
 
   if (method === 'initialize') {
     return rpcOk(id, {
-      protocolVersion: env.MCP_PROTOCOL_VERSION || '2025-06-18',
+      protocolVersion: env.MCP_PROTOCOL_VERSION || LEGACY_PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'guildalf', version: SERVICE_VERSION },
     });
