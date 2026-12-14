@@ -282,7 +282,6 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
   const communityName = input.communityName.trim() || 'My Guild';
   const forumMode = input.forumMode === 'hybrid_discourse' ? 'hybrid_discourse' : 'cloudflare';
   const skillMd = buildSkillMarkdown(communityName, mcpUrl);
-  const protectedResource = `${origin}/.well-known/oauth-protected-resource`;
 
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
   const m365Description =
@@ -304,7 +303,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       name: 'guildalf',
       displayName: communityName,
       version: PLUGIN_VERSION,
-      mcp: { type: 'streamable-http', url: mcpUrl, oauth_protected_resource: protectedResource },
+      mcp: { type: 'streamable-http', url: mcpUrl },
     }),
     'openai/plugin.json': json({
       $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
@@ -366,7 +365,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
     }),
     'm365-copilot/color.png': buildSolidPng(192, 192, [0, 25, 112, 255]),
     'm365-copilot/outline.png': buildSolidPng(32, 32, [255, 255, 255, 255]),
-    'm365-copilot/OAUTH-PKCE.md': `# M365 Copilot PKCE Setup\n\nEndpoint: ${mcpUrl}\nMetadata: ${protectedResource}\n`,
+    'm365-copilot/OAUTH-PKCE.md': `# M365 Copilot PKCE Setup\n\nEndpoint: ${mcpUrl}\n`,
 
     'antigravity/plugin.json': json({
       $schema: 'https://antigravity.google/schemas/v1/plugin.json',
@@ -440,12 +439,6 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       version: PLUGIN_VERSION,
       websiteUrl: origin,
       remotes: [{ type: 'streamable-http', url: mcpUrl }],
-    }),
-    'mcp-registry/.well-known/oauth-protected-resource': json({
-      resource: mcpUrl,
-      authorization_servers: [],
-      bearer_methods_supported: ['header'],
-      scopes_supported: ['guildalf:read', 'halls:read', 'topics:read', 'sparks:read'],
     }),
   };
 

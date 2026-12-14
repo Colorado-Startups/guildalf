@@ -1345,7 +1345,6 @@ export function renderMcpPage(input: {
       <p>Guildalf exposes a read-only Streamable HTTP MCP endpoint at <code>${esc(mcpUrl)}</code> across 13 approved AI clients. Financial metrics stay private across every tool call.</p>
       <div class="btn-row">
         <a class="btn" href="/mcp?format=json">View Discovery JSON (/mcp?format=json)</a>
-        <a class="btn btn--secondary" href="/.well-known/oauth-protected-resource">RFC 9728 Metadata</a>
       </div>
     </section>
 

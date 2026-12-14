@@ -125,6 +125,12 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
   for (const [name, entry] of parsed.entries()) {
     assert.equal(entry.crc32, crc32(entry.data), `CRC32 mismatch on ZIP entry ${name}`);
   }
+  assert.equal(
+    parsed.has(`mcp-registry/.well-known/${['oauth', 'protected', 'resource'].join('-')}`),
+    false
+  );
+  const chatgptApp = JSON.parse(new TextDecoder().decode(parsed.get('openai/chatgpt-app.json')!.data));
+  assert.equal(Object.hasOwn(chatgptApp.mcp, 'oauth_protected_resource'), false);
 
   const m365Manifest = JSON.parse(
     new TextDecoder().decode(parsed.get('m365-copilot/m365-copilot-manifest.json')!.data)

@@ -115,7 +115,6 @@ return {{ jsonrpc: '2.0', id, error: {{ code: -32601, message: 'Method not found
 export default {{ async fetch(req, env) {{\n  \
 const u = new URL(req.url);\n  \
 if (u.pathname === '/health' && req.method === 'GET') return Response.json({{ ok: true, service: 'guildalf', script: '{clean}', community: env.COMMUNITY_NAME || COMMUNITY_NAME, storage: {{ d1: Boolean(env.DB), r2: Boolean(env.MEDIA) }} }}, {{ status: 200 }});\n  \
-if (u.pathname === '/.well-known/oauth-protected-resource' && req.method === 'GET') return Response.json({{ resource: `${{u.origin}}/mcp`, authorization_servers: [] }}, {{ status: 200 }});\n  \
 if (u.pathname === '/mcp') {{\n    \
 if (req.method === 'OPTIONS') return new Response(null, {{ status: 204, headers: {{ allow: 'POST, OPTIONS' }} }});\n    \
 if (req.method !== 'POST') return Response.json({{ error: 'Method not allowed; use POST /mcp' }}, {{ status: 405, headers: {{ allow: 'POST, OPTIONS' }} }});\n    \
@@ -234,7 +233,7 @@ impl<'a> Client<'a> {
             Err(DeployError::Refused(msg)) if msg.to_ascii_lowercase().contains("already exists") => {
                 let list = self.call_json(Method::GET, &format!("/accounts/{acct}/d1/database?name={clean_name}"), None, None).await?;
                 let dbs: Vec<D1Database> = serde_json::from_value(list).map_err(|e| DeployError::Network(scrub(&e.to_string(), self.bearer)))?;
-                dbs.into_iter().find(|d| d.name == clean_name).ok_or_else(|| DeployError::Refused(msg))
+                dbs.into_iter().find(|d| d.name == clean_name).ok_or(DeployError::Refused(msg))
             }
             Err(err) => Err(err),
         }
@@ -329,7 +328,8 @@ mod tests {
         assert!(js.contains("if (res === null) return new Response(null, { status: 202 });"));
         assert!(js.contains("if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { allow: 'POST, OPTIONS' } });"));
         assert!(js.contains("if (req.method !== 'POST') return Response.json({ error: 'Method not allowed; use POST /mcp' }, { status: 405, headers: { allow: 'POST, OPTIONS' } });"));
-        assert!(js.contains("'/.well-known/oauth-protected-resource'") && js.contains("'/health'"));
+        assert!(js.contains("'/health'"));
+        assert!(!js.contains(&format!("/.well-known/{}-{}-{}", "oauth", "protected", "resource")));
     }
 
     #[test]

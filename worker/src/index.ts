@@ -57,7 +57,7 @@ import {
 } from './html.ts';
 import { APP_JS } from './static-app.ts';
 import { FAVICON_SVG, getFaviconIcoBytes, getKeeperPngBytes } from './keeper-asset.ts';
-import { buildMcpCard, buildProtectedResourceMetadata, handleMcpPost } from './mcp.ts';
+import { buildMcpCard, handleMcpPost } from './mcp.ts';
 import {
   ADVENTURE_KINDS,
   TROPHY_CATALOG,
@@ -492,14 +492,6 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         200,
         ctx.isPrivate
       );
-    }
-
-    if (
-      url.pathname === '/.well-known/oauth-protected-resource' ||
-      url.pathname === '/.well-known/oauth-protected-resource/mcp'
-    ) {
-      if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
-      return jsonResponse(buildProtectedResourceMetadata(env));
     }
 
     if (url.pathname === '/auth/github') {

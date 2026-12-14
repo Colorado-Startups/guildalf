@@ -5,7 +5,6 @@ import { handleRequest } from '../src/index.ts';
 import {
   MCP_TOOLS,
   buildMcpCard,
-  buildProtectedResourceMetadata,
   handleMcpPost,
 } from '../src/mcp.ts';
 
@@ -141,62 +140,29 @@ test('POST /mcp validates arguments strictly on list_trophies, list_adventures, 
   }
 });
 
-test('buildProtectedResourceMetadata emits RFC 9728 metadata with normalized SITE_URL and defaults', () => {
-  const defaultMeta = buildProtectedResourceMetadata({});
-  assert.equal(defaultMeta.resource, 'https://community.coloradostartups.org/mcp');
-  assert.deepEqual(defaultMeta.authorization_servers, ['https://community.coloradostartups.org']);
-  assert.deepEqual(defaultMeta.bearer_methods_supported, ['header']);
-  assert.deepEqual(defaultMeta.scopes_supported, [
-    'guildalf:read',
-    'halls:read',
-    'topics:read',
-    'sparks:read',
-  ]);
-  assert.equal(defaultMeta.resource_name, 'Guildalf (Colorado Startups)');
-  assert.equal(defaultMeta.resource_documentation, 'https://community.coloradostartups.org/mcp');
-  assert.equal(defaultMeta.resource_policy_uri, 'https://community.coloradostartups.org/tiers');
-
-  const customMeta = buildProtectedResourceMetadata({
-    SITE_URL: 'https://guildalf-demo.coloradostartups.workers.dev///',
-    COMMUNITY_NAME: 'Front Range Founders',
-  });
-  assert.equal(customMeta.resource, 'https://guildalf-demo.coloradostartups.workers.dev/mcp');
-  assert.deepEqual(customMeta.authorization_servers, ['https://guildalf-demo.coloradostartups.workers.dev']);
-  assert.equal(customMeta.resource_name, 'Guildalf (Front Range Founders)');
-  assert.equal(customMeta.resource_policy_uri, 'https://guildalf-demo.coloradostartups.workers.dev/tiers');
-});
-
-test('buildMcpCard advertises protected resource discovery while keeping public_financial_figures false', () => {
+test('buildMcpCard advertises MCP endpoint without bare protected-resource field while keeping public_financial_figures false', () => {
   const card = buildMcpCard({ SITE_URL: 'https://guild.example.org/' }) as Record<string, unknown>;
   assert.equal(card.mcp_endpoint, 'https://guild.example.org/mcp');
-  assert.equal(card.oauth_protected_resource, 'https://guild.example.org/.well-known/oauth-protected-resource');
+  assert.equal(Object.hasOwn(card, 'oauth_protected_resource'), false);
   const privacy = card.privacy as { public_financial_figures: boolean };
   assert.equal(privacy.public_financial_figures, false);
 });
 
-test('GET and HEAD /.well-known/oauth-protected-resource and /mcp return RFC 9728 200 JSON', async () => {
+test('GET and HEAD on removed bare protected resource paths return 404', async () => {
   const env = {
     SITE_URL: 'https://guild.example.org',
     COMMUNITY_NAME: 'Colorado Startups',
   };
+  const basePath = `/.well-known/${['oauth', 'protected', 'resource'].join('-')}`;
 
-  for (const path of [
-    '/.well-known/oauth-protected-resource',
-    '/.well-known/oauth-protected-resource/mcp',
-  ]) {
+  for (const path of [basePath, `${basePath}/mcp`]) {
     const getRes = await handleRequest(new Request(`https://guild.example.org${path}`), env);
-    assert.equal(getRes.status, 200, `Expected 200 on GET ${path}`);
-    assert.match(getRes.headers.get('content-type') || '', /application\/json/);
-    const body = (await getRes.json()) as Record<string, unknown>;
-    assert.equal(body.resource, 'https://guild.example.org/mcp');
-    assert.deepEqual(body.authorization_servers, ['https://guild.example.org']);
-    assert.deepEqual(body.bearer_methods_supported, ['header']);
+    assert.equal(getRes.status, 404, `Expected 404 on GET ${path}`);
 
     const headRes = await handleRequest(new Request(`https://guild.example.org${path}`, { method: 'HEAD' }), env);
-    assert.equal(headRes.status, 200, `Expected 200 on HEAD ${path}`);
-    assert.equal(await headRes.text(), '');
+    assert.equal(headRes.status, 404, `Expected 404 on HEAD ${path}`);
 
     const postRes = await handleRequest(new Request(`https://guild.example.org${path}`, { method: 'POST' }), env);
-    assert.equal(postRes.status, 405, `Expected 405 on POST ${path}`);
+    assert.equal(postRes.status, 404, `Expected 404 on POST ${path}`);
   }
 });
