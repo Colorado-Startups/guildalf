@@ -221,6 +221,27 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
   });
 });
 
+test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings across all 13 surfaces', () => {
+  for (const testUrl of ['http://127.0.0.1:8787/mcp', 'https://guild.example.org/mcp?tenant=demo']) {
+    withTempDir((outDir) => {
+      const result = packagePlugins({ outDir, mcpUrl: testUrl, repoRoot: REPO_ROOT });
+      assert.equal(result.surfaces.length, 13);
+      assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
+
+      const codexToml = readFileSync(join(outDir, 'openai/.codex/config.toml'), 'utf8');
+      assert.ok(codexToml.includes(`url = "${testUrl}"`));
+      const zedSettings = JSON.parse(readFileSync(join(outDir, 'zed/settings.json'), 'utf8')) as {
+        context_servers: { guildalf: { url: string } };
+      };
+      assert.equal(zedSettings.context_servers.guildalf.url, testUrl);
+      const lmMcp = JSON.parse(readFileSync(join(outDir, 'lmstudio/mcp.json'), 'utf8')) as {
+        mcpServers: { guildalf: { url: string } };
+      };
+      assert.equal(lmMcp.mcpServers.guildalf.url, testUrl);
+    });
+  }
+});
+
 test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere', () => {
   for (const blockedHost of [
     'deepseek.com',

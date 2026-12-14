@@ -117,6 +117,8 @@ export function prepareBundle(options = {}) {
     throw new Error(`Source directory not found: ${srcDir}`);
   }
 
+  const browserRegistryModule = buildBrowserRegistryModule();
+
   rmSync(distDir, { recursive: true, force: true });
   mkdirSync(distDir, { recursive: true });
 
@@ -136,7 +138,7 @@ export function prepareBundle(options = {}) {
     }
   }
 
-  writeFileSync(join(distDir, 'character-kit-registry.js'), buildBrowserRegistryModule(), 'utf8');
+  writeFileSync(join(distDir, 'character-kit-registry.js'), browserRegistryModule, 'utf8');
   emitted.push('character-kit-registry.js');
 
   const errors = auditDistHygiene(distDir);

@@ -22,6 +22,7 @@ export interface SurfaceDescriptor {
 }
 
 const OPENAI_CLIENT_ID = resolveClientId('chatgpt');
+const RECIPE_URL_PLACEHOLDER = 'https://mcp.invalid/mcp-placeholder';
 
 function resolveKitClientForSurface(surfaceId: SurfaceId): AiClientEntry | null {
   if (surfaceId === 'mcp-registry') return null;
@@ -332,7 +333,12 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
 
     const kitClient = resolveKitClientForSurface(surfaceId);
     if (!kitClient) continue;
-    const recipe = renderClientRecipe(kitClient, { slug: 'guildalf', name: communityName, mcpUrl });
+    const recipe = renderClientRecipe(kitClient, {
+      slug: 'guildalf',
+      name: communityName,
+      mcpUrl: RECIPE_URL_PLACEHOLDER,
+    });
+    const renderRemoteConfig = () => recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => mcpUrl);
 
     if (kitClient.configFormat === 'portal') {
       entries[`${surfaceId}/${surfaceId}-manifest.json`] = json({
@@ -377,7 +383,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
     }
 
     if (kitClient.id === OPENAI_CLIENT_ID) {
-      entries[`${surfaceId}/.codex/config.toml`] = `${recipe.remoteConfig}\n`;
+      entries[`${surfaceId}/.codex/config.toml`] = `${renderRemoteConfig()}\n`;
       entries[`${surfaceId}/chatgpt-app.json`] = json({
         name: 'guildalf',
         displayName: communityName,
@@ -430,7 +436,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         'name = "Guildalf"',
         '',
       ].join('\n');
-      entries[`${surfaceId}/settings.json`] = `${recipe.remoteConfig}\n`;
+      entries[`${surfaceId}/settings.json`] = `${renderRemoteConfig()}\n`;
       continue;
     }
 
@@ -502,7 +508,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
     }
 
     const configFile = defaultConfigFileForSurface(surfaceId, kitClient);
-    entries[`${surfaceId}/${configFile}`] = `${recipe.remoteConfig}\n`;
+    entries[`${surfaceId}/${configFile}`] = `${renderRemoteConfig()}\n`;
   }
 
   return entries;
