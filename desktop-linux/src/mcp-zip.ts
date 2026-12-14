@@ -5,6 +5,7 @@ import {
   PRC_BLOCKED_DOMAINS,
   getClient,
   renderClientRecipe,
+  resolveClientId,
   type AiClientEntry,
 } from '@colorado-startups/character-kit/registry';
 import { ALLOWED_SURFACES, type ForumMode, type SurfaceId } from './quests.ts';
@@ -20,9 +21,11 @@ export interface SurfaceDescriptor {
   readonly configPath: string;
 }
 
+const OPENAI_CLIENT_ID = resolveClientId('chatgpt');
+
 function resolveKitClientForSurface(surfaceId: SurfaceId): AiClientEntry | null {
   if (surfaceId === 'mcp-registry') return null;
-  if (surfaceId === 'copilot') return getClient('github-copilot');
+  if (surfaceId === 'copilot') return getClient('vscode');
   return getClient(surfaceId);
 }
 
@@ -31,7 +34,8 @@ function defaultConfigFileForSurface(surfaceId: SurfaceId, kitClient: AiClientEn
   if (!kitClient) return 'mcp.json';
   if (kitClient.configFormat === 'portal') return `${surfaceId}-manifest.json`;
   if (kitClient.remoteConfigKind === 'vscodeServers') return 'mcp-config.json';
-  if (kitClient.configFormat === 'toml' && kitClient.aliases.length === 2) return 'mcp.json';
+  if (kitClient.id === OPENAI_CLIENT_ID) return 'mcp.json';
+  if (kitClient.remoteConfigKind === 'tomlMcpServers') return 'mcp.json';
   if (kitClient.id !== surfaceId && kitClient.aliases.includes(surfaceId)) {
     return kitClient.configFormat === 'json' && kitClient.remoteConfigKind === 'mcpServers'
       ? `${surfaceId}_mcp_servers.json`
@@ -372,7 +376,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       continue;
     }
 
-    if (kitClient.configFormat === 'toml' && kitClient.aliases.length === 2) {
+    if (kitClient.id === OPENAI_CLIENT_ID) {
       entries[`${surfaceId}/.codex/config.toml`] = `${recipe.remoteConfig}\n`;
       entries[`${surfaceId}/chatgpt-app.json`] = json({
         name: 'guildalf',
@@ -390,6 +394,27 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       });
       entries[`${surfaceId}/mcp.json`] = json({ mcpServers: { guildalf: { url: mcpUrl } } });
       entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'tomlMcpServers') {
+      entries[`${surfaceId}/mcp.json`] = json({ mcpServers: { guildalf: { url: mcpUrl } } });
+      entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+      continue;
+    }
+
+    if (kitClient.remoteConfigKind === 'gooseYaml') {
+      entries[`${surfaceId}/config.yaml`] = [
+        'extensions:',
+        '  guildalf:',
+        '    enabled: true',
+        '    name: guildalf',
+        `    display_name: ${JSON.stringify(communityName)}`,
+        '    type: streamable_http',
+        `    uri: ${JSON.stringify(mcpUrl)}`,
+        '    timeout: 300',
+        '',
+      ].join('\n');
       continue;
     }
 
@@ -425,8 +450,12 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       continue;
     }
 
-    const configFile = defaultConfigFileForSurface(surfaceId, kitClient);
-    entries[`${surfaceId}/${configFile}`] = `${recipe.remoteConfig}\n`;
+    if (kitClient.remoteConfigKind === 'vscodeServers') {
+      entries[`${surfaceId}/mcp-config.json`] = json({
+        mcpServers: { guildalf: { type: 'http', url: mcpUrl, tools: ['*'] } },
+      });
+      continue;
+    }
 
     if (kitClient.configPath.includes('.gemini')) {
       entries[`${surfaceId}/plugin.json`] = json({
@@ -437,7 +466,12 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         license: 'Apache-2.0',
         repository: EXPECTED_REPO_URL,
       });
-    } else if (!kitClient.configPath.includes('/') && kitClient.configFormat === 'json') {
+      entries[`${surfaceId}/mcp_config.json`] = json({ mcpServers: { guildalf: { serverUrl: mcpUrl } } });
+      entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+      continue;
+    }
+
+    if (!kitClient.configPath.includes('/') && kitClient.configFormat === 'json') {
       entries[`${surfaceId}/.claude-plugin/plugin.json`] = json({
         name: 'guildalf',
         displayName: communityName,
@@ -447,15 +481,28 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         repository: EXPECTED_REPO_URL,
         skills: ['./skills/'],
       });
+      entries[`${surfaceId}/.mcp.json`] = json({ mcpServers: { guildalf: { type: 'http', url: mcpUrl } } });
+      entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+      continue;
     }
 
-    if (
-      kitClient.remoteCliTemplate !== null ||
-      kitClient.configPath.includes('.gemini') ||
-      (!kitClient.configPath.includes('/') && kitClient.configFormat === 'json')
-    ) {
-      entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+    if (kitClient.id !== surfaceId && kitClient.aliases.includes(surfaceId)) {
+      entries[`${surfaceId}/${surfaceId}_mcp_servers.json`] = json({
+        mcpServers: { guildalf: { type: 'streamable', url: mcpUrl } },
+      });
+      continue;
     }
+
+    if (kitClient.configPath.endsWith('mcp_config.json')) {
+      entries[`${surfaceId}/mcp_config.json`] = json({
+        mcpServers: { guildalf: { url: mcpUrl, transport: 'http' } },
+      });
+      entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+      continue;
+    }
+
+    const configFile = defaultConfigFileForSurface(surfaceId, kitClient);
+    entries[`${surfaceId}/${configFile}`] = `${recipe.remoteConfig}\n`;
   }
 
   return entries;

@@ -175,8 +175,11 @@ export const ANTI_GAMING = {
 const EXCLUDED_KIT_CLIENTS = new Set(['ollama', 'cursor', 'windsurf']);
 
 function toGuildalfClientSlugs(client: (typeof AI_CLIENTS)[number]): string[] {
-  if (client.configFormat === 'toml' && client.aliases.length > 0) {
+  if (client.id === 'openai') {
     return [client.aliases.join('_').replaceAll('-', '_')];
+  }
+  if (client.id === 'grok') {
+    return [client.aliases[0].replaceAll('-', '_')];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
     return ['copilot_cli'];
@@ -191,9 +194,7 @@ function toGuildalfClientSlugs(client: (typeof AI_CLIENTS)[number]): string[] {
 const derivedKitClients = AI_CLIENTS.filter(
   (client) => isAllowedAiClient(client.id) && !EXCLUDED_KIT_CLIENTS.has(client.id)
 );
-const leadKitClient = derivedKitClients.find(
-  (client) => client.configFormat === 'toml' && client.aliases.length === 2
-);
+const leadKitClient = derivedKitClients.find((client) => client.id === 'openai');
 const orderedKitClients = leadKitClient
   ? [leadKitClient, ...derivedKitClients.filter((client) => client !== leadKitClient)]
   : derivedKitClients;

@@ -57,7 +57,7 @@ export function buildBrowserRegistryModule() {
   if (!importRe.test(mjsText)) {
     throw new Error('Unexpected registry/index.mjs header format; cannot inline ai-clients.json for browser bundle.');
   }
-  return mjsText.replace(importRe, `const registryData = ${jsonText};`);
+  return mjsText.replace(importRe, () => `const registryData = ${jsonText};`);
 }
 
 export function auditDistHygiene(distDir) {

@@ -12,7 +12,7 @@ export type RankName = 'Trailhead' | 'Foothills' | 'Basecamp' | 'Timberline' | '
 const EXCLUDED_KIT_CLIENTS = new Set(['ollama', 'cursor', 'windsurf']);
 
 function toSurfaceIds(client: (typeof AI_CLIENTS)[number]): string[] {
-  if (client.configFormat === 'toml' && client.aliases.length === 1) {
+  if (client.id === 'grok') {
     return [client.aliases[0]];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
@@ -27,9 +27,7 @@ function toSurfaceIds(client: (typeof AI_CLIENTS)[number]): string[] {
 const derivedKitSurfaces = AI_CLIENTS.filter(
   (client) => isAllowedAiClient(client.id) && !EXCLUDED_KIT_CLIENTS.has(client.id)
 );
-const leadSurface = derivedKitSurfaces.find(
-  (client) => client.configFormat === 'toml' && client.aliases.length === 2
-);
+const leadSurface = derivedKitSurfaces.find((client) => client.id === 'openai');
 const orderedKitSurfaces = leadSurface
   ? [leadSurface, ...derivedKitSurfaces.filter((client) => client !== leadSurface)]
   : derivedKitSurfaces;

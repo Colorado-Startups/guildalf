@@ -21,6 +21,7 @@ import {
   getClient,
   isAllowedAiClient,
   renderClientRecipe,
+  resolveClientId,
   type AiClientEntry,
 } from '../worker/node_modules/@colorado-startups/character-kit/registry/index.mjs';
 
@@ -31,38 +32,35 @@ export const EXPECTED_SERVER_NAME = 'io.github.Colorado-Startups/guildalf';
 export const EXPECTED_REPO_URL = 'https://github.com/Colorado-Startups/guildalf';
 export const PLUGIN_VERSION = '0.3.0';
 
+const OPENAI_CLIENT_ID = resolveClientId('chatgpt');
+const OLLAMA_CLIENT_ID = resolveClientId('ollmcp');
 const EXCLUDED_KIT_CLIENTS = new Set(['cursor']);
 
 function isGuildalfPackagedClient(client: AiClientEntry): boolean {
   if (!isAllowedAiClient(client.id) || EXCLUDED_KIT_CLIENTS.has(client.id)) {
     return false;
   }
-  if (client.remoteConfigKind === 'windsurfServerUrl') {
-    return false;
-  }
-  if (client.configFormat === 'json' && client.aliases.length === 1 && client.remoteCliTemplate !== null) {
+  if (client.remoteConfigKind === 'windsurfServerUrl' || client.id === OLLAMA_CLIENT_ID) {
     return false;
   }
   return true;
 }
 
 function toSurfaceIds(client: AiClientEntry): string[] {
-  if (client.configFormat === 'toml' && client.aliases.length === 1) {
+  if (client.remoteConfigKind === 'tomlMcpServers' && client.id !== OPENAI_CLIENT_ID) {
     return [client.aliases[0]];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
     return ['copilot'];
   }
-  if (client.configFormat === 'json' && client.aliases.length === 1) {
+  if (client.configFormat === 'json' && client.remoteConfigKind === 'mcpServers' && client.remoteCliTemplate === null) {
     return [client.id, ...client.aliases];
   }
   return [client.id];
 }
 
 const derivedKitSurfaces = AI_CLIENTS.filter(isGuildalfPackagedClient);
-const leadKitSurface = derivedKitSurfaces.find(
-  (client) => client.configFormat === 'toml' && client.aliases.length === 2
-);
+const leadKitSurface = derivedKitSurfaces.find((client) => client.id === OPENAI_CLIENT_ID);
 const orderedKitSurfaces = leadKitSurface
   ? [leadKitSurface, ...derivedKitSurfaces.filter((client) => client !== leadKitSurface)]
   : derivedKitSurfaces;
@@ -146,7 +144,7 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   if (!kitClient) {
     return ['mcp.json'];
   }
-  if (kitClient.configFormat === 'toml' && kitClient.aliases.length === 2) {
+  if (kitClient.id === OPENAI_CLIENT_ID) {
     return ['.codex/config.toml', 'chatgpt-app.json', 'plugin.json', 'mcp.json', 'skills/guildalf/SKILL.md'];
   }
   if (!kitClient.configPath.includes('/') && kitClient.configFormat === 'json') {
@@ -161,7 +159,7 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   if (kitClient.remoteConfigKind === 'opencodeMcp') {
     return ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'];
   }
-  if (kitClient.configFormat === 'toml' && kitClient.aliases.length === 1) {
+  if (kitClient.remoteConfigKind === 'tomlMcpServers') {
     return ['mcp.json', 'skills/guildalf/SKILL.md'];
   }
   if (kitClient.id !== surfaceId && kitClient.aliases.includes(surfaceId)) {
@@ -576,7 +574,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     if (!kitClient) continue;
     const recipe = renderClientRecipe(kitClient, { slug: 'guildalf', name: 'Guildalf', mcpUrl });
 
-    if (kitClient.configFormat === 'toml' && kitClient.aliases.length === 2) {
+    if (kitClient.id === OPENAI_CLIENT_ID) {
       emitFile(
         outDir,
         `${surface}/.codex/config.toml`,
@@ -853,7 +851,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       continue;
     }
 
-    if (kitClient.configFormat === 'toml' && kitClient.aliases.length === 1) {
+    if (kitClient.remoteConfigKind === 'tomlMcpServers') {
       emitJson(
         outDir,
         `${surface}/mcp.json`,
