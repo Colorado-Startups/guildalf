@@ -91,10 +91,11 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     assert.match(codexToml, /\[mcp_servers\.guildalf\]/);
     assert.ok(codexToml.includes(`url = "${customMcpUrl}"`));
     const chatgptApp = JSON.parse(readFileSync(join(outDir, 'openai/chatgpt-app.json'), 'utf8')) as {
-      mcp: { transport: string; url: string };
+      mcp: Record<string, unknown>;
     };
     assert.equal(chatgptApp.mcp.transport, 'streamable-http');
     assert.equal(chatgptApp.mcp.url, customMcpUrl);
+    assert.equal(Object.hasOwn(chatgptApp.mcp, 'oauth_protected_resource'), false);
     const openaiPlugin = JSON.parse(readFileSync(join(outDir, 'openai/plugin.json'), 'utf8')) as {
       $schema: string;
       name: string;
@@ -215,16 +216,8 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     // 13) Official MCP Registry & Enterprise
     const registryServer = JSON.parse(readFileSync(join(outDir, 'mcp-registry/server.json'), 'utf8'));
     assert.deepEqual(validateServerManifest(registryServer), []);
-    const prm = JSON.parse(
-      readFileSync(join(outDir, 'mcp-registry/.well-known/oauth-protected-resource'), 'utf8')
-    ) as {
-      resource: string;
-      authorization_servers: string[];
-      bearer_methods_supported: string[];
-    };
-    assert.equal(prm.resource, customMcpUrl);
-    assert.deepEqual(prm.authorization_servers, ['https://guildalf-demo.coloradostartups.workers.dev']);
-    assert.deepEqual(prm.bearer_methods_supported, ['header']);
+    const removedPrmFile = `mcp-registry/.well-known/${['oauth', 'protected', 'resource'].join('-')}`;
+    assert.equal(existsSync(join(outDir, removedPrmFile)), false);
   });
 });
 

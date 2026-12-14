@@ -48,17 +48,6 @@ function readOnlyAnnotations(title: string) {
   } as const;
 }
 
-export interface ProtectedResourceMetadata {
-  resource: string;
-  authorization_servers: string[];
-  bearer_methods_supported: string[];
-  scopes_supported: string[];
-  resource_name: string;
-  resource_documentation: string;
-  resource_policy_uri: string;
-  resource_tos_uri: string;
-}
-
 export const MCP_TOOLS = [
   {
     name: 'list_halls',
@@ -176,21 +165,6 @@ export const MCP_TOOLS = [
   },
 ] as const;
 
-export function buildProtectedResourceMetadata(env: WorkerEnv): ProtectedResourceMetadata {
-  const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
-  const communityName = env.COMMUNITY_NAME || 'Colorado Startups';
-  return {
-    resource: `${siteUrl}/mcp`,
-    authorization_servers: [siteUrl],
-    bearer_methods_supported: ['header'],
-    scopes_supported: ['guildalf:read', 'halls:read', 'topics:read', 'sparks:read'],
-    resource_name: `Guildalf (${communityName})`,
-    resource_documentation: `${siteUrl}/mcp`,
-    resource_policy_uri: `${siteUrl}/tiers`,
-    resource_tos_uri: 'https://github.com/Colorado-Startups/guildalf/blob/main/LICENSE',
-  };
-}
-
 export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
   const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
   return {
@@ -199,7 +173,6 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
     community: env.COMMUNITY_NAME || 'Colorado Startups',
     mcp_protocol_version: env.MCP_PROTOCOL_VERSION || '2025-06-18',
     mcp_endpoint: `${siteUrl}/mcp`,
-    oauth_protected_resource: `${siteUrl}/.well-known/oauth-protected-resource`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
       public_financial_figures: false,

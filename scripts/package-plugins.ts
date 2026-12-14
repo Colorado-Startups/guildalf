@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { buildProtectedResourceMetadata } from '../worker/src/mcp.ts';
 
 export const DEFAULT_MCP_URL = 'https://guild.coloradostartups.org/mcp';
 export const EXPECTED_SERVER_SCHEMA =
@@ -132,7 +131,7 @@ export const SURFACE_REQUIRED_FILES: Readonly<Record<SurfaceId, readonly string[
   goose: ['config.yaml'],
   zed: ['extension.toml', 'settings.json'],
   copilot: ['mcp-config.json'],
-  'mcp-registry': ['server.json', '.well-known/oauth-protected-resource', 'OAUTH-SPEC.md'],
+  'mcp-registry': ['server.json', 'OAUTH-SPEC.md'],
 };
 
 function getDefaultRepoRoot(): string {
@@ -427,12 +426,11 @@ function buildSolidPng(width: number, height: number, rgba: readonly [number, nu
   return out;
 }
 
-function buildM365OAuthNotes(mcpUrl: string, protectedResourceUrl: string): string {
+function buildM365OAuthNotes(mcpUrl: string): string {
   return [
     '# Guildalf Microsoft 365 Copilot OAuth 2.1 PKCE Setup',
     '',
     `- **Remote MCP Endpoint**: \`${mcpUrl}\``,
-    `- **RFC 9728 Protected Resource Metadata**: \`${protectedResourceUrl}\``,
     '- **Auth Type**: `OAuthPluginVault` (`PKCE` S256, zero client secrets stored in `m365-copilot-manifest.json`)',
     '- **Redirect URI**: `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`',
     '- **Scopes**: `guildalf:read halls:read topics:read sparks:read`',
@@ -444,13 +442,12 @@ function buildM365OAuthNotes(mcpUrl: string, protectedResourceUrl: string): stri
   ].join('\n');
 }
 
-function buildRegistryOAuthSpec(mcpUrl: string, protectedResourceUrl: string): string {
+function buildRegistryOAuthSpec(mcpUrl: string): string {
   return [
-    '# Guildalf Official MCP Registry and RFC 9728 OAuth 2.1 Spec',
+    '# Guildalf Official MCP Registry OAuth 2.1 Spec',
     '',
     `- **Registry ID**: \`${EXPECTED_SERVER_NAME}\``,
     `- **Transport**: Streamable HTTP (\`${mcpUrl}\`)`,
-    `- **Protected Resource Metadata (RFC 9728)**: \`${protectedResourceUrl}\``,
     '- **Flow**: OAuth 2.1 Authorization Code + PKCE (`S256`), Bearer token in `Authorization` header only.',
     '- **Tool Safety**: All 7 tools declare `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.',
     '',
@@ -478,7 +475,6 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
   const mcpUrl = options.mcpUrl || DEFAULT_MCP_URL;
   const parsedUrl = validateMcpUrl(mcpUrl);
   const origin = parsedUrl.origin;
-  const protectedResourceUrl = `${origin}/.well-known/oauth-protected-resource`;
 
   const serverJsonPath = join(repoRoot, 'server.json');
   const skillPath = join(repoRoot, 'skills', 'guildalf', 'SKILL.md');
@@ -516,11 +512,6 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
   }
 
   const files: string[] = [];
-  const baseMeta = buildProtectedResourceMetadata({ SITE_URL: origin });
-  const protectedResourcePayload = {
-    ...baseMeta,
-    resource: mcpUrl,
-  };
 
   // 1) OpenAI ChatGPT / Codex
   emitFile(
@@ -548,7 +539,6 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       mcp: {
         transport: 'streamable-http',
         url: mcpUrl,
-        oauth_protected_resource: protectedResourceUrl,
       },
       extensions: {
         'com.openai': {
@@ -709,7 +699,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
   );
   emitFile(outDir, 'm365-copilot/color.png', buildSolidPng(192, 192, [0, 25, 112, 255]), files);
   emitFile(outDir, 'm365-copilot/outline.png', buildSolidPng(32, 32, [255, 255, 255, 255]), files);
-  emitFile(outDir, 'm365-copilot/OAUTH-PKCE.md', buildM365OAuthNotes(mcpUrl, protectedResourceUrl), files);
+  emitFile(outDir, 'm365-copilot/OAUTH-PKCE.md', buildM365OAuthNotes(mcpUrl), files);
 
   // 4) Antigravity Desktop
   emitJson(
@@ -919,8 +909,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
 
   // 13) Official MCP Registry & Enterprise
   emitFile(outDir, 'mcp-registry/server.json', `${JSON.stringify(serverManifest, null, 2)}\n`, files);
-  emitJson(outDir, 'mcp-registry/.well-known/oauth-protected-resource', protectedResourcePayload, files);
-  emitFile(outDir, 'mcp-registry/OAUTH-SPEC.md', buildRegistryOAuthSpec(mcpUrl, protectedResourceUrl), files);
+  emitFile(outDir, 'mcp-registry/OAUTH-SPEC.md', buildRegistryOAuthSpec(mcpUrl), files);
 
   return {
     outDir,
@@ -1029,16 +1018,11 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
       errors.push(`${relPath}: contains content copied from repo CLAUDE.md`);
     }
 
-    if (relPath.endsWith('.json') || relPath === 'mcp-registry/.well-known/oauth-protected-resource') {
+    if (relPath.endsWith('.json')) {
       try {
         const parsed = JSON.parse(text) as unknown;
         if (relPath === 'mcp-registry/server.json') {
           errors.push(...validateServerManifest(parsed, text));
-        }
-        if (relPath === 'mcp-registry/.well-known/oauth-protected-resource') {
-          if (!isPlainObject(parsed) || typeof parsed.resource !== 'string' || !Array.isArray(parsed.authorization_servers)) {
-            errors.push(`${relPath}: invalid RFC 9728 protected resource metadata payload`);
-          }
         }
       } catch (err) {
         errors.push(`${relPath}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);

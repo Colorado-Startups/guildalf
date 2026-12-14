@@ -101,6 +101,11 @@ pub fn build_starter_guildalf_worker_js(script_name: &str, community_name: &str)
         "const COMMUNITY_NAME = {safe_comm};\n\
 const TOOLS = [{{ name: 'guild_status', description: 'Return Guildalf Worker and D1 status', inputSchema: {{ type: 'object', properties: {{}} }} }}];\n\
 function isPlainObject(v) {{ return v !== null && typeof v === 'object' && !Array.isArray(v); }}\n\
+function readJson(req, data) {{\n  \
+if (req.method !== 'GET' && req.method !== 'HEAD') return Response.json({{ error: 'method_not_allowed' }}, {{ status: 405, headers: {{ allow: 'GET, HEAD' }} }});\n  \
+const res = Response.json(data, {{ status: 200 }});\n  \
+return req.method === 'HEAD' ? new Response(null, {{ status: 200, headers: res.headers }}) : res;\n\
+}}\n\
 function dispatchRpc(rpc, env) {{\n  \
 const id = isPlainObject(rpc) ? (rpc.id ?? null) : null;\n  \
 if (!isPlainObject(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return {{ jsonrpc: '2.0', id, error: {{ code: -32600, message: 'Invalid Request' }} }};\n  \
@@ -114,8 +119,7 @@ return {{ jsonrpc: '2.0', id, error: {{ code: -32601, message: 'Method not found
 }}\n\
 export default {{ async fetch(req, env) {{\n  \
 const u = new URL(req.url);\n  \
-if (u.pathname === '/health' && req.method === 'GET') return Response.json({{ ok: true, service: 'guildalf', script: '{clean}', community: env.COMMUNITY_NAME || COMMUNITY_NAME, storage: {{ d1: Boolean(env.DB), r2: Boolean(env.MEDIA) }} }}, {{ status: 200 }});\n  \
-if (u.pathname === '/.well-known/oauth-protected-resource' && req.method === 'GET') return Response.json({{ resource: `${{u.origin}}/mcp`, authorization_servers: [] }}, {{ status: 200 }});\n  \
+if (u.pathname === '/health') return readJson(req, {{ ok: true, service: 'guildalf', script: '{clean}', community: env.COMMUNITY_NAME || COMMUNITY_NAME, storage: {{ d1: Boolean(env.DB), r2: Boolean(env.MEDIA) }} }});\n  \
 if (u.pathname === '/mcp') {{\n    \
 if (req.method === 'OPTIONS') return new Response(null, {{ status: 204, headers: {{ allow: 'POST, OPTIONS' }} }});\n    \
 if (req.method !== 'POST') return Response.json({{ error: 'Method not allowed; use POST /mcp' }}, {{ status: 405, headers: {{ allow: 'POST, OPTIONS' }} }});\n    \
@@ -127,7 +131,8 @@ return out.length ? Response.json(out, {{ status: 200 }}) : new Response(null, {
 const res = dispatchRpc(rpc, env);\n    \
 if (res === null) return new Response(null, {{ status: 202 }});\n    \
 return Response.json(res, {{ status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200 }});\n  }}\n  \
-return Response.json({{ ok: true, service: 'guildalf', script: '{clean}', mcpUrl: `${{u.origin}}/mcp` }}, {{ status: 200 }});\n}} }};\n"
+if (u.pathname === '/') return readJson(req, {{ ok: true, service: 'guildalf', script: '{clean}', mcpUrl: `${{u.origin}}/mcp` }});\n  \
+return Response.json({{ error: 'not_found' }}, {{ status: 404 }});\n}} }};\n"
     )
 }
 
@@ -234,7 +239,7 @@ impl<'a> Client<'a> {
             Err(DeployError::Refused(msg)) if msg.to_ascii_lowercase().contains("already exists") => {
                 let list = self.call_json(Method::GET, &format!("/accounts/{acct}/d1/database?name={clean_name}"), None, None).await?;
                 let dbs: Vec<D1Database> = serde_json::from_value(list).map_err(|e| DeployError::Network(scrub(&e.to_string(), self.bearer)))?;
-                dbs.into_iter().find(|d| d.name == clean_name).ok_or_else(|| DeployError::Refused(msg))
+                dbs.into_iter().find(|d| d.name == clean_name).ok_or(DeployError::Refused(msg))
             }
             Err(err) => Err(err),
         }
@@ -329,7 +334,14 @@ mod tests {
         assert!(js.contains("if (res === null) return new Response(null, { status: 202 });"));
         assert!(js.contains("if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { allow: 'POST, OPTIONS' } });"));
         assert!(js.contains("if (req.method !== 'POST') return Response.json({ error: 'Method not allowed; use POST /mcp' }, { status: 405, headers: { allow: 'POST, OPTIONS' } });"));
-        assert!(js.contains("'/.well-known/oauth-protected-resource'") && js.contains("'/health'"));
+        assert!(js.contains("function readJson(req, data)"));
+        assert!(js.contains("if (req.method !== 'GET' && req.method !== 'HEAD') return Response.json({ error: 'method_not_allowed' }, { status: 405, headers: { allow: 'GET, HEAD' } });"));
+        assert!(js.contains("return req.method === 'HEAD' ? new Response(null, { status: 200, headers: res.headers }) : res;"));
+        assert!(js.contains("if (u.pathname === '/health') return readJson(req, { ok: true, service: 'guildalf', script: 'my-guild', community: env.COMMUNITY_NAME || COMMUNITY_NAME, storage: { d1: Boolean(env.DB), r2: Boolean(env.MEDIA) } });"));
+        assert!(js.contains("if (u.pathname === '/') return readJson(req, { ok: true, service: 'guildalf', script: 'my-guild', mcpUrl: `${u.origin}/mcp` });"));
+        assert!(!js.contains(&format!("/.well-known/{}-{}-{}", "oauth", "protected", "resource")));
+        assert!(js.ends_with("return Response.json({ error: 'not_found' }, { status: 404 });\n} };\n"));
+        assert!(!js.ends_with("{ status: 200 });\n} };\n"));
     }
 
     #[test]
