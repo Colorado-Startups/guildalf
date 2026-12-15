@@ -135,10 +135,12 @@ let rpc; try {{ rpc = await req.json(); }} catch {{ return Response.json({{ json
 if (Array.isArray(rpc)) {{\n      \
 if (rpc.length === 0) return Response.json({{ jsonrpc: '2.0', id: null, error: {{ code: -32600, message: 'Invalid Request' }} }}, {{ status: 400 }});\n      \
 const out = rpc.map((item) => dispatchRpc(item, env)).filter((res) => res !== null);\n      \
-return out.length ? Response.json(out, {{ status: 200 }}) : new Response(null, {{ status: 202 }});\n    }}\n    \
+const proto = out.map((res) => res?.result?.protocolVersion).find((v) => typeof v === 'string');\n      \
+return out.length ? Response.json(out, {{ status: 200, headers: proto ? {{ 'MCP-Protocol-Version': proto }} : undefined }}) : new Response(null, {{ status: 202 }});\n    }}\n    \
 const res = dispatchRpc(rpc, env);\n    \
 if (res === null) return new Response(null, {{ status: 202 }});\n    \
-return Response.json(res, {{ status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200 }});\n  }}\n  \
+const proto = typeof res?.result?.protocolVersion === 'string' ? res.result.protocolVersion : '';\n    \
+return Response.json(res, {{ status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200, headers: proto ? {{ 'MCP-Protocol-Version': proto }} : undefined }});\n  }}\n  \
 if (u.pathname === '/') return readJson(req, {{ ok: true, service: 'guildalf', script: '{clean}', mcpUrl: `${{u.origin}}/mcp` }});\n  \
 return Response.json({{ error: 'not_found' }}, {{ status: 404 }});\n}} }};\n"
     )
@@ -336,7 +338,7 @@ mod tests {
     fn starter_worker_mcp_handles_initialize_notifications_options_and_get() {
         let js = build_starter_guildalf_worker_js("my-guild", "Colorado Founders");
         assert!(js.contains("rpc.method === 'initialize'") && js.contains("rpc.method === 'server/discover'"));
-        assert!(js.contains("LEGACY_PROTOCOLS") && js.contains("LATEST_PROTOCOL") && js.contains("status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200"));
+        assert!(js.contains("LEGACY_PROTOCOLS") && js.contains("LATEST_PROTOCOL") && js.contains("MCP-Protocol-Version") && js.contains("status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200"));
         assert!(js.contains("const isNotification = !Object.prototype.hasOwnProperty.call(rpc, 'id') || rpc.id === undefined;"));
         assert!(js.contains("if (isNotification || rpc.method === 'notifications/initialized') return null;"));
         assert!(js.contains("if (res === null) return new Response(null, { status: 202 });"));
