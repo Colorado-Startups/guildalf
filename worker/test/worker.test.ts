@@ -137,6 +137,8 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
   assert.equal(res.status, 200);
   const card = await readJson<{
     service: string;
+    mcp_protocol_version: string;
+    supported_protocol_versions: string[];
     privacy: { public_financial_figures: boolean };
     tiers: Array<{ code: string; name: string }>;
     regions: string[];
@@ -145,6 +147,9 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
   }>(res);
 
   assert.equal(card.service, 'guildalf');
+  assert.equal(card.mcp_protocol_version, '2026-07-28');
+  assert.ok(card.supported_protocol_versions.includes('2026-07-28'));
+  assert.ok(card.supported_protocol_versions.includes('2025-11-25'));
   assert.equal(card.privacy.public_financial_figures, false);
   assert.equal(card.tiers.length, 6);
   assert.deepEqual(
@@ -176,8 +181,10 @@ test('POST /mcp handles server/discover, initialize negotiation, tools/list, and
     TEST_ENV
   );
   assert.equal(discRes.status, 200);
+  assert.equal(discRes.headers.get('MCP-Protocol-Version'), '2026-07-28');
   const discBody = await readJson<{ result: { protocolVersion: string; supportedProtocolVersions: string[] } }>(discRes);
   assert.equal(discBody.result.protocolVersion, '2026-07-28');
+  assert.ok(discBody.result.supportedProtocolVersions.includes('2026-07-28'));
   assert.ok(discBody.result.supportedProtocolVersions.includes('2025-11-25'));
 
   const initRes = await handleRequest(
@@ -189,6 +196,7 @@ test('POST /mcp handles server/discover, initialize negotiation, tools/list, and
     TEST_ENV
   );
   assert.equal(initRes.status, 200);
+  assert.equal(initRes.headers.get('MCP-Protocol-Version'), '2025-11-25');
   const initBody = await readJson<{ result: { protocolVersion: string; serverInfo: { name: string } } }>(initRes);
   assert.equal(initBody.result.serverInfo.name, 'guildalf');
   assert.equal(initBody.result.protocolVersion, '2025-11-25');
@@ -202,8 +210,9 @@ test('POST /mcp handles server/discover, initialize negotiation, tools/list, and
     TEST_ENV
   );
   assert.equal(clampRes.status, 200);
+  assert.equal(clampRes.headers.get('MCP-Protocol-Version'), '2025-11-25');
   const clampBody = await readJson<{ result: { protocolVersion: string } }>(clampRes);
-  assert.notEqual(clampBody.result.protocolVersion, '2026-07-28');
+  assert.equal(clampBody.result.protocolVersion, '2025-11-25');
 
   const listRes = await handleRequest(
     new Request('https://community.coloradostartups.org/mcp', {

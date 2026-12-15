@@ -2,8 +2,9 @@
 // Guildalf Streamable HTTP MCP discovery (GET /mcp) and JSON-RPC 2.0 handler (POST /mcp).
 
 import {
+  DEFAULT_PROTOCOL_VERSION,
+  DUAL_SPEC_PROTOCOL_VERSIONS,
   LATEST_PROTOCOL_VERSION,
-  LEGACY_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from '@colorado-startups/character-kit/worker';
 import {
@@ -170,8 +171,6 @@ export const MCP_TOOLS = [
   },
 ] as const;
 
-const LEGACY_PROTOCOLS: readonly string[] = SUPPORTED_PROTOCOL_VERSIONS.filter((v) => v !== LATEST_PROTOCOL_VERSION);
-
 export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
   const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
   return {
@@ -179,7 +178,7 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
     version: SERVICE_VERSION,
     community: env.COMMUNITY_NAME || 'Colorado Startups',
     mcp_protocol_version: env.MCP_PROTOCOL_VERSION || LATEST_PROTOCOL_VERSION,
-    supported_protocol_versions: [...SUPPORTED_PROTOCOL_VERSIONS],
+    supported_protocol_versions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
     mcp_endpoint: `${siteUrl}/mcp`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
@@ -263,7 +262,7 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
       id,
       {
         protocolVersion: LATEST_PROTOCOL_VERSION,
-        supportedProtocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+        supportedProtocolVersions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'guildalf', version: SERVICE_VERSION },
         _meta: { 'io.modelcontextprotocol/protocolVersion': LATEST_PROTOCOL_VERSION },
@@ -275,10 +274,12 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
   if (method === 'initialize') {
     const reqParams = isPlainObject(parsed.params) ? parsed.params : {};
     const requested = typeof reqParams.protocolVersion === 'string' ? reqParams.protocolVersion : '';
-    const envFallback = env.MCP_PROTOCOL_VERSION && LEGACY_PROTOCOLS.includes(env.MCP_PROTOCOL_VERSION)
+    const envFallback = env.MCP_PROTOCOL_VERSION && SUPPORTED_PROTOCOL_VERSIONS.includes(env.MCP_PROTOCOL_VERSION as typeof SUPPORTED_PROTOCOL_VERSIONS[number])
       ? env.MCP_PROTOCOL_VERSION
-      : LEGACY_PROTOCOL_VERSION;
-    const protocolVersion = LEGACY_PROTOCOLS.includes(requested) ? requested : envFallback;
+      : DEFAULT_PROTOCOL_VERSION;
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested as typeof SUPPORTED_PROTOCOL_VERSIONS[number])
+      ? requested
+      : envFallback;
     return rpcOk(
       id,
       {
