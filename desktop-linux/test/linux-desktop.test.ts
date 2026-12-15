@@ -835,3 +835,75 @@ test('linux-release.yml enforces ubuntu-22.04, NO_STRIP, SHA-pinned actions, app
     assert.ok(allowedUses.has(ref), `Disallowed or unpinned action ref in linux-release.yml: ${ref}`);
   }
 });
+
+test('starter Worker JS handles server/discover, initialize clamping, batch, and MCP-Protocol-Version headers at runtime', async () => {
+  const rs = readText('src-tauri/src/cloudflare.rs');
+  const marker = 'pub fn build_starter_guildalf_worker_js';
+  const startFn = rs.indexOf(marker);
+  assert.ok(startFn >= 0, 'Missing build_starter_guildalf_worker_js');
+  const openQuote = rs.indexOf('"const COMMUNITY_NAME = {safe_comm};', startFn);
+  const closeQuote = rs.indexOf('\n    )\n}', openQuote);
+  assert.ok(openQuote > 0 && closeQuote > openQuote, 'Could not locate starter worker format literal');
+
+  // Unescape Rust format!(...) template literal into executable ESM Worker source.
+  const rawTemplate = rs.slice(openQuote + 1, closeQuote).replace(/"\s*$/, '');
+  const workerJs = rawTemplate
+    .replace(/\\\r?\n[ \t]*/g, '')
+    .replace(/\\n/g, '\n')
+    .replace(/\\"/g, '"')
+    .replace(/\{\{/g, '{')
+    .replace(/\}\}/g, '}')
+    .replace(/\{safe_comm\}/g, JSON.stringify('Colorado Founders'))
+    .replace(/\{clean\}/g, 'my-guild');
+
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(workerJs, 'utf8').toString('base64')}`);
+  const postMcp = (body: unknown, env: Record<string, unknown> = {}) =>
+    mod.default.fetch(
+      new Request('https://my-guild.workers.dev/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+
+  // 1. Dual-spec server/discover returns 2026-07-28 + MCP-Protocol-Version header.
+  const discoverRes = await postMcp({ jsonrpc: '2.0', id: 1, method: 'server/discover' });
+  assert.equal(discoverRes.status, 200);
+  assert.equal(discoverRes.headers.get('MCP-Protocol-Version'), '2026-07-28');
+  const discoverJson = await discoverRes.json() as { result: { protocolVersion: string; supportedVersions: string[]; supportedProtocolVersions: string[] } };
+  assert.equal(discoverJson.result.protocolVersion, '2026-07-28');
+  assert.ok(discoverJson.result.supportedVersions.includes('2026-07-28'));
+  assert.ok(discoverJson.result.supportedVersions.includes('2025-11-25'));
+  assert.ok(discoverJson.result.supportedProtocolVersions.includes('2026-07-28'));
+  assert.ok(discoverJson.result.supportedProtocolVersions.includes('2025-11-25'));
+
+  // 2. initialize defaults to 2025-11-25 and emits matching header.
+  const initDefault = await postMcp({ jsonrpc: '2.0', id: 2, method: 'initialize', params: {} });
+  assert.equal(initDefault.status, 200);
+  assert.equal(initDefault.headers.get('MCP-Protocol-Version'), '2025-11-25');
+  const initDefaultJson = await initDefault.json() as { result: { protocolVersion: string } };
+  assert.equal(initDefaultJson.result.protocolVersion, '2025-11-25');
+
+  // 3. initialize clamps 2026-07-28 down to 2025-11-25 (legacy negotiation only).
+  const initClamp = await postMcp({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'initialize',
+    params: { protocolVersion: '2026-07-28' },
+  });
+  assert.equal(initClamp.status, 200);
+  assert.equal(initClamp.headers.get('MCP-Protocol-Version'), '2025-11-25');
+  const initClampJson = await initClamp.json() as { result: { protocolVersion: string } };
+  assert.equal(initClampJson.result.protocolVersion, '2025-11-25');
+
+  // 4. Batch request with initialize emits MCP-Protocol-Version header.
+  const batchRes = await postMcp([
+    { jsonrpc: '2.0', id: 4, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+    { jsonrpc: '2.0', id: 5, method: 'ping' },
+  ]);
+  assert.equal(batchRes.status, 200);
+  assert.equal(batchRes.headers.get('MCP-Protocol-Version'), '2025-06-18');
+  const batchJson = await batchRes.json() as Array<{ id: number; result: Record<string, unknown> }>;
+  assert.equal(batchJson.length, 2);
+});

@@ -34,7 +34,6 @@
     "DEMO_MODE": "true",
     "COMMUNITY_NAME": "Guildalf Open Demo",
     "SITE_URL": "https://guildalf-demo.coloradostartups.workers.dev",
-    "MAIN_SITE_URL": "https://guildalf-demo.coloradostartups.workers.dev",
-    "MCP_PROTOCOL_VERSION": "2025-06-18"
+    "MAIN_SITE_URL": "https://guildalf-demo.coloradostartups.workers.dev"
   }
 }

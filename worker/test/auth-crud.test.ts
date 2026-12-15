@@ -76,7 +76,6 @@ function createD1Harness(options: {
       COMMUNITY_NAME: 'Colorado Startups',
       SITE_URL: ORIGIN,
       MAIN_SITE_URL: 'https://coloradostartups.org',
-      MCP_PROTOCOL_VERSION: '2025-06-18',
       SESSION_SECRET: options.sessionSecret ?? TEST_SESSION_SECRET,
       DEMO_MODE: options.demoMode,
       GITHUB_CLIENT_ID: options.githubClientId,

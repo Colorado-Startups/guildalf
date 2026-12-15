@@ -120,7 +120,7 @@ pub fn build_guild_seed_files(
         "name": clean_name, "main": "src/index.ts", "compatibility_date": "2026-12-10", "compatibility_flags": ["nodejs_compat"],
         "observability": { "enabled": true, "logs": { "enabled": true, "head_sampling_rate": 1 }, "traces": { "enabled": true, "head_sampling_rate": 0.1 } },
         "d1_databases": [{ "binding": "DB", "database_name": format!("{clean_name}-db"), "database_id": db_id, "migrations_dir": "migrations" }],
-        "vars": { "COMMUNITY_NAME": clean_comm, "SITE_URL": site_url, "MCP_PROTOCOL_VERSION": "2025-06-18" }
+        "vars": { "COMMUNITY_NAME": clean_comm, "SITE_URL": site_url }
     });
     if let Some(bucket) = r2_bucket.map(str::trim).filter(|s| !s.is_empty()) {
         wrangler_val["r2_buckets"] = json!([{ "binding": "MEDIA", "bucket_name": bucket }]);
@@ -259,7 +259,7 @@ mod tests {
         assert!(bump.contains("gh pr create --draft"));
 
         let wrangler = &cardless.iter().find(|(p, _)| p == "wrangler.jsonc").unwrap().1;
-        assert!(wrangler.contains("\"database_id\": \"d1-uuid-123\"") && !wrangler.contains("r2_buckets"));
+        assert!(wrangler.contains("\"database_id\": \"d1-uuid-123\"") && !wrangler.contains("r2_buckets") && !wrangler.contains("MCP_PROTOCOL_VERSION"));
 
         let with_r2 = build_guild_seed_files("colorado-guild", "Colorado Founders", "https://colorado-guild.workers.dev", Some("d1-uuid-123"), Some("guild-media"), "hybrid_discourse").unwrap();
         assert!(with_r2.iter().find(|(p, _)| p == "wrangler.jsonc").unwrap().1.contains("\"guild-media\""));
