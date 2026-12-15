@@ -177,7 +177,9 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
     service: 'guildalf',
     version: SERVICE_VERSION,
     community: env.COMMUNITY_NAME || 'Colorado Startups',
-    mcp_protocol_version: env.MCP_PROTOCOL_VERSION || LATEST_PROTOCOL_VERSION,
+    mcp_protocol_version: (DUAL_SPEC_PROTOCOL_VERSIONS as readonly string[]).includes(env.MCP_PROTOCOL_VERSION || '')
+      ? env.MCP_PROTOCOL_VERSION
+      : LATEST_PROTOCOL_VERSION,
     supported_protocol_versions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
     mcp_endpoint: `${siteUrl}/mcp`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
@@ -262,6 +264,7 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
       id,
       {
         protocolVersion: LATEST_PROTOCOL_VERSION,
+        supportedVersions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
         supportedProtocolVersions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'guildalf', version: SERVICE_VERSION },

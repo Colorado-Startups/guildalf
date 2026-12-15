@@ -871,8 +871,10 @@ test('starter Worker JS handles server/discover, initialize clamping, batch, and
   const discoverRes = await postMcp({ jsonrpc: '2.0', id: 1, method: 'server/discover' });
   assert.equal(discoverRes.status, 200);
   assert.equal(discoverRes.headers.get('MCP-Protocol-Version'), '2026-07-28');
-  const discoverJson = await discoverRes.json() as { result: { protocolVersion: string; supportedProtocolVersions: string[] } };
+  const discoverJson = await discoverRes.json() as { result: { protocolVersion: string; supportedVersions: string[]; supportedProtocolVersions: string[] } };
   assert.equal(discoverJson.result.protocolVersion, '2026-07-28');
+  assert.ok(discoverJson.result.supportedVersions.includes('2026-07-28'));
+  assert.ok(discoverJson.result.supportedVersions.includes('2025-11-25'));
   assert.ok(discoverJson.result.supportedProtocolVersions.includes('2026-07-28'));
   assert.ok(discoverJson.result.supportedProtocolVersions.includes('2025-11-25'));
 

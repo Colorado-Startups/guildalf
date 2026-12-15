@@ -113,7 +113,7 @@ const id = isPlainObject(rpc) ? (rpc.id ?? null) : null;\n  \
 if (!isPlainObject(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return {{ jsonrpc: '2.0', id, error: {{ code: -32600, message: 'Invalid Request' }} }};\n  \
 const isNotification = !Object.prototype.hasOwnProperty.call(rpc, 'id') || rpc.id === undefined;\n  \
 if (isNotification || rpc.method === 'notifications/initialized') return null;\n  \
-if (rpc.method === 'server/discover') return {{ jsonrpc: '2.0', id, result: {{ protocolVersion: LATEST_PROTOCOL, supportedProtocolVersions: [LATEST_PROTOCOL, ...LEGACY_PROTOCOLS], serverInfo: {{ name: 'guildalf-mcp', version: '1.0.0' }}, capabilities: {{ tools: {{}} }}, _meta: {{ 'io.modelcontextprotocol/protocolVersion': LATEST_PROTOCOL }} }} }};\n  \
+if (rpc.method === 'server/discover') return {{ jsonrpc: '2.0', id, result: {{ protocolVersion: LATEST_PROTOCOL, supportedVersions: [LATEST_PROTOCOL, ...LEGACY_PROTOCOLS], supportedProtocolVersions: [LATEST_PROTOCOL, ...LEGACY_PROTOCOLS], serverInfo: {{ name: 'guildalf-mcp', version: '1.0.0' }}, capabilities: {{ tools: {{}} }}, _meta: {{ 'io.modelcontextprotocol/protocolVersion': LATEST_PROTOCOL }} }} }};\n  \
 if (rpc.method === 'initialize') {{\n    \
 const reqVer = typeof rpc.params?.protocolVersion === 'string' ? rpc.params.protocolVersion : '';\n    \
 const envDefault = LEGACY_PROTOCOLS.includes(env.MCP_PROTOCOL_VERSION) ? env.MCP_PROTOCOL_VERSION : '2025-11-25';\n    \

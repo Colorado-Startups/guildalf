@@ -182,8 +182,10 @@ test('POST /mcp handles server/discover, initialize negotiation, tools/list, and
   );
   assert.equal(discRes.status, 200);
   assert.equal(discRes.headers.get('MCP-Protocol-Version'), '2026-07-28');
-  const discBody = await readJson<{ result: { protocolVersion: string; supportedProtocolVersions: string[] } }>(discRes);
+  const discBody = await readJson<{ result: { protocolVersion: string; supportedVersions: string[]; supportedProtocolVersions: string[] } }>(discRes);
   assert.equal(discBody.result.protocolVersion, '2026-07-28');
+  assert.ok(discBody.result.supportedVersions.includes('2026-07-28'));
+  assert.ok(discBody.result.supportedVersions.includes('2025-11-25'));
   assert.ok(discBody.result.supportedProtocolVersions.includes('2026-07-28'));
   assert.ok(discBody.result.supportedProtocolVersions.includes('2025-11-25'));
 
