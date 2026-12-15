@@ -24,6 +24,12 @@ import {
   resolveClientId,
   type AiClientEntry,
 } from '../worker/node_modules/@colorado-startups/character-kit/registry/index.mjs';
+import {
+  assertSafePublicUrl,
+  buildZip,
+  crc32 as kitCrc32,
+  isBlockedPrcHost as kitIsBlockedPrcHost,
+} from '../worker/src/pack.ts';
 
 export const DEFAULT_MCP_URL = 'https://guild.coloradostartups.org/mcp';
 export const EXPECTED_SERVER_SCHEMA =
@@ -97,11 +103,6 @@ const PRC_DOMAIN_PATTERN = new RegExp(
   `(?:^|[^a-z0-9.-])(?:[a-z0-9-]+\\.)*(?:[a-z0-9-]+\\.cn|${PRC_BLOCKED_DOMAINS.map((d) =>
     d.replaceAll('.', '\\.')
   ).join('|')})(?=$|[^a-z0-9.-]|\\.(?=$|[^a-z0-9-]))`,
-  'i'
-);
-
-const PRC_HOST_EXACT_PATTERN = new RegExp(
-  `(?:^|\\.)(?:cn|${PRC_BLOCKED_DOMAINS.map((d) => d.replaceAll('.', '\\.')).join('|')})$`,
   'i'
 );
 
@@ -195,12 +196,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isBlockedPrcHost(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase().replace(/\.+$/, '');
-  if (!normalized) return false;
-  return PRC_HOST_EXACT_PATTERN.test(normalized);
+  return kitIsBlockedPrcHost(hostname);
 }
 
 export function validateMcpUrl(rawUrl: string): URL {
+  if (/[\r\n"']/.test(rawUrl)) {
+    throw new Error('MCP URL contains unsafe control or quote characters.');
+  }
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -208,19 +210,16 @@ export function validateMcpUrl(rawUrl: string): URL {
     throw new Error(`Invalid MCP URL: ${rawUrl}`);
   }
   const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-  if (parsed.protocol !== 'https:' && !(isLocal && parsed.protocol === 'http:')) {
-    throw new Error(`MCP URL must use https:// (got ${parsed.protocol}): ${rawUrl}`);
+  if (isLocal && parsed.protocol === 'http:') {
+    if (parsed.username || parsed.password) {
+      throw new Error('MCP URL must not embed credentials.');
+    }
+    return parsed;
   }
-  if (parsed.username || parsed.password) {
-    throw new Error('MCP URL must not embed credentials.');
-  }
-  if (isBlockedPrcHost(parsed.hostname)) {
+  if (kitIsBlockedPrcHost(parsed.hostname)) {
     throw new Error(`Blocked PRC-hosted domain in MCP URL: ${parsed.hostname}`);
   }
-  if (/[\r\n"']/.test(rawUrl)) {
-    throw new Error('MCP URL contains unsafe control or quote characters.');
-  }
-  return parsed;
+  return assertSafePublicUrl(rawUrl);
 }
 
 export function scanForbiddenContent(text: string, label: string): string[] {
@@ -401,26 +400,6 @@ function buildAntigravityLogoSvg(): string {
   ].join('\n');
 }
 
-const PNG_CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) {
-    c = PNG_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
 function pngChunk(type: string, data: Uint8Array): Uint8Array {
   const chunk = new Uint8Array(12 + data.length);
   const view = new DataView(chunk.buffer);
@@ -429,7 +408,7 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
     chunk[4 + i] = type.charCodeAt(i);
   }
   chunk.set(data, 8);
-  const crc = crc32(chunk.subarray(4, 8 + data.length));
+  const crc = kitCrc32(chunk.subarray(4, 8 + data.length));
   view.setUint32(8 + data.length, crc, false);
   return chunk;
 }
@@ -1045,76 +1024,19 @@ export interface OpenAiPluginBundle {
 }
 
 /**
- * Builds an uncompressed deterministic PKZIP archive from relative archive entry paths.
+ * Builds a deterministic PKZIP archive from relative archive entry paths via @colorado-startups/character-kit/pack.
  */
 export function createStoredZip(files: Record<string, Uint8Array | string>): Uint8Array {
-  const enc = new TextEncoder();
-  const localParts: Uint8Array[] = [];
-  const centralParts: Uint8Array[] = [];
-  let offset = 0;
-
   const entryNames = Object.keys(files).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (entryNames.length === 0) {
     throw new Error('ZIP archive must contain at least one entry.');
   }
-
-  for (const rawName of entryNames) {
-    if (!rawName || rawName.startsWith('/') || rawName.includes('\\') || rawName.split('/').includes('..')) {
-      throw new Error(`Unsafe ZIP entry path: ${rawName}`);
-    }
-    const rawContent = files[rawName];
-    const nameBytes = enc.encode(rawName);
-    const data = rawContent instanceof Uint8Array ? rawContent : enc.encode(String(rawContent));
-    const crc = crc32(data);
-
-    const lh = new Uint8Array(30 + nameBytes.length);
-    const lv = new DataView(lh.buffer);
-    lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint16(6, 0x0800, true);
-    lv.setUint16(8, 0, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, data.length, true);
-    lv.setUint32(22, data.length, true);
-    lv.setUint16(26, nameBytes.length, true);
-    lh.set(nameBytes, 30);
-
-    const ch = new Uint8Array(46 + nameBytes.length);
-    const cv = new DataView(ch.buffer);
-    cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint16(8, 0x0800, true);
-    cv.setUint16(10, 0, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, data.length, true);
-    cv.setUint32(24, data.length, true);
-    cv.setUint16(28, nameBytes.length, true);
-    cv.setUint32(42, offset, true);
-    ch.set(nameBytes, 46);
-
-    localParts.push(lh, data);
-    centralParts.push(ch);
-    offset += lh.length + data.length;
-  }
-
-  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
-  const eocd = new Uint8Array(22);
-  const ev = new DataView(eocd.buffer);
-  ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, centralParts.length, true);
-  ev.setUint16(10, centralParts.length, true);
-  ev.setUint32(12, centralSize, true);
-  ev.setUint32(16, offset, true);
-
-  const total = offset + centralSize + 22;
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const part of [...localParts, ...centralParts, eocd]) {
-    out.set(part, pos);
-    pos += part.length;
-  }
-  return out;
+  return buildZip(
+    entryNames.map((path) => ({
+      path,
+      content: files[path] instanceof Uint8Array ? files[path] : String(files[path]),
+    }))
+  );
 }
 
 /**
