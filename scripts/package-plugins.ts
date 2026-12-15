@@ -33,7 +33,7 @@ export const EXPECTED_REPO_URL = 'https://github.com/Colorado-Startups/guildalf'
 export const PLUGIN_VERSION = '0.3.0';
 
 const OPENAI_CLIENT_ID = resolveClientId('chatgpt');
-const OLLAMA_CLIENT_ID = resolveClientId('ollmcp');
+const LOCAL_LLM_CLIENT_ID = resolveClientId('ollmcp');
 const RECIPE_URL_PLACEHOLDER = 'https://mcp.invalid/mcp-placeholder';
 const EXCLUDED_KIT_CLIENTS = new Set(['cursor']);
 
@@ -41,7 +41,7 @@ function isGuildalfPackagedClient(client: AiClientEntry): boolean {
   if (!isAllowedAiClient(client.id) || EXCLUDED_KIT_CLIENTS.has(client.id)) {
     return false;
   }
-  if (client.remoteConfigKind === 'windsurfServerUrl' || client.id === OLLAMA_CLIENT_ID) {
+  if (client.configPath.includes('.codeium/') || client.id === LOCAL_LLM_CLIENT_ID) {
     return false;
   }
   return true;
@@ -154,7 +154,7 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   if (kitClient.configFormat === 'portal') {
     return [`${surfaceId}-manifest.json`, 'color.png', 'outline.png', 'OAUTH-PKCE.md'];
   }
-  if (kitClient.configPath.includes('.gemini')) {
+  if (kitClient.aliases.includes('agy')) {
     return ['plugin.json', 'mcp_config.json', 'assets/logo.svg', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'];
   }
   if (kitClient.remoteConfigKind === 'opencodeMcp') {
@@ -166,7 +166,7 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   if (kitClient.id !== surfaceId && kitClient.aliases.includes(surfaceId)) {
     return [`${surfaceId}_mcp_servers.json`];
   }
-  if (kitClient.remoteConfigKind === 'gooseYaml') {
+  if (kitClient.configFormat === 'yaml') {
     return ['config.yaml'];
   }
   if (kitClient.remoteConfigKind === 'zedContextServers') {
@@ -736,7 +736,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       continue;
     }
 
-    if (kitClient.configPath.includes('.gemini')) {
+    if (kitClient.aliases.includes('agy')) {
       queueJson(planned, `${surface}/plugin.json`, {
         $schema: 'https://antigravity.google/schemas/v1/plugin.json',
         name: 'guildalf',
@@ -824,7 +824,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       continue;
     }
 
-    if (kitClient.remoteConfigKind === 'gooseYaml') {
+    if (kitClient.configFormat === 'yaml') {
       queueFile(
         planned,
         `${surface}/config.yaml`,
