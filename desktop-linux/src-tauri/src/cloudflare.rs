@@ -107,11 +107,16 @@ const res = Response.json(data, {{ status: 200 }});\n  \
 return req.method === 'HEAD' ? new Response(null, {{ status: 200, headers: res.headers }}) : res;\n\
 }}\n\
 function dispatchRpc(rpc, env) {{\n  \
+const SUPPORTED_PROTOCOLS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];\n  \
 const id = isPlainObject(rpc) ? (rpc.id ?? null) : null;\n  \
 if (!isPlainObject(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return {{ jsonrpc: '2.0', id, error: {{ code: -32600, message: 'Invalid Request' }} }};\n  \
 const isNotification = !Object.prototype.hasOwnProperty.call(rpc, 'id') || rpc.id === undefined;\n  \
 if (isNotification || rpc.method === 'notifications/initialized') return null;\n  \
-if (rpc.method === 'initialize') return {{ jsonrpc: '2.0', id, result: {{ protocolVersion: '2025-06-18', serverInfo: {{ name: 'guildalf-mcp', version: '1.0.0' }}, capabilities: {{ tools: {{}} }} }} }};\n  \
+if (rpc.method === 'initialize') {{\n    \
+const reqVer = typeof rpc.params?.protocolVersion === 'string' ? rpc.params.protocolVersion : '';\n    \
+const protocolVersion = SUPPORTED_PROTOCOLS.includes(reqVer) ? reqVer : (env.MCP_PROTOCOL_VERSION || '2026-07-28');\n    \
+return {{ jsonrpc: '2.0', id, result: {{ protocolVersion, serverInfo: {{ name: 'guildalf-mcp', version: '1.0.0' }}, capabilities: {{ tools: {{}} }} }} }};\n  \
+}}\n  \
 if (rpc.method === 'ping') return {{ jsonrpc: '2.0', id, result: {{}} }};\n  \
 if (rpc.method === 'tools/list') return {{ jsonrpc: '2.0', id, result: {{ tools: TOOLS }} }};\n  \
 if (rpc.method === 'tools/call' && rpc.params?.name === 'guild_status') return {{ jsonrpc: '2.0', id, result: {{ content: [{{ type: 'text', text: JSON.stringify({{ ok: true, script: '{clean}', d1: Boolean(env.DB), r2: Boolean(env.MEDIA) }}) }}] }} }};\n  \
@@ -149,7 +154,6 @@ pub fn build_guildalf_worker_multipart(
         json!({ "type": "d1", "name": "DB", "id": d1_database_id }),
         json!({ "type": "plain_text", "name": "COMMUNITY_NAME", "text": community_name }),
         json!({ "type": "plain_text", "name": "SITE_URL", "text": site_url }),
-        json!({ "type": "plain_text", "name": "MCP_PROTOCOL_VERSION", "text": "2025-06-18" }),
     ];
     if let Some(bucket) = r2_bucket.map(str::trim).filter(|s| !s.is_empty()) {
         bindings.push(json!({ "type": "r2_bucket", "name": "MEDIA", "bucket_name": bucket }));

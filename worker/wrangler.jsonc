@@ -50,7 +50,6 @@
   "vars": {
     "COMMUNITY_NAME": "My Guild",
     "SITE_URL": "https://guild.example.org",
-    "MAIN_SITE_URL": "https://example.org",
-    "MCP_PROTOCOL_VERSION": "2025-06-18"
+    "MAIN_SITE_URL": "https://example.org"
   }
 }

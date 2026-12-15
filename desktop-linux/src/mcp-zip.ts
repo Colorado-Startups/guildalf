@@ -586,7 +586,6 @@ export function buildGuildConfigEntries(input: GuildConfigExportInput): Record<s
     vars: {
       COMMUNITY_NAME: cleanComm,
       SITE_URL: siteUrl,
-      MCP_PROTOCOL_VERSION: '2025-06-18',
     },
   };
   const r2 = input.r2Bucket?.trim();

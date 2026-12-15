@@ -120,7 +120,7 @@ pub fn build_guild_seed_files(
         "name": clean_name, "main": "src/index.ts", "compatibility_date": "2026-12-10", "compatibility_flags": ["nodejs_compat"],
         "observability": { "enabled": true, "logs": { "enabled": true, "head_sampling_rate": 1 }, "traces": { "enabled": true, "head_sampling_rate": 0.1 } },
         "d1_databases": [{ "binding": "DB", "database_name": format!("{clean_name}-db"), "database_id": db_id, "migrations_dir": "migrations" }],
-        "vars": { "COMMUNITY_NAME": clean_comm, "SITE_URL": site_url, "MCP_PROTOCOL_VERSION": "2025-06-18" }
+        "vars": { "COMMUNITY_NAME": clean_comm, "SITE_URL": site_url }
     });
     if let Some(bucket) = r2_bucket.map(str::trim).filter(|s| !s.is_empty()) {
         wrangler_val["r2_buckets"] = json!([{ "binding": "MEDIA", "bucket_name": bucket }]);
