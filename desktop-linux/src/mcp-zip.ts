@@ -409,7 +409,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       continue;
     }
 
-    if (kitClient.remoteConfigKind === 'gooseYaml') {
+    if (kitClient.configFormat === 'yaml') {
       entries[`${surfaceId}/config.yaml`] = [
         'extensions:',
         '  guildalf:',
@@ -463,7 +463,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
       continue;
     }
 
-    if (kitClient.configPath.includes('.gemini')) {
+    if (kitClient.aliases.includes('agy')) {
       entries[`${surfaceId}/plugin.json`] = json({
         $schema: 'https://antigravity.google/schemas/v1/plugin.json',
         name: 'guildalf',
