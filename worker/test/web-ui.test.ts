@@ -73,7 +73,6 @@ function createFullD1Harness(overrides: Partial<WorkerEnv> = {}): {
       COMMUNITY_NAME: 'Colorado Startups',
       SITE_URL: ORIGIN,
       MAIN_SITE_URL: 'https://coloradostartups.org',
-      MCP_PROTOCOL_VERSION: '2025-06-18',
       SESSION_SECRET: TEST_SESSION_SECRET,
       ...overrides,
     },

@@ -81,7 +81,6 @@ function createD1Harness(): { sqlite: DatabaseSync; env: GamificationTestEnv } {
       COMMUNITY_NAME: 'Colorado Startups',
       SITE_URL: ORIGIN,
       MAIN_SITE_URL: 'https://coloradostartups.org',
-      MCP_PROTOCOL_VERSION: '2025-06-18',
       SESSION_SECRET: TEST_SESSION_SECRET,
       GITHUB_WEBHOOK_SECRET: TEST_GH_SECRET,
       EVENTS_WEBHOOK_SECRET: TEST_EVENTS_SECRET,

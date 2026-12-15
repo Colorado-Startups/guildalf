@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Guildalf Streamable HTTP MCP discovery (GET /mcp) and JSON-RPC 2.0 handler (POST /mcp).
 
-import { LEGACY_PROTOCOL_VERSION } from '@colorado-startups/character-kit/worker';
+import {
+  LATEST_PROTOCOL_VERSION,
+  LEGACY_PROTOCOL_VERSION,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from '@colorado-startups/character-kit/worker';
 import {
   ALLOWED_AI_CLIENTS,
   ANTI_GAMING,
@@ -166,13 +170,16 @@ export const MCP_TOOLS = [
   },
 ] as const;
 
+const LEGACY_PROTOCOLS: readonly string[] = SUPPORTED_PROTOCOL_VERSIONS.filter((v) => v !== LATEST_PROTOCOL_VERSION);
+
 export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
   const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
   return {
     service: 'guildalf',
     version: SERVICE_VERSION,
     community: env.COMMUNITY_NAME || 'Colorado Startups',
-    mcp_protocol_version: env.MCP_PROTOCOL_VERSION || LEGACY_PROTOCOL_VERSION,
+    mcp_protocol_version: env.MCP_PROTOCOL_VERSION || LATEST_PROTOCOL_VERSION,
+    supported_protocol_versions: [...SUPPORTED_PROTOCOL_VERSIONS],
     mcp_endpoint: `${siteUrl}/mcp`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
@@ -196,10 +203,10 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
   };
 }
 
-function rpcOk(id: unknown, result: unknown): Response {
+function rpcOk(id: unknown, result: unknown, extraHeaders?: Readonly<Record<string, string>>): Response {
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, result }), {
     status: 200,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
 }
 
@@ -251,12 +258,36 @@ export async function handleMcpPost(request: Request, env: WorkerEnv): Promise<R
     return rpcError(id, -32600, 'Invalid Request', 400);
   }
 
+  if (method === 'server/discover') {
+    return rpcOk(
+      id,
+      {
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        supportedProtocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'guildalf', version: SERVICE_VERSION },
+        _meta: { 'io.modelcontextprotocol/protocolVersion': LATEST_PROTOCOL_VERSION },
+      },
+      { 'MCP-Protocol-Version': LATEST_PROTOCOL_VERSION }
+    );
+  }
+
   if (method === 'initialize') {
-    return rpcOk(id, {
-      protocolVersion: env.MCP_PROTOCOL_VERSION || LEGACY_PROTOCOL_VERSION,
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'guildalf', version: SERVICE_VERSION },
-    });
+    const reqParams = isPlainObject(parsed.params) ? parsed.params : {};
+    const requested = typeof reqParams.protocolVersion === 'string' ? reqParams.protocolVersion : '';
+    const envFallback = env.MCP_PROTOCOL_VERSION && LEGACY_PROTOCOLS.includes(env.MCP_PROTOCOL_VERSION)
+      ? env.MCP_PROTOCOL_VERSION
+      : LEGACY_PROTOCOL_VERSION;
+    const protocolVersion = LEGACY_PROTOCOLS.includes(requested) ? requested : envFallback;
+    return rpcOk(
+      id,
+      {
+        protocolVersion,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'guildalf', version: SERVICE_VERSION },
+      },
+      { 'MCP-Protocol-Version': protocolVersion }
+    );
   }
 
   if (method === 'notifications/initialized') {

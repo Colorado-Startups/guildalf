@@ -31,7 +31,6 @@ const TEST_ENV: TestEnv = {
   COMMUNITY_NAME: 'Colorado Startups',
   SITE_URL: 'https://community.coloradostartups.org',
   MAIN_SITE_URL: 'https://coloradostartups.org',
-  MCP_PROTOCOL_VERSION: '2025-06-18',
   GITHUB_WEBHOOK_SECRET: 'test-github-webhook-secret',
   EVENTS_WEBHOOK_SECRET: 'test-events-webhook-secret',
 };
@@ -167,18 +166,44 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
   assert.ok(!allowedClients.includes('qwen_cn'));
 });
 
-test('POST /mcp handles initialize, tools/list, and tools/call JSON-RPC methods', async () => {
+test('POST /mcp handles server/discover, initialize negotiation, tools/list, and tools/call', async () => {
+  const discRes = await handleRequest(
+    new Request('https://community.coloradostartups.org/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'server/discover' }),
+    }),
+    TEST_ENV
+  );
+  assert.equal(discRes.status, 200);
+  const discBody = await readJson<{ result: { protocolVersion: string; supportedProtocolVersions: string[] } }>(discRes);
+  assert.equal(discBody.result.protocolVersion, '2026-07-28');
+  assert.ok(discBody.result.supportedProtocolVersions.includes('2025-11-25'));
+
   const initRes = await handleRequest(
     new Request('https://community.coloradostartups.org/mcp', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }),
     }),
     TEST_ENV
   );
   assert.equal(initRes.status, 200);
-  const initBody = await readJson<{ result: { serverInfo: { name: string } } }>(initRes);
+  const initBody = await readJson<{ result: { protocolVersion: string; serverInfo: { name: string } } }>(initRes);
   assert.equal(initBody.result.serverInfo.name, 'guildalf');
+  assert.equal(initBody.result.protocolVersion, '2025-11-25');
+
+  const clampRes = await handleRequest(
+    new Request('https://community.coloradostartups.org/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocolVersion: '2026-07-28' } }),
+    }),
+    TEST_ENV
+  );
+  assert.equal(clampRes.status, 200);
+  const clampBody = await readJson<{ result: { protocolVersion: string } }>(clampRes);
+  assert.notEqual(clampBody.result.protocolVersion, '2026-07-28');
 
   const listRes = await handleRequest(
     new Request('https://community.coloradostartups.org/mcp', {
@@ -522,6 +547,9 @@ test('worker/wrangler.demo.jsonc configures public Demo Mode sandbox with zero s
   assert.equal(cfg.vars.SITE_URL, 'https://guildalf-demo.coloradostartups.workers.dev');
   assert.equal(cfg.vars.MAIN_SITE_URL, 'https://guildalf-demo.coloradostartups.workers.dev');
   assert.equal(Object.hasOwn(cfg.vars, 'GITHUB_CLIENT_ID'), false);
+  assert.equal(Object.hasOwn(cfg.vars, 'MCP_PROTOCOL_VERSION'), false);
+  const prodJsonc = readFileSync(resolve(__dirname, '../wrangler.jsonc'), 'utf8');
+  assert.equal(prodJsonc.includes('MCP_PROTOCOL_VERSION'), false);
 
   const demoHome = await handleRequest(
     new Request('https://guildalf-demo.coloradostartups.workers.dev/'),

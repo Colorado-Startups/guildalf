@@ -107,14 +107,17 @@ const res = Response.json(data, {{ status: 200 }});\n  \
 return req.method === 'HEAD' ? new Response(null, {{ status: 200, headers: res.headers }}) : res;\n\
 }}\n\
 function dispatchRpc(rpc, env) {{\n  \
-const SUPPORTED_PROTOCOLS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];\n  \
+const LEGACY_PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];\n  \
+const LATEST_PROTOCOL = '2026-07-28';\n  \
 const id = isPlainObject(rpc) ? (rpc.id ?? null) : null;\n  \
 if (!isPlainObject(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return {{ jsonrpc: '2.0', id, error: {{ code: -32600, message: 'Invalid Request' }} }};\n  \
 const isNotification = !Object.prototype.hasOwnProperty.call(rpc, 'id') || rpc.id === undefined;\n  \
 if (isNotification || rpc.method === 'notifications/initialized') return null;\n  \
+if (rpc.method === 'server/discover') return {{ jsonrpc: '2.0', id, result: {{ protocolVersion: LATEST_PROTOCOL, supportedProtocolVersions: [LATEST_PROTOCOL, ...LEGACY_PROTOCOLS], serverInfo: {{ name: 'guildalf-mcp', version: '1.0.0' }}, capabilities: {{ tools: {{}} }}, _meta: {{ 'io.modelcontextprotocol/protocolVersion': LATEST_PROTOCOL }} }} }};\n  \
 if (rpc.method === 'initialize') {{\n    \
 const reqVer = typeof rpc.params?.protocolVersion === 'string' ? rpc.params.protocolVersion : '';\n    \
-const protocolVersion = SUPPORTED_PROTOCOLS.includes(reqVer) ? reqVer : (env.MCP_PROTOCOL_VERSION || '2026-07-28');\n    \
+const envDefault = LEGACY_PROTOCOLS.includes(env.MCP_PROTOCOL_VERSION) ? env.MCP_PROTOCOL_VERSION : '2025-11-25';\n    \
+const protocolVersion = LEGACY_PROTOCOLS.includes(reqVer) ? reqVer : envDefault;\n    \
 return {{ jsonrpc: '2.0', id, result: {{ protocolVersion, serverInfo: {{ name: 'guildalf-mcp', version: '1.0.0' }}, capabilities: {{ tools: {{}} }} }} }};\n  \
 }}\n  \
 if (rpc.method === 'ping') return {{ jsonrpc: '2.0', id, result: {{}} }};\n  \
@@ -332,7 +335,8 @@ mod tests {
     #[test]
     fn starter_worker_mcp_handles_initialize_notifications_options_and_get() {
         let js = build_starter_guildalf_worker_js("my-guild", "Colorado Founders");
-        assert!(js.contains("rpc.method === 'initialize'") && js.contains("status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200"));
+        assert!(js.contains("rpc.method === 'initialize'") && js.contains("rpc.method === 'server/discover'"));
+        assert!(js.contains("LEGACY_PROTOCOLS") && js.contains("LATEST_PROTOCOL") && js.contains("status: res.error ? (res.error.code === -32601 ? 404 : 400) : 200"));
         assert!(js.contains("const isNotification = !Object.prototype.hasOwnProperty.call(rpc, 'id') || rpc.id === undefined;"));
         assert!(js.contains("if (isNotification || rpc.method === 'notifications/initialized') return null;"));
         assert!(js.contains("if (res === null) return new Response(null, { status: 202 });"));
@@ -354,6 +358,7 @@ mod tests {
         let text = String::from_utf8_lossy(&no_r2);
         assert!(text.contains("\"type\":\"d1\"") && text.contains("\"name\":\"DB\""));
         assert!(text.contains("\"keep_bindings\":[\"secret_text\"]"));
+        assert!(!text.contains("MCP_PROTOCOL_VERSION"));
         assert!(!text.contains("r2_bucket"));
 
         let (_ct2, with_r2) = build_guildalf_worker_multipart("export default {}", "d1-uuid-1", Some("guild-media"), "Colorado Founders", "https://my-guild.co.workers.dev");

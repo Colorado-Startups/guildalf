@@ -259,7 +259,7 @@ mod tests {
         assert!(bump.contains("gh pr create --draft"));
 
         let wrangler = &cardless.iter().find(|(p, _)| p == "wrangler.jsonc").unwrap().1;
-        assert!(wrangler.contains("\"database_id\": \"d1-uuid-123\"") && !wrangler.contains("r2_buckets"));
+        assert!(wrangler.contains("\"database_id\": \"d1-uuid-123\"") && !wrangler.contains("r2_buckets") && !wrangler.contains("MCP_PROTOCOL_VERSION"));
 
         let with_r2 = build_guild_seed_files("colorado-guild", "Colorado Founders", "https://colorado-guild.workers.dev", Some("d1-uuid-123"), Some("guild-media"), "hybrid_discourse").unwrap();
         assert!(with_r2.iter().find(|(p, _)| p == "wrangler.jsonc").unwrap().1.contains("\"guild-media\""));
