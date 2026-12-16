@@ -33,4 +33,13 @@ flowchart LR
 | `10` | Bonus Local | Goose Desktop | `goose/config.yaml` (`streamable_http`) |
 | `11` | Bonus Local | Zed Desktop | `extension.toml` + flat `context_servers` |
 | `12` | Bonus Local | GitHub / VS Code Copilot CLI | `mcp-config.json` (`type: "http"`) |
-| `13` | Enterprise & Registry | Official MCP Registry + Enterprise OAuth | `server.json` (`io.github.Colorado-Startups/guildalf@0.3.0`) + RFC 9728 `/.well-known/oauth-protected-resource` |
+| `13` | Enterprise & Registry | Official MCP Registry + Enterprise configuration | `server.json` (`io.github.Colorado-Startups/guildalf@0.3.0`); PR #43 removed unsupported OAuth metadata claims |
+
+## Current shared architecture
+
+| Boundary | Evidence | Remaining distinction |
+| --- | --- | --- |
+| AI registry and MCP constants | PR #44 (`9575061`), #46 (`9ffa34d`), #47 (`6f8769a`) | Preserve the 13-surface contract and supported-version negotiation; artifact generation is not verification in every external client. |
+| ZIP and URL primitives | PR #48 (`5f6ec6a`), worker/src/pack.ts, character-kit ^1.1.7 | Local adoption is implemented; this does not establish all downstream engines or every defect as complete. |
+| Directory publication | Issue #37 and its follow-up mini-plan on Board #30 | Claude appeal is externally blocked. OpenAI Persona submission was declined and dropped by owner policy; local packaging remains available. |
+| Wiki source | docs/wiki and Issue #49 | Preserve live-only content and publish reviewed main. Source changes are not published until the workflow succeeds and pages are reread. |

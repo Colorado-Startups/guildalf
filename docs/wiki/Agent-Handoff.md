@@ -1,29 +1,38 @@
 # Agent Handoff (`Colorado-Startups/guildalf`)
 
-Visual pickup map for autonomous sessions resuming work on [`Colorado-Startups/guildalf`](https://github.com/Colorado-Startups/guildalf).
-
-```mermaid
-flowchart LR
-  READ["1. Read Home + Board #30 + Open Issues"] --> PICK["2. Pick Highest Priority Unblocked Item (P0 -> P1)"]
-  PICK --> TEST["3. Run Local TS Tests & --check (<30s)"]
-  TEST --> PR["4. Signed PR + Independent pr-reviewer + CI -> Squash Merge"]
-  PR --> SYNC["5. Bump guild/product.lock & Sync Wiki/Board"]
-```
-
-## Prioritized Queue ([Project Board `#30`](https://github.com/orgs/Colorado-Startups/projects/30) | [Issues](https://github.com/Colorado-Startups/guildalf/issues))
-
-| Priority | Issue | Status | Owner / Agent Scope |
-| --- | --- | --- | --- |
-| `P0` | [`#5`](https://github.com/Colorado-Startups/guildalf/issues/5) Configure GitHub OAuth secret (`App 4106977`) & webhook secrets | `In Progress` | **Owner Gate**: generate `GITHUB_CLIENT_SECRET` + run `wrangler secret put` |
-| `P1` | [`#37`](https://github.com/Colorado-Startups/guildalf/issues/37) OpenAI Agent Plugins ZIP submission & Claude `CASE-CFDC29E1` | `In Progress` | **Owner + Agent**: upload `--openai-zip` bundle once Persona clears; watch Claude Gmail |
-| `P2` | [`#38`](https://github.com/Colorado-Startups/guildalf/issues/38) Official MCP Registry `v0.3.0`, `7` tool annotations, `--openai-zip` (`PR #34`-`#35`) | `Done` (`Closed`) | Shipped (`io.github.Colorado-Startups/guildalf@0.3.0` active) |
-
-## Verification & Packaging Commands
-
-| Check | Command | Expected Output |
+| Start | Canonical work | Evidence gate |
 | --- | --- | --- |
-| **Plugin Packager & OpenAI ZIP Check** | `node scripts/package-plugins.ts --check` | `status: "ok"`, `13` surfaces, `33` files |
-| **Packager Tests** | `node --test scripts/package-plugins.test.ts` | `7/7` pass |
-| **Emit OpenAI ZIP** | `node scripts/package-plugins.ts --out /tmp/guildalf-out --openai-zip` | `guildalf-openai-plugin.zip` (`PK\x03\x04`, `5` files) |
-| **Worker Typecheck & Suite** | `npm --prefix worker run typecheck && npm --prefix worker test` | `0` TS errors, `56/56` pass |
-| **Live Demo & Guild MCP** | `curl -sf https://guild.coloradostartups.org/health` | `200 OK` (`d1: true`, `r2: true`) |
+| [Board #30](https://github.com/orgs/Colorado-Startups/projects/30) and [Issues](https://github.com/Colorado-Startups/guildalf/issues) | One session-sized feature/refactor mini-plan or one bounded defect Issue | Read comments, dependencies and linked PR checks before deciding readiness |
+
+## Queue and known state
+
+| Work | State | Next action |
+| --- | --- | --- |
+| OAuth activation, Issue #5 | Closed; activation evidence is in the completion comment | Do not regenerate deployed secrets. OAuth-start redirect is not proof of a completed founder login. |
+| Claude directory, closed/transferred source Issue #37 and Board #30 follow-up | External appeal CASE-CFDC29E1 remains blocked in the last recorded audit | Reconcile the next Anthropic response. Do not claim directory approval. |
+| OpenAI directory submission | Declined and permanently dropped by owner policy | No Persona verification or personal-information submission. The local ZIP emitter is separate. |
+| Registry/tool annotations/ZIP, Issue #38 | Historical implementation in PR #34 and #35 | Registry publication and local packager checks do not prove every external connector works. |
+| Shared registry/protocol/ZIP adoption | PR #44, #46, #47 and #48 merged | Preserve legacy negotiation, loopback exceptions and 13-surface contracts. Track residual defects independently. |
+| Region feed sync and embeddable hall section | Todo on Board #30 | Static city alignment in PR #40 did not implement automatic feed sync or an embed package. |
+| Wiki publication, Issue #49 | Source/workflow fix requires review, merge and publication proof | Preserve all live-only page content. Do not close from a draft PR alone. |
+
+## Verification and packaging
+
+| Check | Command | Pass condition |
+| --- | --- | --- |
+| Worker | `npm --prefix worker run typecheck && npm --prefix worker test` | Zero type errors and all current tests pass; report actual counts. |
+| Packager | `node --test scripts/package-plugins.test.ts && node scripts/package-plugins.ts --check` | Current artifact checks pass; do not hardcode historical file/test counts. |
+| Wiki workflow regression | `node --test scripts/wiki-workflow.test.ts` | Reviewed main source and live-only-page refusal checks pass. |
+| Optional ZIP output | `node scripts/package-plugins.ts --out /tmp/guildalf-out --openai-zip` | Inspect generated archive separately; generation does not submit it. |
+| Desktop changes | Desktop TS/bundle parity and locked Rust tests | Run the affected gates when desktop source or manifests change. |
+| Public health | `curl -sf https://guild.coloradostartups.org/health` | Health alone does not prove authenticated operations or the deployed source SHA. |
+
+## Shipping discipline
+
+| Stage | Required proof |
+| --- | --- |
+| Implemented and verified | Scoped diff plus relevant regression gates |
+| Reviewed and merged | DCO-signed PR, required green CI and fresh cross-family review at exact head SHA |
+| Published or released | Successful publication/deployment evidence and a reread of the resulting surface |
+
+Keep bugs in Issues, features/refactors on the board, and PRs linked as evidence. Consumer engine updates flow through their own reviewed product.lock changes. Permanent deletion needs exact-target approval.
