@@ -23,6 +23,7 @@ jobs:
         npm ci --prefix worker
         npm run typecheck --prefix worker
         node --test worker/test/*.test.ts
+        node --test scripts/wiki-workflow.test.ts
         worker/node_modules/.bin/tsc -p desktop-linux/tsconfig.json
         node --test desktop-linux/test/*.test.ts
         node desktop-linux/prepare-bundle.mjs

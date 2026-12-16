@@ -10,9 +10,9 @@ Open-source gamified founder community platform running 100% inside **three ecos
 | Live community instance | [`https://guild.coloradostartups.org`](https://guild.coloradostartups.org) | Production Colorado Startups community (`301` redirect from `community.coloradostartups.org`) |
 | Live public OSS demo | [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev) | Open sandbox with `Demo Sign-In` (`DEMO_MODE=true`) and `/mcp` |
 | Official MCP Registry | `io.github.Colorado-Startups/guildalf@0.3.0` | Published active server manifest ([`server.json`](server.json)) |
-| OpenAI Agent Plugins ZIP | [`scripts/package-plugins.ts`](scripts/package-plugins.ts) | Run `node scripts/package-plugins.ts --openai-zip` for store-ready `guildalf-openai-plugin.zip` |
+| OpenAI Agent Plugins ZIP | [`scripts/package-plugins.ts`](scripts/package-plugins.ts) | Run `node scripts/package-plugins.ts --openai-zip` to generate `guildalf-openai-plugin.zip`; generation is not directory approval |
 | Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Apache-2.0 `.AppImage` + `.deb` via [GitHub Releases](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) |
-| Roadmap & Agent Handoff | [Project Board `#30`](https://github.com/orgs/Colorado-Startups/projects/30) | Prioritized cards, bug/feature [Issues](https://github.com/Colorado-Startups/guildalf/issues), and [Agent Handoff Wiki](https://github.com/Colorado-Startups/guildalf/wiki/Agent-Handoff) |
+| Roadmap & Agent Handoff | [Project Board `#30`](https://github.com/orgs/Colorado-Startups/projects/30) | Session-sized feature/refactor cards, defect [Issues](https://github.com/Colorado-Startups/guildalf/issues), and [Agent Handoff Wiki](https://github.com/Colorado-Startups/guildalf/wiki/Agent-Handoff) |
 
 ## Architecture
 
@@ -29,7 +29,7 @@ flowchart LR
 
 | Layer | Component | What It Ships | License |
 | --- | --- | --- | --- |
-| Declarative config | [`blueprints/guildalf.yaml`](blueprints/guildalf.yaml) | Exact Decision 131 `L0`-`L5` tiers (`Trailhead` to `14er`), 6 Colorado regions, 30-day Sparks weights, anti-gaming caps | Apache-2.0 |
+| Declarative config | [`blueprints/guildalf.yaml`](blueprints/guildalf.yaml) and [`Colorado preset`](blueprints/presets/colorado.yaml) | Generic blueprint plus explicit Colorado Decision 131 tiers, regions, Sparks weights and caps; automatic feed synchronization remains roadmap work | Apache-2.0 |
 | Database schema & FTS5 | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables for halls, topics, replies, spark events, kudos logs, sessions, trophies, adventures, streak ledger, FTS5 search, and server-only `private_metric_usd` | Apache-2.0 |
 | Domain & Karma engine | [`worker/src/domain.ts`](worker/src/domain.ts) | Dual-track progression (`Revenue-Led` / `Capital-Led`), private-dollar redaction, anti-gaming kudos & welcome caps, HMAC verification | Apache-2.0 |
 | Auth & CRUD guardrails | [`worker/src/auth.ts`](worker/src/auth.ts) | GitHub OAuth, HMAC-SHA256 session cookies, explicit Demo Mode, and Origin/Referer CSRF verification | Apache-2.0 |

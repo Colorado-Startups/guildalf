@@ -9,12 +9,12 @@ Open-source (`Apache-2.0`) gamified founder community platform built inside thre
 ```mermaid
 flowchart LR
   OSS["Linux Desktop OSS (.AppImage / .deb)"] --> MCP["13-Surface + OpenAI ZIP Packager + server.json"]
-  GH["GitHub Webhooks (+25 Sparks)"] --> W["Cloudflare Worker (100% Node 24 TS)"]
-  W --> D1["Cloudflare D1 (0001 to 0003 + FTS5)"]
+  GH["GitHub Webhooks (+25 Sparks)"] --> W["Cloudflare Worker (Node 24 TypeScript)"]
+  W --> D1["Cloudflare D1 (Migrations + FTS5)"]
   W --> R2["Optional R2 Media (PNG/JPEG/WebP)"]
   EM["Subdomain Email Routing (postal-mime)"] --> W
   DISC["Optional Discourse Bridge (GPL-2.0 Isolated)"] --> W
-  W --> AI["Streamable HTTP /mcp (7 Tools) + RFC 9728 Metadata"]
+  W --> AI["Streamable HTTP /mcp (7 Read-Only Tools)"]
 ```
 
 ## Progression, Sparks, Trophies & Shared Adventures
@@ -30,23 +30,24 @@ flowchart LR
 
 | Mechanic | Specification | Guardrails |
 | --- | --- | --- |
-| **30d / 90d Sparks** | `+25` Merged PR, `+20` Event, `+15` Solution, `+10` Kudos, `+5`/`+2` Welcome | HMAC-SHA256 webhooks, atomic D1 pair/daily/solution caps |
-| **Stage-Down Mentor** | `1.5x` Sparks boost helping earlier-stage halls | Atomic server-side stage check |
-| **Streak Forger & Renown** | Permanent lifetime `Renown` + `1 Grace Shield / 30d` | Prevents streak burn on busy launch weeks |
-| **8 Founder Trophies** | `First Spark`, `Trailhead Guide`, `Summit Scout`, `Raid Finisher`, `Bounty Hunter`, `Forged Streak`, `Demo Trailblazer`, `14er Steward` | Earned by real verified events |
-| **Summit Raids & Bounties** | Shared cohort goals + atomic single-winner bounties | Per-member raid cap `5`, `ends_at` expiry checks |
+| **30d / 90d Sparks** | `+25` Merged PR, `+20` Event, `+15` Solution, `+10` Kudos, `+5`/`+2` Welcome | HMAC-SHA256 webhooks, D1 pair/daily/solution caps; failure recovery requires separate regression proof |
+| **Stage-Down Mentor** | `1.5x` Sparks boost helping earlier-stage halls | Server-side stage check |
+| **Streak Forger & Renown** | Permanent lifetime `Renown` + `1 Grace Shield / 30d` | Preserves a limited missed-week allowance |
+| **8 Founder Trophies** | `Pathfinder`, `First Spark`, `Open Source Smith`, `Trail Guide`, `Region Champion`, `Streak Forger`, `Cross-Region Ally`, `Guild Architect` | Canonical names from worker/src/gamification.ts |
+| **Summit Raids & Bounties** | Shared cohort goals and single-winner bounties | Contribution caps and expiry checks; a happy-path test is not failure-injection evidence |
 
 ## Releases, Directories & Issue Tracking
 
 | Surface | Status / Link |
 | --- | --- |
-| **Official MCP Registry** | Live: `io.github.Colorado-Startups/guildalf@0.3.0` (`active`, `.github/workflows/mcp-registry.yml`) |
-| **OpenAI Agent Plugins ZIP** | `node scripts/package-plugins.ts --openai-zip` -> `guildalf-openai-plugin.zip` (`5` positive + `3` negative review cases covering `7` tools) |
-| **Claude Connectors Directory** | Appeal `CASE-CFDC29E1` submitted (`Pending` reviewer response) |
-| **Free Linux Desktop (`ubuntu-22.04`)** | [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) (`.AppImage`, `.deb`, `SHA256SUMS`) |
-| **Public Demo Sandbox** | [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev) (`DEMO_MODE="true"`, `100/100` Lighthouse) |
-| **Dogfood Guild Forum** | [`https://guild.coloradostartups.org`](https://guild.coloradostartups.org) (`301` from `community.coloradostartups.org`) |
-| **Remote `/mcp` & RFC 9728** | `/mcp` (`7` annotated read-only tools) + `/.well-known/oauth-protected-resource` |
-| **Project Board `#30`** | [Colorado-Startups Project `#30`](https://github.com/orgs/Colorado-Startups/projects/30) (prioritized `P0` -> `P1` -> `Done`) · [Agent Handoff](Agent-Handoff) |
-| **Open Issues** | [`#5`](https://github.com/Colorado-Startups/guildalf/issues/5) (`P0`, GitHub OAuth secret `App 4106977`) · [`#37`](https://github.com/Colorado-Startups/guildalf/issues/37) (`P1`, OpenAI ZIP & Claude `CASE-CFDC29E1`) |
-| **Completed Milestones** | `#12`, `#13`-`#16`, `#32`, `#38` (`PR #23`-`#36`) |
+| **Official MCP Registry** | Publication recorded for `io.github.Colorado-Startups/guildalf@0.3.0`; server.json and .github/workflows/mcp-registry.yml own the manifest/publication contract |
+| **OpenAI Agent Plugins ZIP** | `node scripts/package-plugins.ts --openai-zip` generates a local ZIP. Directory submission was declined and dropped by owner policy; no Persona verification is pending. |
+| **Claude Connectors Directory** | Appeal `CASE-CFDC29E1`; last Issue #37 audit reports Needs changes and an external response blocker, not approval |
+| **Free Linux Desktop** | Historical [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) assets: `.AppImage`, `.deb`, `SHA256SUMS`; validate downloaded names/checksums before claiming a new release |
+| **Public Demo Sandbox** | [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev), configured for `DEMO_MODE=true`; historical Lighthouse results are not a current audit |
+| **Dogfood Guild Forum** | [`https://guild.coloradostartups.org`](https://guild.coloradostartups.org), legacy community.coloradostartups.org redirects there |
+| **Remote MCP** | `/mcp` has seven annotated read-only tools. PR #43 removed unsupported OAuth discovery metadata; no authorization server is claimed. |
+| **Project Board #30** | [Session-sized mini-plans](https://github.com/orgs/Colorado-Startups/projects/30) and [Agent Handoff](Agent-Handoff); defects remain [Issues](https://github.com/Colorado-Startups/guildalf/issues) |
+| **OAuth activation** | Issue #5 is closed with deployment and OAuth-start evidence. Do not repeat completed owner secret generation or infer a complete founder session from the start redirect. |
+| **Implementation evidence** | #12, #13-#16, #32 and #38 link earlier milestones; PR #46 aligned kit-backed clients; PR #47 unified dual-spec 2026-07-28, supportedVersions and legacy /mcp negotiation while ignoring Tauri build output; PR #48 shared ZIP/URL primitives. Residual defects remain independently trackable. |
+| **Wiki source and publication** | docs/wiki is reviewed source; Issue #49 tracks stale-source and publication safety. A source PR is not proof the live wiki has changed. |
