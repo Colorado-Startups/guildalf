@@ -585,8 +585,27 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
     .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
     .run('Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 'therma-mesa');
 
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
+  sqlite
+    .prepare("INSERT INTO members (handle, display_name, tier_code, track, home_region) VALUES ('tm-founder', 'TM Founder', 'L1', 'revenue_led', 'therma-mesa')")
+    .run();
+  sqlite
+    .prepare("INSERT INTO topics (hall_slug, author_handle, title, body) VALUES ('therma-mesa', 'tm-founder', 'Legacy topic', 'Posted before rename.')")
+    .run();
+  sqlite
+    .prepare("INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES ('tm-founder', 'region_event', 20, 'therma-mesa', 'legacy:1')")
+    .run();
+  sqlite
+    .prepare("INSERT INTO adventures (slug, title, kind, summary, hall_slug) VALUES ('tm-rally', 'TM Rally', 'rally', 'Legacy rally.', 'therma-mesa')")
+    .run();
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
+  assert.equal((sqlite.prepare("SELECT hall_slug FROM topics WHERE title = 'Legacy topic'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT home_region FROM members WHERE handle = 'tm-founder'").get() as { home_region: string }).home_region, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT region_id FROM spark_events WHERE source_ref = 'legacy:1'").get() as { region_id: string }).region_id, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT hall_slug FROM adventures WHERE slug = 'tm-rally'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM halls WHERE slug = 'therma-mesa'").get() as { n: number }).n, 0);
 
   const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
   assert.equal(res.status, 200);
