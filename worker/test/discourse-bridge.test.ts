@@ -135,7 +135,7 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
 
   assert.equal(validateBlueprint(coloradoBlueprint), true);
   assert.equal(validateBlueprint(genericBlueprint), true);
-  assert.equal(extractBlueprintRegions(coloradoBlueprint).length, 6);
+  assert.equal(extractBlueprintRegions(coloradoBlueprint).length, 7);
   assert.equal(extractBlueprintRegions(genericBlueprint).length, 6);
 
   const firstRun = generateAppYml(coloradoBlueprint, { hostname: 'forum.coloradostartups.org' });

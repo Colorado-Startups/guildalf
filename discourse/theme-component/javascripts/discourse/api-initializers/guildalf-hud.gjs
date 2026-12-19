@@ -17,7 +17,8 @@ const REGION_LABELS = {
   "fusion-canyon": "Fusion Canyon",
   "genome-basin": "Genome Basin",
   "aero-plateau": "Aero Plateau",
-  "therma-mesa": "Therma Mesa",
+  "therma-caldera": "Therma Caldera",
+  "helios-mesa": "Helios Mesa",
 };
 
 const TRACK_LABELS = {

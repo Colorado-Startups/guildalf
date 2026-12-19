@@ -142,10 +142,16 @@ export const REGION_SPECS: readonly RegionSpec[] = [
     summary: 'Aviation, autonomous flight, and South Metro enterprise corridor.',
   },
   {
-    id: 'therma-mesa',
-    name: 'Therma Mesa',
+    id: 'therma-caldera',
+    name: 'Therma Caldera',
     cities: ['Durango', 'Bayfield', 'Ignacio'],
     summary: 'Geothermal, clean tech, and Southwest Colorado founders.',
+  },
+  {
+    id: 'helios-mesa',
+    name: 'Helios Mesa',
+    cities: ['Grand Junction', 'Fruita', 'Palisade'],
+    summary: 'Grand Valley and Western Slope founders and builders.',
   },
 ] as const;
 

@@ -156,7 +156,7 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
     card.tiers.map((t) => `${t.code}:${t.name}`),
     CANONICAL_TIERS.map((t) => `${t.code}:${t.name}`)
   );
-  assert.equal(card.regions.length, 6);
+  assert.equal(card.regions.length, 7);
   assert.equal(card.co_brand_line, CO_BRAND_LINE);
   assert.equal(card.allowed_ai_clients.length, 13);
   assert.deepEqual(card.allowed_ai_clients, [...ALLOWED_AI_CLIENTS]);
@@ -245,7 +245,7 @@ test('POST /mcp handles server/discover, initialize negotiation, tools/list, and
     halls: unknown[];
     coBrand: string;
   };
-  assert.equal(parsed.halls.length, 6);
+  assert.equal(parsed.halls.length, 7);
   assert.equal(parsed.coBrand, CO_BRAND_LINE);
 });
 
@@ -586,6 +586,7 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
     .run('Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 'therma-mesa');
 
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
 
   const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
   assert.equal(res.status, 200);
@@ -593,8 +594,9 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
   const bySlug = new Map(body.halls.map((h) => [h.slug, h.summary]));
   assert.match(bySlug.get('fusion-canyon') ?? '', /Greeley/);
   assert.doesNotMatch(bySlug.get('aero-plateau') ?? '', /Watkins/);
-  assert.match(bySlug.get('therma-mesa') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
-  assert.doesNotMatch(bySlug.get('therma-mesa') ?? '', /Pagosa Springs/);
+  assert.match(bySlug.get('therma-caldera') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
+  assert.doesNotMatch(bySlug.get('therma-caldera') ?? '', /Pagosa Springs/);
+  assert.match(bySlug.get('helios-mesa') ?? '', /Grand Junction, Fruita, and Palisade/);
 
   const presetText = readFileSync(resolve(__dirname, '../../blueprints/presets/colorado.yaml'), 'utf8');
   const expectedCities: Record<string, string[]> = {
@@ -603,7 +605,8 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
     'fusion-canyon': ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
     'genome-basin': ['Aurora', 'Glendale', 'Cherry Hills Village'],
     'aero-plateau': ['Centennial', 'Lone Tree', 'Greenwood Village'],
-    'therma-mesa': ['Durango', 'Bayfield', 'Ignacio'],
+    'therma-caldera': ['Durango', 'Bayfield', 'Ignacio'],
+    'helios-mesa': ['Grand Junction', 'Fruita', 'Palisade'],
   };
   for (const spec of REGION_SPECS) {
     assert.deepEqual(spec.cities, expectedCities[spec.id]);
