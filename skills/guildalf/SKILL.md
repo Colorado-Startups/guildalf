@@ -28,7 +28,7 @@ flowchart LR
 | `L3` Timberline | `l3-timberline` | `$1M to $10M` | Revenue-Led, Capital-Led |
 | `L4` Alpine | `l4-alpine` | `$10M to $100M` | Revenue-Led, Capital-Led |
 | `L5` 14er | `l5-14er` | `$100M+ / Exit` | Revenue-Led, Capital-Led |
-| Regional Hubs | `photon-mountain`, `space-peak`, `fusion-canyon`, `genome-basin`, `aero-plateau`, `therma-mesa` | 6 Colorado startup corridors | All members |
+| Regional Hubs | `photon-mountain`, `space-peak`, `fusion-canyon`, `genome-basin`, `aero-plateau`, `therma-caldera`, `helios-mesa` | 7 Colorado startup corridors | All members |
 | Guild Halls | `quest-board`, `tavern` | Demos, questions, introductions | All members |
 
 ## 2. 30-Day Sparks, Trophies, and Adventures

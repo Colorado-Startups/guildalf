@@ -75,9 +75,12 @@ regions:
     - id: aero-plateau
       name: Aero Plateau
       cities: [Centennial, Lone Tree, Greenwood Village]
-    - id: therma-mesa
-      name: Therma Mesa
+    - id: therma-caldera
+      name: Therma Caldera
       cities: [Durango, Bayfield, Ignacio]
+    - id: helios-mesa
+      name: Helios Mesa
+      cities: [Grand Junction, Fruita, Palisade]
 
 karma:
   currency_name: Sparks

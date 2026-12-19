@@ -156,7 +156,7 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
     card.tiers.map((t) => `${t.code}:${t.name}`),
     CANONICAL_TIERS.map((t) => `${t.code}:${t.name}`)
   );
-  assert.equal(card.regions.length, 6);
+  assert.equal(card.regions.length, 7);
   assert.equal(card.co_brand_line, CO_BRAND_LINE);
   assert.equal(card.allowed_ai_clients.length, 13);
   assert.deepEqual(card.allowed_ai_clients, [...ALLOWED_AI_CLIENTS]);
@@ -245,7 +245,7 @@ test('POST /mcp handles server/discover, initialize negotiation, tools/list, and
     halls: unknown[];
     coBrand: string;
   };
-  assert.equal(parsed.halls.length, 6);
+  assert.equal(parsed.halls.length, 7);
   assert.equal(parsed.coBrand, CO_BRAND_LINE);
 });
 
@@ -585,7 +585,27 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
     .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
     .run('Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 'therma-mesa');
 
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
+  sqlite
+    .prepare("INSERT INTO members (handle, display_name, tier_code, track, home_region) VALUES ('tm-founder', 'TM Founder', 'L1', 'revenue_led', 'therma-mesa')")
+    .run();
+  sqlite
+    .prepare("INSERT INTO topics (hall_slug, author_handle, title, body) VALUES ('therma-mesa', 'tm-founder', 'Legacy topic', 'Posted before rename.')")
+    .run();
+  sqlite
+    .prepare("INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES ('tm-founder', 'region_event', 20, 'therma-mesa', 'legacy:1')")
+    .run();
+  sqlite
+    .prepare("INSERT INTO adventures (slug, title, kind, summary, hall_slug) VALUES ('tm-rally', 'TM Rally', 'rally', 'Legacy rally.', 'therma-mesa')")
+    .run();
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
+  assert.equal((sqlite.prepare("SELECT hall_slug FROM topics WHERE title = 'Legacy topic'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT home_region FROM members WHERE handle = 'tm-founder'").get() as { home_region: string }).home_region, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT region_id FROM spark_events WHERE source_ref = 'legacy:1'").get() as { region_id: string }).region_id, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT hall_slug FROM adventures WHERE slug = 'tm-rally'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM halls WHERE slug = 'therma-mesa'").get() as { n: number }).n, 0);
 
   const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
   assert.equal(res.status, 200);
@@ -593,8 +613,9 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
   const bySlug = new Map(body.halls.map((h) => [h.slug, h.summary]));
   assert.match(bySlug.get('fusion-canyon') ?? '', /Greeley/);
   assert.doesNotMatch(bySlug.get('aero-plateau') ?? '', /Watkins/);
-  assert.match(bySlug.get('therma-mesa') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
-  assert.doesNotMatch(bySlug.get('therma-mesa') ?? '', /Pagosa Springs/);
+  assert.match(bySlug.get('therma-caldera') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
+  assert.doesNotMatch(bySlug.get('therma-caldera') ?? '', /Pagosa Springs/);
+  assert.match(bySlug.get('helios-mesa') ?? '', /Grand Junction, Fruita, and Palisade/);
 
   const presetText = readFileSync(resolve(__dirname, '../../blueprints/presets/colorado.yaml'), 'utf8');
   const expectedCities: Record<string, string[]> = {
@@ -603,7 +624,8 @@ test('0004_update_region_summaries updates pre-seeded halls and matches preset Y
     'fusion-canyon': ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
     'genome-basin': ['Aurora', 'Glendale', 'Cherry Hills Village'],
     'aero-plateau': ['Centennial', 'Lone Tree', 'Greenwood Village'],
-    'therma-mesa': ['Durango', 'Bayfield', 'Ignacio'],
+    'therma-caldera': ['Durango', 'Bayfield', 'Ignacio'],
+    'helios-mesa': ['Grand Junction', 'Fruita', 'Palisade'],
   };
   for (const spec of REGION_SPECS) {
     assert.deepEqual(spec.cities, expectedCities[spec.id]);

@@ -72,8 +72,18 @@ module Guildalf
       fusion-canyon
       genome-basin
       aero-plateau
-      therma-mesa
+      therma-caldera
+      helios-mesa
     ].freeze
+
+    LEGACY_REGION_ALIASES = {
+      "therma-mesa" => "therma-caldera"
+    }.freeze
+
+    def self.normalize_region(region_id)
+      key = region_id.to_s
+      LEGACY_REGION_ALIASES.fetch(key, key)
+    end
 
     WEIGHTS = {
       "accepted_solution" => 15,
@@ -165,7 +175,8 @@ module Guildalf
       normalized_code = tier_code.to_s.upcase
       tier = TIERS.fetch(normalized_code, TIERS["L0"])
       safe_track = valid_track?(track) ? track.to_s : "exploring"
-      safe_region = valid_region?(region_id) ? region_id.to_s : "photon-mountain"
+      normalized_region = normalize_region(region_id)
+      safe_region = valid_region?(normalized_region) ? normalized_region : "photon-mountain"
       opted_out = ActiveModel::Type::Boolean.new.cast(sparks_opt_out) if defined?(::ActiveModel::Type::Boolean)
       opted_out = [true, "true", "1", 1, "t"].include?(sparks_opt_out) if opted_out.nil?
       safe_sparks = opted_out ? 0 : [sparks_30d.to_i, 0].max

@@ -26,7 +26,7 @@ module Guildalf
 
     # Updates member tier, track, region, opt-out preference, and server-only private_metric_usd.
     def update_self
-      region_id = params.fetch(:region_id, current_user.custom_fields["guildalf_region"] || "photon-mountain").to_s
+      region_id = Guildalf::KarmaEngine.normalize_region(params.fetch(:region_id, current_user.custom_fields["guildalf_region"] || "photon-mountain"))
       unless Guildalf::KarmaEngine.valid_region?(region_id)
         return render json: { error: "invalid_region" }, status: :unprocessable_entity
       end
