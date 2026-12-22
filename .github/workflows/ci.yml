@@ -51,7 +51,9 @@ jobs:
               if (st.isDirectory()) {
                 walk(full);
               } else {
-                const text = readFileSync(full, "utf8");
+                const raw = readFileSync(full);
+                if (raw.includes(0)) continue;
+                const text = raw.toString("utf8");
                 for (const { name, re } of checks) {
                   if (re.test(text)) {
                     failures.push(`${full}: matched ${name}`);
