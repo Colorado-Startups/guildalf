@@ -22,7 +22,7 @@ flowchart LR
   W --> D1["Cloudflare D1 (SQLite: Halls, Topics, Tiers, Sparks)"]
   W --> R2["Cloudflare R2 (Media & Exports)"]
   EM["Cloudflare Email Routing"] --> W
-  W --> MCP["3. remote /mcp -> AI Desktop Apps"]
+  W --> MCP["3. Streamable HTTP /mcp -> AI Desktop Apps"]
 ```
 
 ## Capabilities
