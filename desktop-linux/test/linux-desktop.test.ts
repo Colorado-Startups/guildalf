@@ -786,6 +786,7 @@ test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content ru
 
   const leakPrice = new RegExp('\\$' + '9' + '9\\b|\\bUSD\\s+9' + '9\\b', 'i');
   const leakPro = new RegExp('\\bg' + 'uildalf-p' + 'ro\\b|\\bc' + 'ommunitas-p' + 'ro\\b', 'i');
+  const pollWord = new RegExp('\\b(' + 'vo' + 't(?:e|es|ed|ing|er|ers)|' + 'bal' + 'lots?)\\b', 'i');
   const franchiseWord = new RegExp(
     '\\b(war' + 'craft|hun' + 'ger\\s+games|tol' + 'kien|zel' + 'da|iron' + 'forge|mor' + 'ia|ere' + 'bor|gan' + 'dalf)\\b',
     'i'
@@ -796,8 +797,11 @@ test('Tauri Linux manifests, capabilities, icon RGBA, and public-repo content ru
   for (const full of walkFiles(LINUX_ROOT)) {
     if (!textExts.has(extname(full))) continue;
     const text = readFileSync(full, 'utf8');
+    assert.ok(!text.includes('\u2014'), `Em dash found in ${full}`);
+    assert.ok(!text.includes(' \u2013 '), `Spaced en dash found in ${full}`);
     assert.ok(!leakPrice.test(text), `Paid pricing leak found in ${full}`);
     assert.ok(!leakPro.test(text), `Commercial repo leak found in ${full}`);
+    assert.ok(!pollWord.test(text), `Forbidden poll word found in ${full}`);
     assert.ok(!franchiseWord.test(text), `Forbidden franchise word found in ${full}`);
     assert.ok(!gplOrDiscourse.test(text), `GPL/discourse leak in ${full}`);
   }

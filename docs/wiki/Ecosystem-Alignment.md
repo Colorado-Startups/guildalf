@@ -15,7 +15,7 @@ flowchart LR
 | **Language Stack** | `100%` Node 24 strict TypeScript (`tsc --noEmit`) + Rust Tauri Linux shell (`desktop-linux/`) | `PR #23`, `PR #29`, `56/56` worker + `7/7` packager TS tests pass |
 | **Distribution Scope** | Public `Apache-2.0`; free Linux `.AppImage` + `.deb` (`linux-v0.1.0`); isolated optional `GPL-2.0` in `discourse/` | [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) |
 | **Single-Build 13-Surface + OpenAI ZIP MCP** | Unified `SKILL.md` + `server.json` (`io.github.Colorado-Startups/guildalf@0.3.0`) + `scripts/package-plugins.ts` (`--openai-zip`) | `PR #24`, `PR #34`, `PR #35` (`verify-plugins-and-mcp` CI green) |
-| **All-AI Policy** | Supports ChatGPT/Codex, Claude Desktop/Cowork, M365 Copilot, Antigravity, Devin, OpenCode, Grok Build, LM Studio, AnythingLLM, Goose, Zed, GitHub Copilot CLI, Enterprise OAuth | No one but you sees your data.|
+| **All-AI Policy** | Supports ChatGPT/Codex, Claude Desktop/Cowork, M365 Copilot, Antigravity, Devin, OpenCode, Grok Build, LM Studio, AnythingLLM, Goose, Zed, GitHub Copilot CLI, Enterprise OAuth | PRC-hosted model domain ban enforced in code + tests |
 
 ## 13-Surface Unified MCP Packager
 

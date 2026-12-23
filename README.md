@@ -34,12 +34,12 @@ flowchart LR
 | Domain & Karma engine | [`worker/src/domain.ts`](worker/src/domain.ts) | Dual-track progression (`Revenue-Led` / `Capital-Led`), private-dollar redaction, anti-gaming kudos & welcome caps, HMAC verification | Apache-2.0 |
 | Auth & CRUD guardrails | [`worker/src/auth.ts`](worker/src/auth.ts) | GitHub OAuth, HMAC-SHA256 session cookies, explicit Demo Mode, and Origin/Referer CSRF verification | Apache-2.0 |
 | Trophies, Streaks & Raids | [`worker/src/gamification.ts`](worker/src/gamification.ts) | 8 canonical Trophies, permanent Renown, 1.5x Stage-Down Mentor boost, Streak Forger (1 Grace Shield / 30d), Summit Raids, Bounties, Segmented Leaderboards | Apache-2.0 |
-| Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | remote `/mcp` discovery and 7 read-only JSON-RPC 2.0 tools | Apache-2.0 |
+| Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | Streamable HTTP `/mcp` discovery and 7 read-only JSON-RPC 2.0 tools | Apache-2.0 |
 | Brand Navy Web App UI | [`worker/src/html.ts`](worker/src/html.ts) | Interactive SSR views + external [`static-app.ts`](worker/src/static-app.ts) (`/app.js`), [`keeper-asset.ts`](worker/src/keeper-asset.ts) portrait & favicons, Character HUD, Trophies, Quests, FTS5 Search, and strict `script-src 'self'` CSP | Apache-2.0 |
 | Optional Discourse bridge | [`worker/src/discourse-bridge.ts`](worker/src/discourse-bridge.ts) | HMAC-SHA256 Discourse Adventure webhook Karma sync for the optional [`discourse/`](discourse/LICENSE-SCOPE.md) plugin | Apache-2.0 / GPL-2.0 (`discourse/`) |
 | Edge router & webhooks | [`worker/src/index.ts`](worker/src/index.ts) | HTML routes, JSON APIs, GitHub merged-PR webhook (`+25` Sparks), and Events check-in webhook (`+20` Sparks) | Apache-2.0 |
 | Public demo sandbox config | [`worker/wrangler.demo.jsonc`](worker/wrangler.demo.jsonc) | Sandbox Worker config (`guildalf-demo`, `DEMO_MODE=true`, `guildalf-demo-db` placeholder) with zero committed secrets | Apache-2.0 |
-| Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Tauri 2 shell (`ubuntu-22.04` `.AppImage` & `.deb`), OS Keyring write-only secrets, Human Review approvals, 13-surface MCP ZIP | Apache-2.0 |
+| Free Linux Desktop | [`desktop-linux/README.md`](desktop-linux/README.md) | Tauri 2 shell (`ubuntu-22.04` `.AppImage` & `.deb`), OS Keyring write-only secrets, Wax Seal approvals, 13-surface MCP ZIP | Apache-2.0 |
 
 ## Founder Tiers and Privacy
 
