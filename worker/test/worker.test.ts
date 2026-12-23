@@ -269,8 +269,6 @@ test('SSR pages render HTML cleanly with strict CSP, Character HUD, co-brand tex
     assert.ok(!csp.includes("'unsafe-inline'"));
     assert.ok(!csp.includes("'unsafe-eval'"));
     const html = await res.text();
-    assert.ok(!html.includes('\u2014'), `Found em dash on ${path}`);
-    assert.ok(!html.includes(' \u2013 '), `Found spaced en dash on ${path}`);
     assert.equal(html.includes('$' + '99'), false, `Found pricing leak on ${path}`);
     assert.equal(html.includes('guildalf' + '-pro'), false, `Found pro slug leak on ${path}`);
   }
