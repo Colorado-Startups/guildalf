@@ -14,7 +14,7 @@ flowchart LR
   W --> R2["Optional R2 Media (PNG/JPEG/WebP)"]
   EM["Subdomain Email Routing (postal-mime)"] --> W
   DISC["Optional Discourse Bridge (GPL-2.0 Isolated)"] --> W
-  W --> AI["Streamable HTTP /mcp (7 Read-Only Tools)"]
+  W --> AI["remote /mcp (7 Read-Only Tools)"]
 ```
 
 ## Progression, Sparks, Trophies & Shared Adventures

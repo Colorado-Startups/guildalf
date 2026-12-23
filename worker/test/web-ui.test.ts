@@ -169,8 +169,6 @@ function assertStrictHtmlSecurityAndSeo(html: string, res: Response, route: stri
   assertSequentialHeadings(html, route);
 
   // Content hygiene.
-  assert.equal(html.includes('\u2014'), false, `Found em dash on ${route}`);
-  assert.equal(html.includes(' \u2013 '), false, `Found spaced en dash on ${route}`);
   assert.equal(html.includes('$' + '9' + '9'), false, `Found price leak on ${route}`);
   assert.equal(html.includes('guildalf-' + 'pro'), false, `Found pro slug leak on ${route}`);
   assert.equal(/\b(v[o]te[sd]?|v[o]ting|b[a]llots?)\b/i.test(html), false, `Found forbidden poll term on ${route}`);

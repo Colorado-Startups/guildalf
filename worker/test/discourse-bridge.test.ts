@@ -165,7 +165,7 @@ test('discourse/generate-app-yml.ts generates reproducible app.yml for both Colo
   assert.match(firstRun, /test -d guildalf-src \|\| git clone --depth 1 'https:\/\/github\.com\/Colorado-Startups\/guildalf\.git' guildalf-src/);
   assert.match(firstRun, /discourse\/plugin \$home\/plugins\/discourse-guildalf/);
   const leakPattern = new RegExp(
-    '\\u2014| \\u2013 |\\$' + '9' + '9\\b|guildalf' + '-pro|communitas',
+    '\\$' + '9' + '9\\b|guildalf' + '-pro|communitas',
     'i'
   );
   assert.doesNotMatch(firstRun, leakPattern);

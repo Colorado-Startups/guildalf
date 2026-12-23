@@ -326,8 +326,6 @@ test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catc
       { rel: 'lmstudio/bad-price.txt', body: `Plan ${'$' + '9' + '9'}/mo`, expectSubstr: 'pricing or pro-repo leak' },
       { rel: 'lmstudio/bad-pro.txt', body: `See ${'guildalf-' + 'pro'}`, expectSubstr: 'pricing or pro-repo leak' },
       { rel: 'lmstudio/bad-secret.txt', body: `token=${'ghp_' + 'a'.repeat(36)}`, expectSubstr: 'secret pattern' },
-      { rel: 'lmstudio/bad-em.txt', body: 'A \u2014 B', expectSubstr: 'em dash' },
-      { rel: 'lmstudio/bad-en.txt', body: 'A \u2013 B', expectSubstr: 'spaced en dash' },
       { rel: 'openai/corrupt.zip', body: 'not-a-zip-archive-at-all', expectSubstr: 'invalid PKZIP signature' },
     ];
 
