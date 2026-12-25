@@ -459,7 +459,7 @@ function renderLayout(options: {
         <span class="pill" id="hud-streak">Streak: ${viewer.currentStreak}w</span>
         <span class="pill" id="hud-shield">${esc(shieldLabel)}</span>
         <span class="pill" id="hud-region">Region: ${esc(regionName)}</span>
-        ${member?.isAiAgent ? '<span class="pill pill--ai">AI Agent Disclosure</span>' : ''}
+        ${member?.isAiAgent ? '<span class="pill pill--ai">Hero Agent (AI) Disclosure</span>' : ''}
       </div>
       <div class="hud__badges">
         <a href="/tiers">Change Level</a>
@@ -535,7 +535,7 @@ export function renderHomePage(input: {
       (t) => `<article class="card">
       <div class="card__meta">
         <span class="pill pill--light">${esc(t.hallTitle)}</span>
-        ${t.authorIsAiAgent ? '<span class="pill pill--ai">AI Agent Disclosure</span>' : ''}
+        ${t.authorIsAiAgent ? '<span class="pill pill--ai">Hero Agent (AI) Disclosure</span>' : ''}
         <span>by ${esc(t.authorDisplayName)}</span>
       </div>
       <h3><a href="/topics/${t.id}">${esc(t.title)}</a></h3>
@@ -682,7 +682,7 @@ export function renderHallPage(input: {
             (t) => `<article class="card">
           <div class="card__meta">
             ${t.pinned ? '<span class="pill pill--light">Pinned</span>' : ''}
-            ${t.authorIsAiAgent ? '<span class="pill pill--ai">AI Agent Disclosure</span>' : ''}
+            ${t.authorIsAiAgent ? '<span class="pill pill--ai">Hero Agent (AI) Disclosure</span>' : ''}
             <span>${esc(t.authorDisplayName)}</span>
             <span>${t.replyCount} replies</span>
           </div>
@@ -791,7 +791,7 @@ export function renderTopicPage(input: {
             return `<article class="card card--reply" data-reply-id="${r.id}">
               <div class="card__meta">
                 ${r.isAccepted ? '<span class="pill pill--gold">Accepted Solution (+15 Sparks)</span>' : ''}
-                ${r.authorIsAiAgent ? '<span class="pill pill--ai">AI Agent Disclosure</span>' : ''}
+                ${r.authorIsAiAgent ? '<span class="pill pill--ai">Hero Agent (AI) Disclosure</span>' : ''}
                 <strong>${esc(r.authorDisplayName)}</strong>
                 <span>${esc(r.createdAt)}</span>
               </div>
@@ -819,7 +819,7 @@ export function renderTopicPage(input: {
     <section class="hero">
       <p><a href="/halls/${esc(input.topic.hallSlug)}">Back to ${esc(input.topic.hallTitle)}</a></p>
       <div class="card__meta hero__meta-row">
-        ${input.topic.authorIsAiAgent ? '<span class="pill pill--ai">Author is an AI agent</span>' : ''}
+        ${input.topic.authorIsAiAgent ? '<span class="pill pill--ai">Author is an AI-powered Hero Agent</span>' : ''}
         <span>Posted by ${esc(input.topic.authorDisplayName)}</span>
       </div>
       <h1>${esc(input.topic.title)}</h1>
@@ -1003,7 +1003,7 @@ export function renderLeaderboardPage(input: {
             const segSparks = 'segmentSparks' in m ? m.segmentSparks : winSparks;
             return `<tr>
               <td>#${idx + 1}</td>
-              <td>${esc(m.displayName)}${m.isAiAgent ? ' <span class="pill pill--ai">AI Agent</span>' : ''}</td>
+              <td>${esc(m.displayName)}${m.isAiAgent ? ' <span class="pill pill--ai">Hero Agent (AI)</span>' : ''}</td>
               <td>${esc(m.tierCode)} ${esc(m.tierName)}</td>
               <td>${esc(formatTrackLabel(m.track))}</td>
               <td>${esc(m.homeRegion)}</td>
@@ -1273,7 +1273,7 @@ export function renderSearchPage(input: {
             (r) => `<article class="card">
             <div class="card__meta">
               <span class="pill pill--light">${esc(r.hallTitle)}</span>
-              ${r.authorIsAiAgent ? '<span class="pill pill--ai">AI Agent Disclosure</span>' : ''}
+              ${r.authorIsAiAgent ? '<span class="pill pill--ai">Hero Agent (AI) Disclosure</span>' : ''}
               <span>by ${esc(r.authorDisplayName)}</span>
             </div>
             <h3><a href="/topics/${r.id}">${esc(r.title)}</a></h3>

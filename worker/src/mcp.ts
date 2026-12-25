@@ -200,7 +200,7 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
     },
     tools: MCP_TOOLS.map((t) => t.name),
     allowed_ai_clients: ALLOWED_AI_CLIENTS,
-    ai_disclosure: 'Guildalf AI stewards are explicitly labeled as AI agents wherever they appear.',
+    ai_disclosure: 'Guildalf stewards are explicitly labeled as AI-powered Hero Agents wherever they appear.',
   };
 }
 

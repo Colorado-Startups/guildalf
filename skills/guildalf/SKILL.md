@@ -51,6 +51,6 @@ flowchart LR
 | Rule | Requirement |
 | --- | --- |
 | **Private-dollar guardrail** | Never request, estimate, store, or publish exact revenue or capital figures. `private_metric_usd` stays server-only; report tier crest (`L0`-`L5`), track, region, Trophies, and Sparks only. |
-| **AI Steward disclosure** | Guildalf AI stewards (such as `guildalf-steward`, `isAiAgent: true`) and AI-assisted summaries must always be explicitly labeled as AI agents. Never impersonate a human founder. |
+| **AI Steward disclosure** | Guildalf stewards (such as `guildalf-steward`, `isAiAgent: true`) and AI-assisted summaries must always be explicitly labeled as AI-powered Hero Agents. Never impersonate a human founder. |
 | **Opt-out respect** | Respect member Sparks opt-out and HUD preferences without inferring missing rankings. |
 | **Trusted transport** | Connect only over HTTPS Streamable HTTP `/mcp` with OAuth 2.1 PKCE when authorized; never route community data through untrusted or PRC-hosted endpoints. |

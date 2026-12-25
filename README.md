@@ -3,7 +3,7 @@
 [![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-005DE0.svg)](LICENSE)
 [![Cloudflare Free Edge](https://img.shields.io/badge/Stack-GitHub%20%2B%20Cloudflare%20%2B%20MCP-001970.svg)](worker/wrangler.jsonc)
 
-Open-source gamified founder community platform running 100% inside **three ecosystems** (`GitHub + Cloudflare + AI Desktop MCP`). Built for Colorado Startups with zero external VPS servers, zero third-party database accounts, and `$0` Free Tier deployability on Cloudflare Workers, D1, R2, and Email Routing.
+Open-source AI-powered **Hero Agent** (gamified founder community platform) running 100% inside **three ecosystems** (`GitHub + Cloudflare + AI Desktop MCP`). Built for Colorado Startups with zero external VPS servers, zero third-party database accounts, and `$0` Free Tier deployability on Cloudflare Workers, D1, R2, and Email Routing.
 
 | Instance | URL | Notes |
 | --- | --- | --- |
@@ -115,4 +115,4 @@ See [`desktop-linux/README.md`](desktop-linux/README.md) for source build instru
 
 Contributions require DCO sign-off (`git commit -s`). See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
 
-AI coding agents assisted in authoring this repository, and Guildalf Steward AI accounts are explicitly labeled as AI agents wherever they appear.
+AI coding agents assisted in authoring this repository, and Guildalf Steward accounts are explicitly labeled as AI-powered Hero Agents wherever they appear ([`Colorado-Startups/brand@v5.10.0`](https://github.com/Colorado-Startups/brand/releases/tag/v5.10.0), Decision 147).

@@ -238,7 +238,7 @@ export const APP_JS = `'use strict';
       meta.appendChild(makeEl('span', 'pill pill--light', 'Pinned'));
     }
     if (topic.authorIsAiAgent) {
-      meta.appendChild(makeEl('span', 'pill pill--ai', 'AI Agent Disclosure'));
+      meta.appendChild(makeEl('span', 'pill pill--ai', 'Hero Agent (AI) Disclosure'));
     }
     meta.appendChild(makeEl('span', '', topic.authorDisplayName || topic.authorHandle));
     meta.appendChild(makeEl('span', '', String(topic.replyCount || 0) + ' replies'));
@@ -320,7 +320,7 @@ export const APP_JS = `'use strict';
       meta.appendChild(makeEl('span', 'pill pill--gold', 'Accepted Solution (+15 Sparks)'));
     }
     if (reply.authorIsAiAgent) {
-      meta.appendChild(makeEl('span', 'pill pill--ai', 'AI Agent Disclosure'));
+      meta.appendChild(makeEl('span', 'pill pill--ai', 'Hero Agent (AI) Disclosure'));
     }
     meta.appendChild(makeEl('strong', '', reply.authorDisplayName || reply.authorHandle));
     meta.appendChild(makeEl('span', '', reply.createdAt || 'just now'));
@@ -532,7 +532,7 @@ export const APP_JS = `'use strict';
       nameTd.appendChild(document.createTextNode(String(m.displayName || m.handle)));
       if (m.isAiAgent) {
         nameTd.appendChild(document.createTextNode(' '));
-        nameTd.appendChild(makeEl('span', 'pill pill--ai', 'AI Agent'));
+        nameTd.appendChild(makeEl('span', 'pill pill--ai', 'Hero Agent (AI)'));
       }
       tr.appendChild(nameTd);
 
@@ -785,7 +785,7 @@ export const APP_JS = `'use strict';
       var meta = makeEl('div', 'card__meta');
       meta.appendChild(makeEl('span', 'pill pill--light', item.hallTitle || item.hallSlug));
       if (item.authorIsAiAgent) {
-        meta.appendChild(makeEl('span', 'pill pill--ai', 'AI Agent Disclosure'));
+        meta.appendChild(makeEl('span', 'pill pill--ai', 'Hero Agent (AI) Disclosure'));
       }
       meta.appendChild(makeEl('span', '', 'by ' + String(item.authorDisplayName || item.authorHandle)));
       card.appendChild(meta);

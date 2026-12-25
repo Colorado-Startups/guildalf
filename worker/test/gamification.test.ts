@@ -44,6 +44,7 @@ function createD1Harness(): { sqlite: DatabaseSync; env: GamificationTestEnv } {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -1085,7 +1086,7 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
     // Award a badge to l4-photon-mentor to test renown surfacing.
     await evaluateMemberTrophies(env, 'l4-photon-mentor');
 
-    // 1. Overall includes opted-in human & disclosed AI agent, excludes opted-out, never leaks private_metric_usd.
+    // 1. Overall includes opted-in human & disclosed AI-powered Hero Agent, excludes opted-out, never leaks private_metric_usd.
     const overallRes = await handleRequest(new Request(`${ORIGIN}/api/leaderboard`), env);
     assert.equal(overallRes.status, 200);
     const overallText = await overallRes.text();

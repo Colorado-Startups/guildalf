@@ -112,6 +112,7 @@ function createD1Harness(overrides: Partial<WorkerEnv> = {}): {
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0002_seed_colorado.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
