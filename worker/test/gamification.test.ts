@@ -1085,7 +1085,7 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
     // Award a badge to l4-photon-mentor to test renown surfacing.
     await evaluateMemberTrophies(env, 'l4-photon-mentor');
 
-    // 1. Overall includes opted-in human & disclosed AI agent, excludes opted-out, never leaks private_metric_usd.
+    // 1. Overall includes opted-in human & disclosed AI-powered Hero Agent, excludes opted-out, never leaks private_metric_usd.
     const overallRes = await handleRequest(new Request(`${ORIGIN}/api/leaderboard`), env);
     assert.equal(overallRes.status, 200);
     const overallText = await overallRes.text();
