@@ -1183,11 +1183,15 @@ export async function givePeerKudos(
     return { ok: false, status: 400, error: precheck.reason || 'kudos_rejected' };
   }
 
-  // Enforce daily and 7-day pair caps atomically inside the INSERT statement so concurrent requests cannot race.
-  const inserted = await env.DB.prepare(
+  // Enforce opt-out, daily cap, and 7-day pair cap inside the write statement so concurrent requests cannot race.
+  const insertKudosStmt = env.DB.prepare(
     `INSERT INTO kudos_log (giver_handle, receiver_handle, topic_id, awarded_on)
      SELECT ?1, ?2, ?3, strftime('%Y-%m-%d', 'now')
-     WHERE (
+     WHERE EXISTS (
+       SELECT 1 FROM members
+       WHERE handle = ?2 AND sparks_opt_out = 0
+     )
+     AND (
        SELECT COUNT(*) FROM kudos_log
        WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')
      ) < ?4
@@ -1196,20 +1200,169 @@ export async function givePeerKudos(
        WHERE giver_handle = ?1
          AND receiver_handle = ?2
          AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
-     ) < ?5
-     RETURNING id, awarded_on`
-  )
-    .bind(
-      input.giverHandle,
-      input.receiverHandle,
-      input.topicId ?? null,
-      ANTI_GAMING.peerKudosDailyCap,
-      ANTI_GAMING.peerKudosPairWeeklyCap
-    )
-    .first<{ id: number; awarded_on: string }>();
+     ) < ?5`
+  ).bind(
+    input.giverHandle,
+    input.receiverHandle,
+    input.topicId ?? null,
+    ANTI_GAMING.peerKudosDailyCap,
+    ANTI_GAMING.peerKudosPairWeeklyCap
+  );
 
-  if (!inserted) {
-    const [todayRow, pairRow] = await Promise.all([
+  // Relationally link the Spark award to either the new kudos_log row or a stranded row in the 7-day window.
+  const insertSparkStmt = env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+     SELECT k.receiver_handle, 'peer_kudos', ?1, m.home_region, 'kudos:' || k.id
+     FROM kudos_log k
+     JOIN members m ON m.handle = k.receiver_handle
+     WHERE k.giver_handle = ?2
+       AND k.receiver_handle = ?3
+       AND k.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
+       AND m.sparks_opt_out = 0
+       AND NOT EXISTS (
+         SELECT 1 FROM spark_events se
+         WHERE se.member_handle = k.receiver_handle
+           AND se.event_type = 'peer_kudos'
+           AND se.source_ref = 'kudos:' || k.id
+       )
+     ORDER BY k.id DESC
+     LIMIT 1`
+  ).bind(precheck.points, input.giverHandle, input.receiverHandle);
+
+  const deleteUnrewardedKudos = async (id: number): Promise<void> => {
+    await env.DB!.prepare(
+      `DELETE FROM kudos_log
+       WHERE id = ?1
+         AND giver_handle = ?2
+         AND receiver_handle = ?3
+         AND NOT EXISTS (
+           SELECT 1 FROM spark_events se
+           WHERE se.member_handle = ?3
+             AND se.event_type = 'peer_kudos'
+             AND se.source_ref = ?4
+         )`
+    )
+      .bind(id, input.giverHandle, input.receiverHandle, `kudos:${id}`)
+      .run();
+  };
+
+  let kudosChanges = 0;
+  let sparkChanges = 0;
+  let kudosId = 0;
+  let awardedOn = '';
+
+  if (typeof env.DB.batch === 'function') {
+    const statements: D1PreparedLike[] = [insertKudosStmt, insertSparkStmt];
+    const results = await env.DB.batch(statements);
+    if (results.length !== statements.length || !results.every((res) => Boolean(res?.success))) {
+      throw new Error('give_peer_kudos_batch_failed');
+    }
+    kudosChanges = Number(results[0]?.meta?.changes || 0);
+    sparkChanges = Number(results[1]?.meta?.changes || 0);
+    if (kudosChanges > 0) {
+      kudosId = Number(results[0]?.meta?.last_row_id || 0);
+    }
+  } else {
+    const kudosResult = await insertKudosStmt.run();
+    kudosChanges = Number(kudosResult.meta?.changes || 0);
+
+    if (kudosChanges > 0) {
+      kudosId = Number(kudosResult.meta?.last_row_id || 0);
+      if (kudosId <= 0) {
+        const latest = await env.DB.prepare(
+          `SELECT id, awarded_on FROM kudos_log
+           WHERE giver_handle = ?1 AND receiver_handle = ?2
+           ORDER BY id DESC LIMIT 1`
+        )
+          .bind(input.giverHandle, input.receiverHandle)
+          .first<{ id: number; awarded_on: string }>();
+        if (latest) {
+          kudosId = Number(latest.id);
+          awardedOn = String(latest.awarded_on);
+        }
+      }
+    } else {
+      const stranded = await env.DB.prepare(
+        `SELECT k.id, k.awarded_on
+         FROM kudos_log k
+         JOIN members m ON m.handle = k.receiver_handle
+         WHERE k.giver_handle = ?1
+           AND k.receiver_handle = ?2
+           AND k.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
+           AND m.sparks_opt_out = 0
+           AND NOT EXISTS (
+             SELECT 1 FROM spark_events se
+             WHERE se.member_handle = k.receiver_handle
+               AND se.event_type = 'peer_kudos'
+               AND se.source_ref = 'kudos:' || k.id
+           )
+         ORDER BY k.id DESC
+         LIMIT 1`
+      )
+        .bind(input.giverHandle, input.receiverHandle)
+        .first<{ id: number; awarded_on: string }>();
+      if (stranded) {
+        kudosId = Number(stranded.id);
+        awardedOn = String(stranded.awarded_on);
+      }
+    }
+
+    if (kudosId > 0) {
+      const targetedSparkStmt = env.DB.prepare(
+        `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+         SELECT k.receiver_handle, 'peer_kudos', ?1, m.home_region, 'kudos:' || k.id
+         FROM kudos_log k
+         JOIN members m ON m.handle = k.receiver_handle
+         WHERE k.id = ?2
+           AND k.giver_handle = ?3
+           AND k.receiver_handle = ?4
+           AND m.sparks_opt_out = 0
+           AND NOT EXISTS (
+             SELECT 1 FROM spark_events se
+             WHERE se.member_handle = k.receiver_handle
+               AND se.event_type = 'peer_kudos'
+               AND se.source_ref = 'kudos:' || k.id
+           )`
+      ).bind(precheck.points, kudosId, input.giverHandle, input.receiverHandle);
+
+      try {
+        const sparkResult = await targetedSparkStmt.run();
+        sparkChanges = Number(sparkResult.meta?.changes || 0);
+      } catch (error) {
+        if (kudosChanges > 0 && kudosId > 0) {
+          try {
+            // Guard rollback on NOT EXISTS spark_events so a concurrent retry cannot lose its kudos_log row.
+            await deleteUnrewardedKudos(kudosId);
+          } catch {
+            // Best-effort compensating rollback; preserve original error.
+          }
+        }
+        throw error;
+      }
+
+      if (kudosChanges > 0 && sparkChanges === 0) {
+        const receiverNow = await env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
+          .bind(input.receiverHandle)
+          .first<{ sparks_opt_out: number }>();
+        if (!receiverNow || Number(receiverNow.sparks_opt_out) === 1) {
+          try {
+            await deleteUnrewardedKudos(kudosId);
+          } catch {
+            // Best-effort compensating cleanup when receiver opted out mid-flight.
+          }
+          return !receiverNow
+            ? { ok: false, status: 404, error: 'receiver_not_found' }
+            : { ok: false, status: 400, error: 'receiver_opted_out' };
+        }
+      }
+    }
+  }
+
+  if (kudosChanges === 0 && sparkChanges === 0) {
+    const [memberRow, todayRow, pairRow] = await Promise.all([
+      env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
+        .bind(input.receiverHandle)
+        .first<{ sparks_opt_out: number }>(),
       env.DB.prepare(
         `SELECT COUNT(*) AS c FROM kudos_log
          WHERE giver_handle = ?1 AND awarded_on = strftime('%Y-%m-%d', 'now')`
@@ -1225,23 +1378,55 @@ export async function givePeerKudos(
         .bind(input.giverHandle, input.receiverHandle)
         .first<{ c: number }>(),
     ]);
+    if (!memberRow) {
+      return { ok: false, status: 404, error: 'receiver_not_found' };
+    }
     const diag = evaluatePeerKudosAward({
       giverHandle: input.giverHandle,
       receiverHandle: input.receiverHandle,
       giverCountToday: Number(todayRow?.c || 0),
       pairCountPast7Days: Number(pairRow?.c || 0),
-      receiverOptedOut: Boolean(receiver.sparks_opt_out),
+      receiverOptedOut: Boolean(memberRow.sparks_opt_out),
     });
+    if (diag.reason === 'receiver_opted_out') {
+      return { ok: false, status: 400, error: 'receiver_opted_out' };
+    }
     return { ok: false, status: 429, error: diag.reason || 'kudos_cap_reached' };
   }
 
-  const award = await recordSparkEvent(env, {
-    handle: input.receiverHandle,
-    eventType: 'peer_kudos',
-    points: precheck.points,
-    regionId: receiver.home_region,
-    sourceRef: `kudos:${Number(inserted.id)}`,
-  });
+  if (kudosId > 0 && !awardedOn) {
+    const kudosRow = await env.DB.prepare('SELECT id, awarded_on FROM kudos_log WHERE id = ?1')
+      .bind(kudosId)
+      .first<{ id: number; awarded_on: string }>();
+    if (kudosRow) {
+      awardedOn = String(kudosRow.awarded_on);
+    }
+  } else if (kudosId <= 0) {
+    const resolved = await env.DB.prepare(
+      `SELECT k.id, k.awarded_on
+       FROM kudos_log k
+       JOIN spark_events se
+         ON se.member_handle = k.receiver_handle
+        AND se.event_type = 'peer_kudos'
+        AND se.source_ref = 'kudos:' || k.id
+       WHERE k.giver_handle = ?1
+         AND k.receiver_handle = ?2
+         AND k.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
+       ORDER BY k.id DESC
+       LIMIT 1`
+    )
+      .bind(input.giverHandle, input.receiverHandle)
+      .first<{ id: number; awarded_on: string }>();
+    if (resolved) {
+      kudosId = Number(resolved.id);
+      awardedOn = String(resolved.awarded_on);
+    }
+  }
+
+  const award =
+    sparkChanges > 0
+      ? { status: 'awarded', points: precheck.points }
+      : { status: 'duplicate', points: 0 };
 
   await syncGamificationForMember(env, input.giverHandle);
   if (input.receiverHandle !== 'guildalf-steward') {
@@ -1250,9 +1435,9 @@ export async function givePeerKudos(
 
   return {
     ok: true,
-    kudosId: Number(inserted.id),
+    kudosId,
     receiverHandle: input.receiverHandle,
-    awardedOn: String(inserted.awarded_on),
+    awardedOn,
     points: award.points,
     awardStatus: award.status,
   };
