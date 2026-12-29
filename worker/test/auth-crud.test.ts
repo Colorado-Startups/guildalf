@@ -1905,6 +1905,89 @@ test('acceptReply transactional batch rolls back cleanly on base, mentor boost, 
     );
     assert.equal(t4After.status, 409);
     assert.equal(getTopicSparks(t4.topicId).length, 1);
+
+    // 5. Live tier changes between initial lookup and batch commit (both lost and gained mentor bonus).
+    const t5 = await createTopicAndReplies('Tier change loses mentor bonus');
+    let t5Changed = false;
+    hook = (query) => {
+      if (!t5Changed && query.includes('UPDATE topics') && query.includes('SET accepted_reply_id = ?1')) {
+        t5Changed = true;
+        // Asker upgrades from L0 to L4 after initial SELECT and before the claim batch executes.
+        sqlite.prepare("UPDATE members SET tier_code = 'L4', track = 'revenue_led' WHERE handle = ?").run('tx-alice');
+      }
+    };
+    const t5Res = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t5.mentorReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    hook = null;
+    assert.equal(t5Res.status, 200);
+    const t5Body = await readJson<{
+      award: { status: string; points: number };
+      mentor_boost: {
+        applied: boolean;
+        bonus_points: number;
+        total_points: number;
+        helper_tier: string;
+        recipient_tier: string;
+      };
+    }>(t5Res);
+    assert.deepEqual(t5Body.award, { status: 'awarded', points: 15 });
+    assert.equal(t5Body.mentor_boost.applied, false);
+    assert.equal(t5Body.mentor_boost.bonus_points, 0);
+    assert.equal(t5Body.mentor_boost.total_points, 15);
+    assert.equal(t5Body.mentor_boost.helper_tier, 'L4');
+    assert.equal(t5Body.mentor_boost.recipient_tier, 'L4');
+    assert.equal(getTopicSparks(t5.topicId).length, 1);
+
+    // Restore tx-alice to L0, then test gained bonus when helper upgrades from L0 to L4 mid-flight.
+    sqlite.prepare("UPDATE members SET tier_code = 'L0', track = 'exploring' WHERE handle = ?").run('tx-alice');
+    const t6 = await createTopicAndReplies('Tier change gains mentor bonus');
+    let t6Changed = false;
+    hook = (query) => {
+      if (!t6Changed && query.includes('UPDATE topics') && query.includes('SET accepted_reply_id = ?1')) {
+        t6Changed = true;
+        // Bob upgrades from L0 to L4 after initial SELECT and before the claim batch executes.
+        sqlite.prepare("UPDATE members SET tier_code = 'L4', track = 'revenue_led' WHERE handle = ?").run('tx-bob');
+      }
+    };
+    const t6Res = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t6.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    hook = null;
+    assert.equal(t6Res.status, 200);
+    const t6Body = await readJson<{
+      award: { status: string; points: number };
+      mentor_boost: {
+        applied: boolean;
+        multiplier: number;
+        bonus_points: number;
+        total_points: number;
+        helper_tier: string;
+        recipient_tier: string;
+      };
+    }>(t6Res);
+    assert.deepEqual(t6Body.award, { status: 'awarded', points: 23 });
+    assert.equal(t6Body.mentor_boost.applied, true);
+    assert.equal(t6Body.mentor_boost.multiplier, 1.5);
+    assert.equal(t6Body.mentor_boost.bonus_points, 8);
+    assert.equal(t6Body.mentor_boost.total_points, 23);
+    assert.equal(t6Body.mentor_boost.helper_tier, 'L4');
+    assert.equal(t6Body.mentor_boost.recipient_tier, 'L0');
+    assert.deepEqual(
+      getTopicSparks(t6.topicId).map((r) => ({ source_ref: r.source_ref, points: r.points })),
+      [
+        { source_ref: `mentor-boost:topic:${t6.topicId}`, points: 8 },
+        { source_ref: `topic:${t6.topicId}`, points: 15 },
+      ]
+    );
   } finally {
     hook = null;
     sqlite.close();
