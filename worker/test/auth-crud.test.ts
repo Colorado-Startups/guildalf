@@ -2106,6 +2106,41 @@ test('acceptReply sequential fallback rolls back and repairs stranded claims wit
     assert.equal(getClaim(t3.topicId), t3.bobReplyId);
     assert.equal(getAccepted(t3.bobReplyId), 1);
     assert.equal(getSparksCount(t3.topicId), 1);
+
+    // 4. Retry-vs-rollback race: if a retry finalizes is_accepted = 1 before catch rollback runs,
+    // compensating DELETE and UPDATE must not strip sparks or release the winning claim.
+    const t4 = await setupTopic('Seq retry vs rollback race');
+    hook = (query) => {
+      if (query.includes('UPDATE replies') && query.includes('SET is_accepted = 1')) {
+        // Simulate a concurrent retry completing the acceptance right before this request fails into catch.
+        sqlite.prepare('UPDATE replies SET is_accepted = 1 WHERE id = ?').run(t4.bobReplyId);
+        throw new Error('injected_late_marker_timeout_after_commit');
+      }
+    };
+    const t4Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t4.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t4Fail.status, 500);
+    hook = null;
+    assert.equal(getClaim(t4.topicId), t4.bobReplyId);
+    assert.equal(getAccepted(t4.bobReplyId), 1);
+    assert.equal(getSparksCount(t4.topicId), 1);
+
+    const t4Competing = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t4.carolReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t4Competing.status, 409);
+    assert.equal(getClaim(t4.topicId), t4.bobReplyId);
+    assert.equal(getAccepted(t4.carolReplyId), 0);
+    assert.equal(getSparksCount(t4.topicId), 1);
   } finally {
     hook = null;
     sqlite.close();

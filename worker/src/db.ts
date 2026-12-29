@@ -844,7 +844,7 @@ export async function acceptReply(
     `SELECT r.id AS reply_id, r.topic_id, r.author_handle AS reply_author_handle, r.is_accepted,
             t.author_handle AS topic_author_handle, t.accepted_reply_id,
             m.home_region AS reply_author_region, m.tier_code AS reply_author_tier,
-            m.sparks_opt_out AS reply_author_opt_out, m.is_ai_agent AS reply_author_is_ai_agent,
+            m.is_ai_agent AS reply_author_is_ai_agent,
             asker.tier_code AS topic_author_tier
      FROM replies r
      JOIN topics t ON t.id = r.topic_id
@@ -1008,27 +1008,47 @@ export async function acceptReply(
     } catch (error) {
       if (claimChanges > 0) {
         try {
-          // Delete spark rows before releasing accepted_reply_id so failures never orphan an award.
+          // Guard rollback on is_accepted = 0 so a concurrent retry finalizing acceptance cannot lose sparks or claim.
           if (mentorChanges > 0) {
             await env.DB.prepare(
               `DELETE FROM spark_events
-               WHERE member_handle = ?1 AND event_type = 'accepted_solution' AND source_ref = ?2`
+               WHERE member_handle = ?1
+                 AND event_type = 'accepted_solution'
+                 AND source_ref = ?2
+                 AND EXISTS (
+                   SELECT 1 FROM topics WHERE id = ?3 AND accepted_reply_id = ?4
+                 )
+                 AND EXISTS (
+                   SELECT 1 FROM replies WHERE id = ?4 AND topic_id = ?3 AND is_accepted = 0
+                 )`
             )
-              .bind(replyAuthor, mentorSourceRef)
+              .bind(replyAuthor, mentorSourceRef, topicId, input.replyId)
               .run();
           }
           if (baseChanges > 0) {
             await env.DB.prepare(
               `DELETE FROM spark_events
-               WHERE member_handle = ?1 AND event_type = 'accepted_solution' AND source_ref = ?2`
+               WHERE member_handle = ?1
+                 AND event_type = 'accepted_solution'
+                 AND source_ref = ?2
+                 AND EXISTS (
+                   SELECT 1 FROM topics WHERE id = ?3 AND accepted_reply_id = ?4
+                 )
+                 AND EXISTS (
+                   SELECT 1 FROM replies WHERE id = ?4 AND topic_id = ?3 AND is_accepted = 0
+                 )`
             )
-              .bind(replyAuthor, baseSourceRef)
+              .bind(replyAuthor, baseSourceRef, topicId, input.replyId)
               .run();
           }
           await env.DB.prepare(
             `UPDATE topics
              SET accepted_reply_id = NULL
-             WHERE id = ?1 AND accepted_reply_id = ?2`
+             WHERE id = ?1
+               AND accepted_reply_id = ?2
+               AND NOT EXISTS (
+                 SELECT 1 FROM replies WHERE id = ?2 AND topic_id = ?1 AND is_accepted = 1
+               )`
           )
             .bind(topicId, input.replyId)
             .run();
