@@ -908,3 +908,490 @@ test('worker.email parses multipart MIME via postal-mime, deduplicates retries, 
     console.error = origError;
   }
 });
+
+test('extractSafeReplyPlainText strips signatures, quoted headers, HTML containers, and inline emails', () => {
+  // RFC 3676 "-- " and stripped "--" signatures.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Sounds good, see you Thursday.',
+        '',
+        '-- ',
+        'Jane Founder',
+        'jane.founder@personal-mailbox.example',
+        '(303) 555-0199',
+      ].join('\n'),
+    }),
+    'Sounds good, see you Thursday.'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'Count me in!\n--\nAlex Builder\nalex@personal-mailbox.example',
+    }),
+    'Count me in!'
+  );
+
+  // Un-delimited sign-off + contact tail.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'We can share the prototype notes tomorrow.',
+        '',
+        'Best regards,',
+        'Jane Founder',
+        'CEO, Rocky Labs',
+        'jane.founder@personal-mailbox.example',
+        '(303) 555-0199',
+      ].join('\n'),
+    }),
+    'We can share the prototype notes tomorrow.'
+  );
+
+  // Un-delimited blank-line-separated contact lines strip email & phone without deleting preceding lines.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Shipping the fix this afternoon.',
+        '',
+        'Jane Founder',
+        'CEO, Rocky Labs',
+        'jane.founder@personal-mailbox.example',
+        '(303) 555-0199',
+      ].join('\n'),
+    }),
+    'Shipping the fix this afternoon.\n\nJane Founder\nCEO, Rocky Labs'
+  );
+
+  // Mobile footers.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'On my way!\n\nSent from my iPhone\njane.founder@personal-mailbox.example',
+    }),
+    'On my way!'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'Ack.\n\nGet Outlook for iOS\njane.founder@personal-mailbox.example',
+    }),
+    'Ack.'
+  );
+
+  // Single-line and 2-line wrapped Gmail attribution + quoted lines.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Great update!',
+        '',
+        'On Mon, Dec 28, 2026 at 9:15 AM jane.founder@personal-mailbox.example wrote:',
+        '> Earlier message with quoted@quoted-sender.example',
+      ].join('\n'),
+    }),
+    'Great update!'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Agreed on the timeline.',
+        '',
+        'On Mon, Dec 28, 2026 at 9:15 AM Jane Founder',
+        '<jane.founder@personal-mailbox.example> wrote:',
+        '> Follow-up context',
+      ].join('\n'),
+    }),
+    'Agreed on the timeline.'
+  );
+
+  // Outlook divider and quoted header blocks (including leaked reply+ signed token).
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Looping back with numbers.',
+        '',
+        '-----Original Message-----',
+        'From: Jane Founder <jane.founder@personal-mailbox.example>',
+        'Sent: Monday, December 28, 2026 9:10 AM',
+        'To: reply+1.FounderMixed.abc123_0123456789abcdef01234567@guild.example.org',
+        'Subject: Re: Welcome',
+      ].join('\n'),
+    }),
+    'Looping back with numbers.'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Thanks for flagging.',
+        '',
+        'From: Quoted Sender <quoted@quoted-sender.example>',
+        'Date: Mon, Dec 28, 2026',
+        'To: reply+1.FounderMixed.abc123_0123456789abcdef01234567@guild.example.org',
+        'Subject: Re: Thread',
+      ].join('\n'),
+    }),
+    'Thanks for flagging.'
+  );
+
+  // Confidentiality notice footer.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Ready for review.',
+        '',
+        'Confidentiality Notice: This email is intended only for the recipient.',
+        'Contact privacy@personal-mailbox.example if received in error.',
+      ].join('\n'),
+    }),
+    'Ready for review.'
+  );
+
+  // HTML-only containers: gmail_signature, gmail_quote, nested blockquote, mailto, entity-encoded &#64;.
+  assert.equal(
+    extractSafeReplyPlainText({
+      html: [
+        '<p>Here is my HTML reply.</p>',
+        '<div class="gmail_signature" data-smartmail="gmail_signature">',
+        'Jane Founder | <a href="mailto:jane.founder@personal-mailbox.example">email</a>',
+        '</div>',
+        '<div class="gmail_quote"><div class="gmail_attr">On Mon wrote:</div>',
+        '<blockquote><div>Nested quote from quoted@quoted-sender.example</div></blockquote>',
+        '</div>',
+      ].join(''),
+    }),
+    'Here is my HTML reply.'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      html: '<p>Ping &lt;jane.founder&#64;personal-mailbox.example&gt; about the demo.</p>',
+    }),
+    'Ping [email redacted] about the demo.'
+  );
+  // Padded numeric, &commat;, and &period; entity obfuscation cannot bypass email redaction.
+  assert.equal(
+    extractSafeReplyPlainText({
+      html: '<p>Reach jane&#064;personal-mailbox&#46;example or alt&commat;personal-mailbox&period;example or x&#x0040;personal-mailbox&#x2e;example.</p>',
+    }),
+    'Reach [email redacted] or [email redacted] or [email redacted].'
+  );
+  // HTML comment spoofed closer, '>' in quoted attribute, and <pre class="moz-signature">.
+  assert.equal(
+    extractSafeReplyPlainText({
+      html: [
+        '<p>Clean body before signature.</p>',
+        '<div title="a > b" class="gmail_signature"><!-- </div> -->jane.founder@personal-mailbox.example</div>',
+        '<pre class="moz-signature">Jane | moz@personal-mailbox.example</pre>',
+        '<section class="gmail_quote"><span class="gmail_attr">On Mon, Dec 28 wrote:</span>quoted@quoted-sender.example</section>',
+      ].join(''),
+    }),
+    'Clean body before signature.'
+  );
+  // Preserve legitimate prose that happens to mention "On ...", "wrote:", "From: @handle", or "M:".
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'On Monday we shipped the feature.',
+        'Everyone wrote:',
+        'From: @alice-co we learned a helpful tip.',
+        'M: meeting moved to Friday',
+      ].join('\n'),
+    }),
+    [
+      'On Monday we shipped the feature.',
+      'Everyone wrote:',
+      'From: @alice-co we learned a helpful tip.',
+      'M: meeting moved to Friday',
+    ].join('\n')
+  );
+  // Single-letter contact prefixes with contact-shaped values are still stripped.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: ['See you soon.', '', 'Thanks,', 'Jane', 'M: (303) 555-0199'].join('\n'),
+    }),
+    'See you soon.'
+  );
+
+  // Devin Review regressions: inline answers after single-line and wrapped attributions.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Answers inline below:',
+        '',
+        'On Mon, Dec 28, 2026 at 9:15 AM quoted@quoted-sender.example wrote:',
+        '> Does Friday work for the demo?',
+        'Yes, Friday works.',
+        '> Who will share the deck?',
+        'I will share it.',
+      ].join('\n'),
+    }),
+    'Answers inline below:\n\nYes, Friday works.\nI will share it.'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Answers inline below:',
+        '',
+        'On Mon, Dec 28, 2026 at 9:15 AM Jane Founder',
+        '<quoted@quoted-sender.example> wrote:',
+        '> Can we confirm the venue?',
+        'Confirmed for Boulder.',
+      ].join('\n'),
+    }),
+    'Answers inline below:\n\nConfirmed for Boulder.'
+  );
+
+  // Devin Review regression: ordinary From:/To: itinerary labels in prose are preserved.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: ['Travel plan:', 'From: Denver', 'To: Boston', 'Leave after 10 a.m.'].join('\n'),
+    }),
+    ['Travel plan:', 'From: Denver', 'To: Boston', 'Leave after 10 a.m.'].join('\n')
+  );
+
+  // Devin Review regression: opening "Thanks!" followed by prose containing an email is preserved (redacted).
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'Thanks!\n\nPlease send the slides to events@example.org after the meeting.',
+    }),
+    'Thanks!\n\nPlease send the slides to [email redacted] after the meeting.'
+  );
+
+  // Devin Review regression: short closing instruction directly above un-delimited contact fields is preserved.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Please update the event page.',
+        '',
+        'Move the event to Friday',
+        'Jane Founder',
+        'Phone: 303-555-0199',
+      ].join('\n'),
+    }),
+    'Please update the event page.\n\nMove the event to Friday\nJane Founder'
+  );
+
+  // Defense-in-depth inline email redaction preserves @mentions and package@version tokens.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'Cc @alice-co using postal-mime@4.2.1; write to direct@personal-mailbox.example for details.',
+    }),
+    'Cc @alice-co using postal-mime@4.2.1; write to [email redacted] for details.'
+  );
+
+  // Signature-only, quote-only, and email-only bodies become empty.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: '-- \nJane Founder\njane.founder@personal-mailbox.example',
+    }),
+    ''
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'On Mon, Dec 28, 2026 at 9:15 AM Jane wrote:\n> previous text',
+    }),
+    ''
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'jane.founder@personal-mailbox.example',
+    }),
+    ''
+  );
+
+  // Length cap remains strictly enforced.
+  const longText = 'B'.repeat(MAX_EMAIL_REPLY_CHARS + 400);
+  assert.equal(extractSafeReplyPlainText({ text: longText }).length, MAX_EMAIL_REPLY_CHARS);
+});
+
+test('worker.email prevents signature and quoted-header PII leakage in D1 storage, rendered topic HTML, and logs', async () => {
+  const { sqlite, env } = createD1Harness({
+    SITE_URL: 'https://guild.example.org',
+  });
+
+  sqlite
+    .prepare(
+      `INSERT INTO members (handle, display_name, tier_code, track, home_region, private_metric_usd, hud_hidden, sparks_opt_out, is_ai_agent)
+       VALUES ('FounderMixed', 'Mixed Case Founder', 'L2', 'revenue_led', 'photon-mountain', 0, 0, 0, 0)`
+    )
+    .run();
+
+  const replyToAddress = await buildSignedReplyAddress(1, 'FounderMixed', env);
+  const senderEmail = 'jane.founder@personal-mailbox.example';
+  const quotedEmail = 'quoted.sender@quoted-sender.example';
+  const sigPhone = '(303) 555-0199';
+
+  const capturedLogs: string[] = [];
+  const origLog = console.log;
+  const origError = console.error;
+  console.log = (...args: unknown[]) => {
+    capturedLogs.push(args.map((a) => String(a)).join(' '));
+  };
+  console.error = (...args: unknown[]) => {
+    capturedLogs.push(args.map((a) => String(a)).join(' '));
+  };
+
+  try {
+    // 1. Multipart MIME with plain-text signature + quoted header and HTML gmail_signature/gmail_quote/mailto.
+    const multipartMime = [
+      `From: "Jane Founder" <${senderEmail}>`,
+      `To: ${replyToAddress}`,
+      'Subject: Re: Welcome',
+      'Message-ID: <sig-privacy-1@personal-mailbox.example>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="sig-bound"',
+      '',
+      '--sig-bound',
+      'Content-Type: text/plain; charset="utf-8"',
+      '',
+      'Multipart clean reply body.',
+      '',
+      '-- ',
+      'Jane Founder',
+      senderEmail,
+      sigPhone,
+      '',
+      `On Mon, Dec 28, 2026 at 9:15 AM ${quotedEmail} wrote:`,
+      `> Quoted reply sent to ${replyToAddress}`,
+      '--sig-bound',
+      'Content-Type: text/html; charset="utf-8"',
+      '',
+      `<p>Multipart clean reply body.</p><div class="gmail_signature"><a href="mailto:${senderEmail}">${senderEmail}</a> ${sigPhone}</div><div class="gmail_quote"><blockquote>${quotedEmail}</blockquote></div>`,
+      '--sig-bound--',
+      '',
+    ].join('\r\n');
+    const d1 = createMockEmailMessage({
+      from: senderEmail,
+      to: replyToAddress,
+      rawMime: multipartMime,
+      headers: { 'message-id': '<sig-privacy-1@personal-mailbox.example>' },
+    });
+    await worker.email(d1.message, env, {});
+    assert.deepEqual(d1.rejectedReasons, []);
+
+    // 2. Plain-text MIME with Outlook From/Sent/To/Subject headers leaking sender email and replyToAddress.
+    const outlookMime = [
+      `From: ${senderEmail}`,
+      `To: ${replyToAddress}`,
+      'Subject: Re: Welcome',
+      'Message-ID: <sig-privacy-2@personal-mailbox.example>',
+      'Content-Type: text/plain; charset="utf-8"',
+      '',
+      'Outlook clean reply body.',
+      '',
+      `From: Quoted Sender <${quotedEmail}>`,
+      'Sent: Monday, December 28, 2026 9:00 AM',
+      `To: ${replyToAddress}`,
+      'Subject: Re: Welcome',
+    ].join('\r\n');
+    const d2 = createMockEmailMessage({
+      from: senderEmail,
+      to: replyToAddress,
+      rawMime: outlookMime,
+      headers: { 'message-id': '<sig-privacy-2@personal-mailbox.example>' },
+    });
+    await worker.email(d2.message, env, {});
+    assert.deepEqual(d2.rejectedReasons, []);
+
+    // 3. Plain-text MIME with un-delimited Best, signature block.
+    const undelimitedMime = [
+      `From: ${senderEmail}`,
+      `To: ${replyToAddress}`,
+      'Subject: Re: Welcome',
+      'Message-ID: <sig-privacy-3@personal-mailbox.example>',
+      'Content-Type: text/plain; charset="utf-8"',
+      '',
+      'Undelimited clean reply body.',
+      '',
+      'Best,',
+      'Jane Founder',
+      senderEmail,
+      sigPhone,
+    ].join('\r\n');
+    const d3 = createMockEmailMessage({
+      from: senderEmail,
+      to: replyToAddress,
+      rawMime: undelimitedMime,
+      headers: { 'message-id': '<sig-privacy-3@personal-mailbox.example>' },
+    });
+    await worker.email(d3.message, env, {});
+    assert.deepEqual(d3.rejectedReasons, []);
+
+    // 4. HTML-only MIME with gmail_signature and entity-encoded &#64; personal email.
+    const htmlOnlyMime = [
+      `From: ${senderEmail}`,
+      `To: ${replyToAddress}`,
+      'Subject: Re: Welcome',
+      'Message-ID: <sig-privacy-4@personal-mailbox.example>',
+      'Content-Type: text/html; charset="utf-8"',
+      '',
+      '<p>HTML clean reply body.</p><div class="gmail_signature">jane.founder&#64;personal-mailbox.example</div>',
+    ].join('\r\n');
+    const d4 = createMockEmailMessage({
+      from: senderEmail,
+      to: replyToAddress,
+      rawMime: htmlOnlyMime,
+      headers: { 'message-id': '<sig-privacy-4@personal-mailbox.example>' },
+    });
+    await worker.email(d4.message, env, {});
+    assert.deepEqual(d4.rejectedReasons, []);
+
+    // 5. Signature-only MIME is rejected as empty and not stored.
+    const sigOnlyMime = [
+      `From: ${senderEmail}`,
+      `To: ${replyToAddress}`,
+      'Subject: Re: Welcome',
+      'Message-ID: <sig-privacy-5@personal-mailbox.example>',
+      'Content-Type: text/plain; charset="utf-8"',
+      '',
+      '-- ',
+      'Jane',
+      senderEmail,
+    ].join('\r\n');
+    const d5 = createMockEmailMessage({
+      from: senderEmail,
+      to: replyToAddress,
+      rawMime: sigOnlyMime,
+      headers: { 'message-id': '<sig-privacy-5@personal-mailbox.example>' },
+    });
+    await worker.email(d5.message, env, {});
+    assert.equal(d5.rejectedReasons.length, 1);
+
+    // Fetch public rendered HTML topic page.
+    const topicRes = await handleRequest(new Request(`${ORIGIN}/topics/1`), env);
+    assert.equal(topicRes.status, 200);
+    const topicHtml = await topicRes.text();
+
+    const repliesRows = sqlite.prepare('SELECT id, body FROM replies WHERE topic_id = 1 ORDER BY id ASC').all() as Array<{
+      id: number;
+      body: string;
+    }>;
+    assert.equal(repliesRows.length, 4);
+
+    for (const expectedBody of [
+      'Multipart clean reply body.',
+      'Outlook clean reply body.',
+      'Undelimited clean reply body.',
+      'HTML clean reply body.',
+    ]) {
+      assert.ok(topicHtml.includes(expectedBody), `Expected rendered HTML to include: ${expectedBody}`);
+    }
+
+    const repliesJson = JSON.stringify(repliesRows);
+    const dedupJson = JSON.stringify(sqlite.prepare('SELECT * FROM inbound_email_deliveries').all());
+    const allLogs = capturedLogs.join('\n');
+
+    const forbiddenValues = [
+      senderEmail,
+      quotedEmail,
+      'personal-mailbox.example',
+      'quoted-sender.example',
+      sigPhone,
+      'reply+1.',
+    ];
+    for (const surface of [repliesJson, dedupJson, topicHtml, allLogs]) {
+      for (const secret of forbiddenValues) {
+        assert.equal(surface.includes(secret), false, `Found leaked value "${secret}"`);
+      }
+    }
+  } finally {
+    console.log = origLog;
+    console.error = origError;
+  }
+});
