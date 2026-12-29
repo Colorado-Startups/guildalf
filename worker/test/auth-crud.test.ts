@@ -2442,3 +2442,467 @@ test('acceptReply preserves opt-out, self-accept, and single-winner concurrency 
     sqlite.close();
   }
 });
+
+test('givePeerKudos transactional batch rolls back cleanly on Sparks write failure and repairs stranded kudos (#52)', async () => {
+  let hook: ((query: string, params: readonly SQLInputValue[]) => void) | null = null;
+  const { sqlite, env } = createD1Harness({
+    beforeRun: (query, params) => {
+      hook?.(query, params);
+    },
+  });
+  try {
+    const giverCookie = await createMemberWithSession(sqlite, env, 'kb-giver', 'KB Giver');
+    for (const handle of ['kb-recv-1', 'kb-recv-2', 'kb-recv-3', 'kb-recv-4', 'kb-stranded', 'kb-optout']) {
+      sqlite
+        .prepare(
+          `INSERT INTO members (handle, display_name, tier_code, track, home_region)
+           VALUES (?, ?, 'L0', 'exploring', 'photon-mountain')`
+        )
+        .run(handle, handle);
+    }
+
+    const sendKudos = (receiverHandle: string, topicId?: number) =>
+      handleRequest(
+        new Request(`${ORIGIN}/api/kudos`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+          body: JSON.stringify(
+            topicId !== undefined
+              ? { receiver_handle: receiverHandle, topic_id: topicId }
+              : { receiver_handle: receiverHandle }
+          ),
+        }),
+        env
+      );
+
+    const countKudos = (giver: string, receiver?: string) =>
+      (receiver
+        ? (sqlite
+            .prepare('SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = ? AND receiver_handle = ?')
+            .get(giver, receiver) as { c: number })
+        : (sqlite
+            .prepare('SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = ?')
+            .get(giver) as { c: number })).c;
+
+    const countPeerSparks = (receiver: string) =>
+      (sqlite
+        .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE member_handle = ? AND event_type = 'peer_kudos'")
+        .get(receiver) as { c: number }).c;
+
+    // 1. Fail on spark_events insert -> full rollback (0 kudos_log, 0 spark_events); retry succeeds once.
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        throw new Error('injected_kudos_spark_failure');
+      }
+    };
+    const r1Fail = await sendKudos('kb-recv-1', 1);
+    assert.equal(r1Fail.status, 500);
+    assert.equal(countKudos('kb-giver', 'kb-recv-1'), 0);
+    assert.equal(countPeerSparks('kb-recv-1'), 0);
+
+    hook = null;
+    const r1Retry = await sendKudos('kb-recv-1', 1);
+    assert.equal(r1Retry.status, 201);
+    const r1Body = await readJson<{ kudos_id: number; points: number; status: string }>(r1Retry);
+    assert.equal(r1Body.points, 10);
+    assert.equal(r1Body.status, 'awarded');
+    assert.equal(countKudos('kb-giver', 'kb-recv-1'), 1);
+    assert.equal(countPeerSparks('kb-recv-1'), 1);
+    const r1Spark = sqlite
+      .prepare("SELECT source_ref, points FROM spark_events WHERE member_handle = ? AND event_type = 'peer_kudos'")
+      .get('kb-recv-1') as { source_ref: string; points: number };
+    assert.deepEqual({ ...r1Spark }, { source_ref: `kudos:${r1Body.kudos_id}`, points: 10 });
+
+    const r1Repeat = await sendKudos('kb-recv-1');
+    assert.equal(r1Repeat.status, 429);
+    assert.equal((await readJson<{ error: string }>(r1Repeat)).error, 'weekly_pair_cap_reached');
+
+    // 2. Failed Sparks write on recv-2 must not consume one of the 3 daily slots.
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        throw new Error('injected_daily_slot_failure');
+      }
+    };
+    const r2Fail = await sendKudos('kb-recv-2');
+    assert.equal(r2Fail.status, 500);
+    assert.equal(countKudos('kb-giver'), 1);
+
+    hook = null;
+    const r2Ok = await sendKudos('kb-recv-2');
+    assert.equal(r2Ok.status, 201);
+    const r3Ok = await sendKudos('kb-recv-3');
+    assert.equal(r3Ok.status, 201);
+    assert.equal(countKudos('kb-giver'), 3);
+    assert.equal(countPeerSparks('kb-recv-2'), 1);
+    assert.equal(countPeerSparks('kb-recv-3'), 1);
+
+    const r4Cap = await sendKudos('kb-recv-4');
+    assert.equal(r4Cap.status, 429);
+    assert.equal((await readJson<{ error: string }>(r4Cap)).error, 'daily_giver_cap_reached');
+
+    // 3. Pre-existing stranded kudos_log row repaired cleanly on retry without duplicating kudos_log or sparks.
+    const strandGiverCookie = await createMemberWithSession(sqlite, env, 'kb-strand-giver', 'KB Strand Giver');
+    const strandedInsert = sqlite
+      .prepare(
+        `INSERT INTO kudos_log (giver_handle, receiver_handle, topic_id, awarded_on)
+         VALUES ('kb-strand-giver', 'kb-stranded', NULL, strftime('%Y-%m-%d', 'now'))`
+      )
+      .run();
+    const strandedId = Number(strandedInsert.lastInsertRowid);
+    assert.equal(countPeerSparks('kb-stranded'), 0);
+
+    const strandRetry = await handleRequest(
+      new Request(`${ORIGIN}/api/kudos`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: strandGiverCookie },
+        body: JSON.stringify({ receiver_handle: 'kb-stranded' }),
+      }),
+      env
+    );
+    assert.equal(strandRetry.status, 201);
+    const strandBody = await readJson<{ kudos_id: number; points: number; status: string }>(strandRetry);
+    assert.equal(strandBody.kudos_id, strandedId);
+    assert.equal(strandBody.points, 10);
+    assert.equal(strandBody.status, 'awarded');
+    assert.equal(countKudos('kb-strand-giver', 'kb-stranded'), 1);
+    assert.equal(countPeerSparks('kb-stranded'), 1);
+
+    const strandRepeat = await handleRequest(
+      new Request(`${ORIGIN}/api/kudos`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: strandGiverCookie },
+        body: JSON.stringify({ receiver_handle: 'kb-stranded' }),
+      }),
+      env
+    );
+    assert.equal(strandRepeat.status, 429);
+    assert.equal((await readJson<{ error: string }>(strandRepeat)).error, 'weekly_pair_cap_reached');
+    assert.equal(countPeerSparks('kb-stranded'), 1);
+
+    // 4. Concurrent opt-out right before INSERT INTO kudos_log returns 400 receiver_opted_out with 0 rows written.
+    let flippedOptOut = false;
+    hook = (query) => {
+      if (!flippedOptOut && query.includes('INSERT INTO kudos_log')) {
+        flippedOptOut = true;
+        sqlite.prepare('UPDATE members SET sparks_opt_out = 1 WHERE handle = ?').run('kb-optout');
+      }
+    };
+    const optOutRace = await handleRequest(
+      new Request(`${ORIGIN}/api/kudos`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: strandGiverCookie },
+        body: JSON.stringify({ receiver_handle: 'kb-optout' }),
+      }),
+      env
+    );
+    hook = null;
+    assert.equal(optOutRace.status, 400);
+    assert.equal((await readJson<{ error: string }>(optOutRace)).error, 'receiver_opted_out');
+    assert.equal(countKudos('kb-strand-giver', 'kb-optout'), 0);
+    assert.equal(countPeerSparks('kb-optout'), 0);
+    assert.equal(countKudos('kb-strand-giver'), 1);
+  } finally {
+    hook = null;
+    sqlite.close();
+  }
+});
+
+test('givePeerKudos sequential fallback rolls back, repairs stranded kudos, and guards retry-vs-rollback races (#52)', async () => {
+  let hook: ((query: string, params: readonly SQLInputValue[]) => void) | null = null;
+  const { sqlite, env } = createD1Harness({
+    enableBatch: false,
+    beforeRun: (query, params) => {
+      hook?.(query, params);
+    },
+  });
+  try {
+    assert.equal(env.DB.batch, undefined);
+    const giverCookie = await createMemberWithSession(sqlite, env, 'ks-giver', 'KS Giver');
+    const raceGiverCookie = await createMemberWithSession(sqlite, env, 'ks-race-giver', 'KS Race Giver');
+    for (const handle of ['ks-recv-1', 'ks-recv-2', 'ks-recv-race', 'ks-recv-optout']) {
+      sqlite
+        .prepare(
+          `INSERT INTO members (handle, display_name, tier_code, track, home_region)
+           VALUES (?, ?, 'L0', 'exploring', 'photon-mountain')`
+        )
+        .run(handle, handle);
+    }
+
+    const sendKudos = (cookie: string, receiverHandle: string) =>
+      handleRequest(
+        new Request(`${ORIGIN}/api/kudos`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+          body: JSON.stringify({ receiver_handle: receiverHandle }),
+        }),
+        env
+      );
+
+    const countKudos = (giver: string, receiver?: string) =>
+      (receiver
+        ? (sqlite
+            .prepare('SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = ? AND receiver_handle = ?')
+            .get(giver, receiver) as { c: number })
+        : (sqlite
+            .prepare('SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = ?')
+            .get(giver) as { c: number })).c;
+
+    const countPeerSparks = (receiver: string) =>
+      (sqlite
+        .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE member_handle = ? AND event_type = 'peer_kudos'")
+        .get(receiver) as { c: number }).c;
+
+    // 1. Fault-inject spark_events insert -> compensating rollback removes kudos_log; retry succeeds once.
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        throw new Error('injected_seq_kudos_spark_failure');
+      }
+    };
+    const s1Fail = await sendKudos(giverCookie, 'ks-recv-1');
+    assert.equal(s1Fail.status, 500);
+    assert.equal(countKudos('ks-giver', 'ks-recv-1'), 0);
+    assert.equal(countPeerSparks('ks-recv-1'), 0);
+
+    hook = null;
+    const s1Retry = await sendKudos(giverCookie, 'ks-recv-1');
+    assert.equal(s1Retry.status, 201);
+    assert.equal((await readJson<{ points: number }>(s1Retry)).points, 10);
+    assert.equal(countKudos('ks-giver', 'ks-recv-1'), 1);
+    assert.equal(countPeerSparks('ks-recv-1'), 1);
+
+    const s1Repeat = await sendKudos(giverCookie, 'ks-recv-1');
+    assert.equal(s1Repeat.status, 429);
+    assert.equal((await readJson<{ error: string }>(s1Repeat)).error, 'weekly_pair_cap_reached');
+
+    // 2. Fault-inject both spark_events insert and compensating DELETE -> leaves stranded row; retry repairs it.
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        throw new Error('injected_seq_kudos_spark_failure');
+      }
+      if (query.includes('DELETE FROM kudos_log')) {
+        throw new Error('injected_seq_rollback_delete_failure');
+      }
+    };
+    const s2Fail = await sendKudos(giverCookie, 'ks-recv-2');
+    assert.equal(s2Fail.status, 500);
+    hook = null;
+    assert.equal(countKudos('ks-giver', 'ks-recv-2'), 1);
+    assert.equal(countPeerSparks('ks-recv-2'), 0);
+    const strandedRow = sqlite
+      .prepare('SELECT id FROM kudos_log WHERE giver_handle = ? AND receiver_handle = ?')
+      .get('ks-giver', 'ks-recv-2') as { id: number };
+
+    const s2Repair = await sendKudos(giverCookie, 'ks-recv-2');
+    assert.equal(s2Repair.status, 201);
+    const s2Body = await readJson<{ kudos_id: number; points: number; status: string }>(s2Repair);
+    assert.equal(s2Body.kudos_id, strandedRow.id);
+    assert.equal(s2Body.points, 10);
+    assert.equal(s2Body.status, 'awarded');
+    assert.equal(countKudos('ks-giver', 'ks-recv-2'), 1);
+    assert.equal(countPeerSparks('ks-recv-2'), 1);
+
+    const s2Repeat = await sendKudos(giverCookie, 'ks-recv-2');
+    assert.equal(s2Repeat.status, 429);
+    assert.equal(countPeerSparks('ks-recv-2'), 1);
+
+    // 3. Retry-vs-rollback race: if a matching spark_events row already committed before catch rollback runs,
+    // guarded DELETE must keep kudos_log intact.
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        const row = sqlite
+          .prepare('SELECT id FROM kudos_log WHERE giver_handle = ? AND receiver_handle = ? ORDER BY id DESC LIMIT 1')
+          .get('ks-race-giver', 'ks-recv-race') as { id: number };
+        sqlite
+          .prepare(
+            `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+             VALUES ('ks-recv-race', 'peer_kudos', 10, 'photon-mountain', ?)`
+          )
+          .run(`kudos:${row.id}`);
+        throw new Error('injected_late_spark_timeout_after_commit');
+      }
+    };
+    const raceFail = await sendKudos(raceGiverCookie, 'ks-recv-race');
+    assert.equal(raceFail.status, 500);
+    hook = null;
+    assert.equal(countKudos('ks-race-giver', 'ks-recv-race'), 1);
+    assert.equal(countPeerSparks('ks-recv-race'), 1);
+
+    const raceRepeat = await sendKudos(raceGiverCookie, 'ks-recv-race');
+    assert.equal(raceRepeat.status, 429);
+    assert.equal((await readJson<{ error: string }>(raceRepeat)).error, 'weekly_pair_cap_reached');
+
+    // 4. Mid-flight opt-out race in sequential mode cleans up kudos_log and returns 400 receiver_opted_out.
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        sqlite.prepare('UPDATE members SET sparks_opt_out = 1 WHERE handle = ?').run('ks-recv-optout');
+      }
+    };
+    const optOutRace = await sendKudos(raceGiverCookie, 'ks-recv-optout');
+    hook = null;
+    assert.equal(optOutRace.status, 400);
+    assert.equal((await readJson<{ error: string }>(optOutRace)).error, 'receiver_opted_out');
+    assert.equal(countKudos('ks-race-giver', 'ks-recv-optout'), 0);
+    assert.equal(countPeerSparks('ks-recv-optout'), 0);
+    assert.equal(countKudos('ks-race-giver'), 1);
+  } finally {
+    hook = null;
+    sqlite.close();
+  }
+});
+
+test('givePeerKudos preserves self-award blocking, opt-out semantics, and concurrency safety (#52)', async () => {
+  // 1. Batch mode: self-award, opt-out then opt-in, and concurrent stranded repair.
+  const batchHarness = createD1Harness();
+  try {
+    const giverCookie = await createMemberWithSession(batchHarness.sqlite, batchHarness.env, 'ki-giver', 'KI Giver');
+    for (const handle of ['ki-optout', 'ki-stranded']) {
+      batchHarness.sqlite
+        .prepare(
+          `INSERT INTO members (handle, display_name, tier_code, track, home_region)
+           VALUES (?, ?, 'L0', 'exploring', 'photon-mountain')`
+        )
+        .run(handle, handle);
+    }
+
+    const selfRes = await handleRequest(
+      new Request(`${ORIGIN}/api/kudos`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+        body: JSON.stringify({ receiver_handle: 'ki-giver' }),
+      }),
+      batchHarness.env
+    );
+    assert.equal(selfRes.status, 400);
+    assert.equal((await readJson<{ error: string }>(selfRes)).error, 'self_award_blocked');
+    assert.equal(
+      (batchHarness.sqlite.prepare('SELECT COUNT(*) AS c FROM kudos_log').get() as { c: number }).c,
+      0
+    );
+
+    batchHarness.sqlite.prepare('UPDATE members SET sparks_opt_out = 1 WHERE handle = ?').run('ki-optout');
+    const optOutRes = await handleRequest(
+      new Request(`${ORIGIN}/api/kudos`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+        body: JSON.stringify({ receiver_handle: 'ki-optout' }),
+      }),
+      batchHarness.env
+    );
+    assert.equal(optOutRes.status, 400);
+    assert.equal((await readJson<{ error: string }>(optOutRes)).error, 'receiver_opted_out');
+    assert.equal(
+      (batchHarness.sqlite.prepare('SELECT COUNT(*) AS c FROM kudos_log').get() as { c: number }).c,
+      0
+    );
+
+    batchHarness.sqlite.prepare('UPDATE members SET sparks_opt_out = 0 WHERE handle = ?').run('ki-optout');
+    const optInRes = await handleRequest(
+      new Request(`${ORIGIN}/api/kudos`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+        body: JSON.stringify({ receiver_handle: 'ki-optout' }),
+      }),
+      batchHarness.env
+    );
+    assert.equal(optInRes.status, 201);
+    assert.equal((await readJson<{ points: number }>(optInRes)).points, 10);
+
+    // Concurrent repair (2x) of a pre-existing stranded kudos_log row -> strictly [201, 429], 1 log, 1 spark.
+    batchHarness.sqlite
+      .prepare(
+        `INSERT INTO kudos_log (giver_handle, receiver_handle, topic_id, awarded_on)
+         VALUES ('ki-giver', 'ki-stranded', NULL, strftime('%Y-%m-%d', 'now'))`
+      )
+      .run();
+    const repairResponses = await Promise.all(
+      Array.from({ length: 2 }, () =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/kudos`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+            body: JSON.stringify({ receiver_handle: 'ki-stranded' }),
+          }),
+          batchHarness.env
+        )
+      )
+    );
+    assert.deepEqual(
+      repairResponses.map((r) => r.status).sort((a, b) => a - b),
+      [201, 429]
+    );
+    assert.equal(
+      (batchHarness.sqlite
+        .prepare("SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = 'ki-giver' AND receiver_handle = 'ki-stranded'")
+        .get() as { c: number }).c,
+      1
+    );
+    assert.equal(
+      (batchHarness.sqlite
+        .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE member_handle = 'ki-stranded' AND event_type = 'peer_kudos'")
+        .get() as { c: number }).c,
+      1
+    );
+  } finally {
+    batchHarness.sqlite.close();
+  }
+
+  // 2. Sequential fallback mode: concurrent same-pair (5x) and distinct (4x) stay strictly capped with 1:1 sparks.
+  const seqHarness = createD1Harness({ enableBatch: false });
+  try {
+    assert.equal(seqHarness.env.DB.batch, undefined);
+    const giverCookie = await createMemberWithSession(seqHarness.sqlite, seqHarness.env, 'kis-giver', 'KIS Giver');
+    for (let i = 1; i <= 5; i++) {
+      seqHarness.sqlite
+        .prepare(
+          `INSERT INTO members (handle, display_name, tier_code, track, home_region)
+           VALUES (?, ?, 'L0', 'exploring', 'photon-mountain')`
+        )
+        .run(`kis-recv-${i}`, `Receiver ${i}`);
+    }
+
+    const samePairResponses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/kudos`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+            body: JSON.stringify({ receiver_handle: 'kis-recv-1' }),
+          }),
+          seqHarness.env
+        )
+      )
+    );
+    assert.deepEqual(
+      samePairResponses.map((r) => r.status).sort((a, b) => a - b),
+      [201, 429, 429, 429, 429]
+    );
+
+    const distinctResponses = await Promise.all(
+      ['kis-recv-2', 'kis-recv-3', 'kis-recv-4', 'kis-recv-5'].map((handle) =>
+        handleRequest(
+          new Request(`${ORIGIN}/api/kudos`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: giverCookie },
+            body: JSON.stringify({ receiver_handle: handle }),
+          }),
+          seqHarness.env
+        )
+      )
+    );
+    assert.deepEqual(
+      distinctResponses.map((r) => r.status).sort((a, b) => a - b),
+      [201, 201, 429, 429]
+    );
+
+    const kudosTotal = (seqHarness.sqlite
+      .prepare("SELECT COUNT(*) AS c FROM kudos_log WHERE giver_handle = 'kis-giver'")
+      .get() as { c: number }).c;
+    const sparksTotal = (seqHarness.sqlite
+      .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE event_type = 'peer_kudos' AND member_handle LIKE 'kis-recv-%'")
+      .get() as { c: number }).c;
+    assert.equal(kudosTotal, 3);
+    assert.equal(sparksTotal, 3);
+  } finally {
+    seqHarness.sqlite.close();
+  }
+});
