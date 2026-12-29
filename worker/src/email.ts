@@ -412,8 +412,30 @@ function isQuoteOrSignatureContainer(attrs: string): boolean {
   return false;
 }
 
+function stripHtmlCommentsLinear(html: string): string {
+  const parts: string[] = [];
+  let pos = 0;
+  while (pos < html.length) {
+    const start = html.indexOf('<!--', pos);
+    if (start === -1) {
+      parts.push(html.slice(pos));
+      break;
+    }
+    if (start > pos) {
+      parts.push(html.slice(pos, start));
+    }
+    const end = html.indexOf('-->', start + 4);
+    if (end === -1) {
+      // Unclosed comment: drop remainder fail-closed.
+      break;
+    }
+    pos = end + 3;
+  }
+  return parts.join('');
+}
+
 function stripHtmlQuoteAndSignatureContainers(html: string): string {
-  const src = html.replace(/<!--[\s\S]*?-->/g, '');
+  const src = stripHtmlCommentsLinear(html);
   const parts: string[] = [];
   let pos = 0;
   let skipTag = '';
@@ -646,13 +668,13 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&commat;/gi, '@')
     .replace(/&period;/gi, '.')
-    .replace(/&#0*(\d+);/g, (match, dec: string) => {
+    .replace(/&#(\d+);/g, (match, dec: string) => {
       const code = Number.parseInt(dec, 10);
       if (code === 0xa0) return ' ';
       if (code >= 0x20 && code <= 0x7e) return String.fromCharCode(code);
       return match;
     })
-    .replace(/&#x0*([0-9a-f]+);/gi, (match, hex: string) => {
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex: string) => {
       const code = Number.parseInt(hex, 16);
       if (code === 0xa0) return ' ';
       if (code >= 0x20 && code <= 0x7e) return String.fromCharCode(code);
