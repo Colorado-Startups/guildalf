@@ -16,20 +16,26 @@ import {
   toPublicMember,
 } from './domain.ts';
 import {
-  awardStageDownMentorBonus,
+  computeStageDownMentorPoints,
   evaluateMemberTrophies,
   syncMemberStreak,
 } from './gamification.ts';
+
+export interface D1RunResultLike {
+  success: boolean;
+  meta?: Record<string, unknown>;
+}
 
 export interface D1PreparedLike {
   bind(...values: unknown[]): D1PreparedLike;
   all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<{ success: boolean; meta?: Record<string, unknown> }>;
+  run(): Promise<D1RunResultLike>;
 }
 
 export interface D1DatabaseLike {
   prepare(query: string): D1PreparedLike;
+  batch?(statements: D1PreparedLike[]): Promise<D1RunResultLike[]>;
 }
 
 export interface R2HttpMetadataLike {
@@ -864,52 +870,238 @@ export async function acceptReply(
     return { ok: false, status: 400, error: 'self_accept_blocked' };
   }
 
-  const claim = await env.DB.prepare(
+  const replyRegion = row.reply_author_region ? String(row.reply_author_region) : null;
+  let helperTier = getTierByCode(row.reply_author_tier ? String(row.reply_author_tier) : 'L0').code;
+  let recipientTier = getTierByCode(row.topic_author_tier ? String(row.topic_author_tier) : 'L0').code;
+  const baseSourceRef = `topic:${topicId}`;
+  const mentorSourceRef = `mentor-boost:${baseSourceRef}`;
+  const mentorCalc = computeStageDownMentorPoints(KARMA_WEIGHTS.accepted_solution, 'L4', 'L0');
+
+  const claimStmt = env.DB.prepare(
     `UPDATE topics
      SET accepted_reply_id = ?1
      WHERE id = ?2 AND accepted_reply_id IS NULL`
-  )
-    .bind(input.replyId, topicId)
-    .run();
+  ).bind(input.replyId, topicId);
 
-  if (Number(claim.meta?.changes || 0) === 0) {
+  const baseSparkStmt = env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+     SELECT ?1, 'accepted_solution', ?2, ?3, ?4
+     WHERE EXISTS (
+       SELECT 1 FROM topics WHERE id = ?5 AND accepted_reply_id = ?6
+     )
+     AND EXISTS (
+       SELECT 1 FROM replies WHERE id = ?6 AND topic_id = ?5 AND is_accepted = 0
+     )
+     AND EXISTS (
+       SELECT 1 FROM members WHERE handle = ?1 AND sparks_opt_out = 0
+     )`
+  ).bind(
+    replyAuthor,
+    KARMA_WEIGHTS.accepted_solution,
+    replyRegion,
+    baseSourceRef,
+    topicId,
+    input.replyId
+  );
+
+  // Evaluate live member tiers inside the write statement so tier updates between lookup and commit cannot skew awards.
+  const mentorSparkStmt = env.DB.prepare(
+    `INSERT OR IGNORE INTO spark_events (member_handle, event_type, points, region_id, source_ref)
+     SELECT ?1, 'accepted_solution', ?2, ?3, ?4
+     WHERE EXISTS (
+       SELECT 1 FROM topics WHERE id = ?5 AND accepted_reply_id = ?6
+     )
+     AND EXISTS (
+       SELECT 1 FROM replies WHERE id = ?6 AND topic_id = ?5 AND is_accepted = 0
+     )
+     AND EXISTS (
+       SELECT 1
+       FROM members helper
+       JOIN members recipient ON recipient.handle = ?8
+       WHERE helper.handle = ?1
+         AND helper.sparks_opt_out = 0
+         AND helper.is_ai_agent = 0
+         AND helper.tier_code IN ('L3', 'L4', 'L5')
+         AND recipient.tier_code IN ('L0', 'L1', 'L2')
+     )
+     AND EXISTS (
+       SELECT 1 FROM spark_events
+       WHERE member_handle = ?1 AND event_type = 'accepted_solution' AND source_ref = ?7
+     )`
+  ).bind(
+    replyAuthor,
+    mentorCalc.bonusPoints,
+    replyRegion,
+    mentorSourceRef,
+    topicId,
+    input.replyId,
+    baseSourceRef,
+    topicAuthor
+  );
+
+  // Mark the reply last so is_accepted = 1 acts as the completion marker for retry repair.
+  const markReplyStmt = env.DB.prepare(
+    `UPDATE replies
+     SET is_accepted = 1
+     WHERE id = ?1
+       AND topic_id = ?2
+       AND is_accepted = 0
+       AND EXISTS (
+         SELECT 1 FROM topics WHERE id = ?2 AND accepted_reply_id = ?1
+       )`
+  ).bind(input.replyId, topicId);
+
+  let claimChanges = 0;
+  let baseChanges = 0;
+  let mentorChanges = 0;
+  let markChanges = 0;
+
+  if (typeof env.DB.batch === 'function') {
+    const statements: D1PreparedLike[] = [claimStmt, baseSparkStmt, mentorSparkStmt, markReplyStmt];
+    const results = await env.DB.batch(statements);
+    if (results.length !== statements.length || !results.every((res) => Boolean(res?.success))) {
+      throw new Error('accept_reply_batch_failed');
+    }
+    claimChanges = Number(results[0]?.meta?.changes || 0);
+    baseChanges = Number(results[1]?.meta?.changes || 0);
+    mentorChanges = Number(results[2]?.meta?.changes || 0);
+    markChanges = Number(results[3]?.meta?.changes || 0);
+  } else {
+    const claimResult = await claimStmt.run();
+    claimChanges = Number(claimResult.meta?.changes || 0);
+
+    if (claimChanges === 0) {
+      const current = await env.DB.prepare(
+        `SELECT t.accepted_reply_id, r.is_accepted
+         FROM replies r
+         JOIN topics t ON t.id = r.topic_id
+         WHERE r.id = ?1 AND t.id = ?2`
+      )
+        .bind(input.replyId, topicId)
+        .first<{ accepted_reply_id: number | null; is_accepted: number }>();
+
+      if (
+        !current ||
+        current.accepted_reply_id === null ||
+        Number(current.accepted_reply_id) !== input.replyId ||
+        Number(current.is_accepted) !== 0
+      ) {
+        return { ok: false, status: 409, error: 'topic_already_accepted' };
+      }
+    }
+
+    try {
+      const baseResult = await baseSparkStmt.run();
+      baseChanges = Number(baseResult.meta?.changes || 0);
+      const mentorResultRun = await mentorSparkStmt.run();
+      mentorChanges = Number(mentorResultRun.meta?.changes || 0);
+      const markResult = await markReplyStmt.run();
+      markChanges = Number(markResult.meta?.changes || 0);
+    } catch (error) {
+      if (claimChanges > 0) {
+        try {
+          // Guard rollback on is_accepted = 0 so a concurrent retry finalizing acceptance cannot lose sparks or claim.
+          if (mentorChanges > 0) {
+            await env.DB.prepare(
+              `DELETE FROM spark_events
+               WHERE member_handle = ?1
+                 AND event_type = 'accepted_solution'
+                 AND source_ref = ?2
+                 AND EXISTS (
+                   SELECT 1 FROM topics WHERE id = ?3 AND accepted_reply_id = ?4
+                 )
+                 AND EXISTS (
+                   SELECT 1 FROM replies WHERE id = ?4 AND topic_id = ?3 AND is_accepted = 0
+                 )`
+            )
+              .bind(replyAuthor, mentorSourceRef, topicId, input.replyId)
+              .run();
+          }
+          if (baseChanges > 0) {
+            await env.DB.prepare(
+              `DELETE FROM spark_events
+               WHERE member_handle = ?1
+                 AND event_type = 'accepted_solution'
+                 AND source_ref = ?2
+                 AND EXISTS (
+                   SELECT 1 FROM topics WHERE id = ?3 AND accepted_reply_id = ?4
+                 )
+                 AND EXISTS (
+                   SELECT 1 FROM replies WHERE id = ?4 AND topic_id = ?3 AND is_accepted = 0
+                 )`
+            )
+              .bind(replyAuthor, baseSourceRef, topicId, input.replyId)
+              .run();
+          }
+          await env.DB.prepare(
+            `UPDATE topics
+             SET accepted_reply_id = NULL
+             WHERE id = ?1
+               AND accepted_reply_id = ?2
+               AND NOT EXISTS (
+                 SELECT 1 FROM replies WHERE id = ?2 AND topic_id = ?1 AND is_accepted = 1
+               )`
+          )
+            .bind(topicId, input.replyId)
+            .run();
+        } catch {
+          // Best-effort compensating rollback; preserve original error.
+        }
+      }
+      throw error;
+    }
+  }
+
+  if (markChanges === 0) {
     return { ok: false, status: 409, error: 'topic_already_accepted' };
   }
 
-  await env.DB.prepare('UPDATE replies SET is_accepted = 1 WHERE id = ?1')
-    .bind(input.replyId)
-    .run();
+  let baseAward: { status: 'awarded' | 'duplicate' | 'opted_out'; points: number };
+  if (baseChanges > 0) {
+    baseAward = { status: 'awarded', points: KARMA_WEIGHTS.accepted_solution };
+  } else {
+    const optOutRow = await env.DB.prepare('SELECT sparks_opt_out FROM members WHERE handle = ?1')
+      .bind(replyAuthor)
+      .first<{ sparks_opt_out: number }>();
+    baseAward =
+      optOutRow && Number(optOutRow.sparks_opt_out) === 1
+        ? { status: 'opted_out', points: 0 }
+        : { status: 'duplicate', points: 0 };
+  }
 
-  const replyRegion = row.reply_author_region ? String(row.reply_author_region) : null;
-  const baseAward = await recordSparkEvent(env, {
-    handle: replyAuthor,
-    eventType: 'accepted_solution',
-    points: KARMA_WEIGHTS.accepted_solution,
-    regionId: replyRegion,
-    sourceRef: `topic:${topicId}`,
-  });
+  const latestTiers = await env.DB.prepare(
+    `SELECT helper.tier_code AS helper_tier, recipient.tier_code AS recipient_tier
+     FROM members helper
+     JOIN members recipient ON recipient.handle = ?2
+     WHERE helper.handle = ?1`
+  )
+    .bind(replyAuthor, topicAuthor)
+    .first<{ helper_tier: string; recipient_tier: string }>();
+  if (latestTiers) {
+    helperTier = getTierByCode(latestTiers.helper_tier).code;
+    recipientTier = getTierByCode(latestTiers.recipient_tier).code;
+  }
 
-  const helperTier = getTierByCode(row.reply_author_tier ? String(row.reply_author_tier) : 'L0').code;
-  const recipientTier = getTierByCode(row.topic_author_tier ? String(row.topic_author_tier) : 'L0').code;
-
-  const mentorResult =
-    baseAward.status === 'awarded'
-      ? await awardStageDownMentorBonus(env, {
-          helperHandle: replyAuthor,
-          recipientHandle: topicAuthor,
-          basePoints: KARMA_WEIGHTS.accepted_solution,
-          sourceRef: `topic:${topicId}`,
-          regionId: replyRegion,
-        })
-      : {
-          applied: false,
-          multiplier: 1,
-          basePoints: baseAward.points,
-          bonusPoints: 0,
-          totalPoints: baseAward.points,
-          helperTier,
-          recipientTier,
-        };
+  const mentorApplied = mentorChanges > 0;
+  const mentorResult = mentorApplied
+    ? {
+        applied: true,
+        multiplier: mentorCalc.multiplier,
+        basePoints: KARMA_WEIGHTS.accepted_solution,
+        bonusPoints: mentorCalc.bonusPoints,
+        totalPoints: KARMA_WEIGHTS.accepted_solution + mentorCalc.bonusPoints,
+        helperTier,
+        recipientTier,
+      }
+    : {
+        applied: false,
+        multiplier: 1,
+        basePoints: baseAward.points,
+        bonusPoints: 0,
+        totalPoints: baseAward.points,
+        helperTier,
+        recipientTier,
+      };
 
   const unlockedBadges = await syncGamificationForMember(env, replyAuthor);
   if (topicAuthor !== replyAuthor && topicAuthor !== 'guildalf-steward') {
@@ -917,14 +1109,17 @@ export async function acceptReply(
   }
 
   const totalPoints =
-    baseAward.status === 'awarded' ? baseAward.points + mentorResult.bonusPoints : baseAward.points;
+    (baseAward.status === 'awarded' ? baseAward.points : 0) +
+    (mentorResult.applied ? mentorResult.bonusPoints : 0);
+  const awardStatus =
+    baseAward.status === 'awarded' || mentorResult.applied ? 'awarded' : baseAward.status;
 
   return {
     ok: true,
     topicId,
     replyId: input.replyId,
     replyAuthorHandle: replyAuthor,
-    award: { status: baseAward.status, points: totalPoints },
+    award: { status: awardStatus, points: totalPoints },
     mentorBoost: {
       applied: mentorResult.applied,
       multiplier: mentorResult.multiplier,
