@@ -97,14 +97,15 @@ export interface ModerationFlagRecord {
   createdAt: string;
 }
 
-export interface UpdateMemberProfileInput {
+export type UpdateMemberProfileInput = {
   displayName?: string;
   homeRegion?: string;
-  annualRevenueUsd?: number;
-  totalCapitalUsd?: number;
   hudHidden?: boolean;
   sparksOptOut?: boolean;
-}
+} & (
+  | { annualRevenueUsd: number; totalCapitalUsd: number }
+  | { annualRevenueUsd?: undefined; totalCapitalUsd?: undefined }
+);
 
 export interface HallSummary {
   slug: string;
@@ -628,6 +629,11 @@ export async function updateMemberProfile(
   handle: string,
   input: UpdateMemberProfileInput
 ): Promise<AuthenticatedMember | null> {
+  const hasRevenue = input.annualRevenueUsd !== undefined;
+  const hasCapital = input.totalCapitalUsd !== undefined;
+  if (hasRevenue !== hasCapital) {
+    throw new Error('incomplete_stage_calibration');
+  }
   if (!env.DB) return null;
 
   const assignments: string[] = [];
@@ -641,9 +647,19 @@ export async function updateMemberProfile(
     params.push(input.homeRegion);
     assignments.push(`home_region = ?${params.length}`);
   }
-  if (input.annualRevenueUsd !== undefined || input.totalCapitalUsd !== undefined) {
-    const rev = Math.max(0, input.annualRevenueUsd ?? 0);
-    const cap = Math.max(0, input.totalCapitalUsd ?? 0);
+  if (input.annualRevenueUsd !== undefined && input.totalCapitalUsd !== undefined) {
+    if (
+      typeof input.annualRevenueUsd !== 'number' ||
+      !Number.isFinite(input.annualRevenueUsd) ||
+      input.annualRevenueUsd < 0 ||
+      typeof input.totalCapitalUsd !== 'number' ||
+      !Number.isFinite(input.totalCapitalUsd) ||
+      input.totalCapitalUsd < 0
+    ) {
+      throw new Error('invalid_financial_metric');
+    }
+    const rev = input.annualRevenueUsd;
+    const cap = input.totalCapitalUsd;
     const { tier, track } = computeProgressionTier(rev, cap);
     const privateMetricUsd = Math.trunc(Math.max(rev, cap));
 
@@ -675,8 +691,7 @@ export async function updateMemberProfile(
   const profileUpdated =
     input.displayName !== undefined ||
     input.homeRegion !== undefined ||
-    input.annualRevenueUsd !== undefined ||
-    input.totalCapitalUsd !== undefined;
+    (hasRevenue && hasCapital);
   if (profileUpdated && handle !== 'guildalf-steward') {
     await evaluateMemberTrophies(env, handle, { profileConfigured: true });
   }

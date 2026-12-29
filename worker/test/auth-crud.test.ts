@@ -22,6 +22,7 @@ import {
   type D1PreparedLike,
   type WorkerEnv,
 } from '../src/index.ts';
+import { updateMemberProfile, type UpdateMemberProfileInput } from '../src/db.ts';
 
 interface AuthTestEnv extends WorkerEnv {
   DB: D1DatabaseLike;
@@ -553,6 +554,205 @@ test('POST /api/me recomputes tier and track, stores private_metric_usd server-o
       .prepare('SELECT private_metric_usd FROM members WHERE handle = ?')
       .get('founder-co') as { private_metric_usd: number };
     assert.equal(afterPartial.private_metric_usd, 2_450_000);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('partial financial patches are rejected without mutating capital-led tier or private_metric_usd (#50)', async () => {
+  const { sqlite, env } = createD1Harness();
+  try {
+    const cookie = await createMemberWithSession(sqlite, env, 'founder-partial', 'Founder Partial');
+
+    const getRow = () => {
+      const row = sqlite
+        .prepare(
+          'SELECT display_name, home_region, hud_hidden, private_metric_usd, tier_code, track FROM members WHERE handle = ?'
+        )
+        .get('founder-partial') as {
+        display_name: string;
+        home_region: string;
+        hud_hidden: number;
+        private_metric_usd: number;
+        tier_code: string;
+        track: string;
+      };
+      return { ...row };
+    };
+
+    // 1. Seed baseline: revenue 150000, capital 2450000 -> L3 capital_led.
+    const seedRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({
+          display_name: 'Rocky Mountain Builder',
+          home_region: 'space-peak',
+          annual_revenue_usd: 150_000,
+          total_capital_usd: 2_450_000,
+        }),
+      }),
+      env
+    );
+    assert.equal(seedRes.status, 200);
+    const seedRaw = await seedRes.text();
+    for (const secret of ['private_metric_usd', '2450000', '150000']) {
+      assert.equal(seedRaw.includes(secret), false);
+    }
+    const seedBody = JSON.parse(seedRaw) as { member: AuthenticatedMember };
+    assert.equal(seedBody.member.tierCode, 'L3');
+    assert.equal(seedBody.member.track, 'capital_led');
+    assert.deepEqual(getRow(), {
+      display_name: 'Rocky Mountain Builder',
+      home_region: 'space-peak',
+      hud_hidden: 0,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
+
+    // 2. PATCH revenue 160000 alone -> 400 incomplete_stage_calibration, no mutation or leakage.
+    const revOnlyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({ annual_revenue_usd: 160_000 }),
+      }),
+      env
+    );
+    assert.equal(revOnlyRes.status, 400);
+    const revOnlyRaw = await revOnlyRes.text();
+    for (const secret of ['private_metric_usd', '2450000', '150000', '160000']) {
+      assert.equal(revOnlyRaw.includes(secret), false);
+    }
+    assert.equal((JSON.parse(revOnlyRaw) as { error: string }).error, 'incomplete_stage_calibration');
+    assert.deepEqual(getRow(), {
+      display_name: 'Rocky Mountain Builder',
+      home_region: 'space-peak',
+      hud_hidden: 0,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
+
+    // 3. POST mixing non-financial field with partial financial field -> 400, no partial mutation.
+    const mixedRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({
+          display_name: 'Should Not Persist',
+          annual_revenue_usd: 160_000,
+        }),
+      }),
+      env
+    );
+    assert.equal(mixedRes.status, 400);
+    assert.equal((await readJson<{ error: string }>(mixedRes)).error, 'incomplete_stage_calibration');
+    assert.deepEqual(getRow(), {
+      display_name: 'Rocky Mountain Builder',
+      home_region: 'space-peak',
+      hud_hidden: 0,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
+
+    // 4. PATCH capital only -> 400, no mutation.
+    const capOnlyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({ total_capital_usd: 500_000 }),
+      }),
+      env
+    );
+    assert.equal(capOnlyRes.status, 400);
+    assert.equal((await readJson<{ error: string }>(capOnlyRes)).error, 'incomplete_stage_calibration');
+    assert.deepEqual(getRow(), {
+      display_name: 'Rocky Mountain Builder',
+      home_region: 'space-peak',
+      hud_hidden: 0,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
+
+    // 5. Direct updateMemberProfile call with partial financial input rejects without mutating DB.
+    await assert.rejects(
+      () =>
+        updateMemberProfile(env, 'founder-partial', {
+          displayName: 'Direct Guard',
+          annualRevenueUsd: 160_000,
+        } as unknown as UpdateMemberProfileInput),
+      /incomplete_stage_calibration/
+    );
+    assert.deepEqual(getRow(), {
+      display_name: 'Rocky Mountain Builder',
+      home_region: 'space-peak',
+      hud_hidden: 0,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
+
+    // 6. Ordinary non-financial partial update still works and preserves tier/track/private_metric_usd.
+    const nonFinRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({
+          display_name: 'Updated Name',
+          home_region: 'photon-mountain',
+          hud_hidden: true,
+        }),
+      }),
+      env
+    );
+    assert.equal(nonFinRes.status, 200);
+    const nonFinBody = await readJson<{ member: AuthenticatedMember }>(nonFinRes);
+    assert.equal(nonFinBody.member.displayName, 'Updated Name');
+    assert.equal(nonFinBody.member.homeRegion, 'photon-mountain');
+    assert.equal(nonFinBody.member.hudHidden, true);
+    assert.equal(nonFinBody.member.tierCode, 'L3');
+    assert.equal(nonFinBody.member.track, 'capital_led');
+    assert.deepEqual(getRow(), {
+      display_name: 'Updated Name',
+      home_region: 'photon-mountain',
+      hud_hidden: 1,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
+
+    // 7. Paired financial update succeeds, preserves capital-led L3, and redacts dollar figures.
+    const pairedRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({
+          annual_revenue_usd: 160_000,
+          total_capital_usd: 2_450_000,
+        }),
+      }),
+      env
+    );
+    assert.equal(pairedRes.status, 200);
+    const pairedRaw = await pairedRes.text();
+    for (const secret of ['private_metric_usd', '2450000', '160000']) {
+      assert.equal(pairedRaw.includes(secret), false);
+    }
+    const pairedBody = JSON.parse(pairedRaw) as { member: AuthenticatedMember };
+    assert.equal(pairedBody.member.tierCode, 'L3');
+    assert.equal(pairedBody.member.track, 'capital_led');
+    assert.deepEqual(getRow(), {
+      display_name: 'Updated Name',
+      home_region: 'photon-mountain',
+      hud_hidden: 1,
+      private_metric_usd: 2_450_000,
+      tier_code: 'L3',
+      track: 'capital_led',
+    });
   } finally {
     sqlite.close();
   }
