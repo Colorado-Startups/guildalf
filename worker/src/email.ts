@@ -537,6 +537,22 @@ function isBareSignatureEmailLine(line: string): boolean {
   return false;
 }
 
+function hasFollowingQuotedLine(lines: string[], startIndex: number): boolean {
+  let blanksSkipped = 0;
+  for (let j = startIndex; j < lines.length; j++) {
+    const t = lines[j].trim();
+    if (!t) {
+      blanksSkipped += 1;
+      if (blanksSkipped > 2) return false;
+      continue;
+    }
+    return /^\s*>/.test(lines[j]);
+  }
+  return false;
+}
+
+const MAIL_ONLY_HEADER_RE = /^(?:sent|date|subject|reply-to):\s+\S/i;
+
 function stripSignaturesAndQuotedReplies(input: string): string {
   const normalized = input.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
   const lines = normalized.split('\n');
@@ -551,12 +567,20 @@ function stripSignaturesAndQuotedReplies(input: string): string {
       OUTLOOK_RULE_RE.test(trimmed) ||
       FORWARDED_DIVIDER_RE.test(trimmed) ||
       MOBILE_FOOTER_RE.test(trimmed) ||
-      DISCLAIMER_FOOTER_RE.test(trimmed) ||
-      (QUOTE_ATTR_SINGLE_RE.test(trimmed) &&
-        (QUOTE_CUE_RE.test(trimmed) ||
-          EMAIL_ADDRESS_RE.test(trimmed) ||
-          /^in\s+a\s+message\s+dated\b/i.test(trimmed)))
+      DISCLAIMER_FOOTER_RE.test(trimmed)
     ) {
+      break;
+    }
+
+    if (
+      QUOTE_ATTR_SINGLE_RE.test(trimmed) &&
+      (QUOTE_CUE_RE.test(trimmed) ||
+        EMAIL_ADDRESS_RE.test(trimmed) ||
+        /^in\s+a\s+message\s+dated\b/i.test(trimmed))
+    ) {
+      if (hasFollowingQuotedLine(lines, i + 1)) {
+        continue;
+      }
       break;
     }
 
@@ -568,6 +592,10 @@ function stripSignaturesAndQuotedReplies(input: string): string {
         EMAIL_ADDRESS_RE.test(trimmed) ||
         EMAIL_ADDRESS_RE.test(lines[i + 1].trim()))
     ) {
+      if (hasFollowingQuotedLine(lines, i + 2)) {
+        i += 1;
+        continue;
+      }
       break;
     }
 
@@ -576,17 +604,24 @@ function stripSignaturesAndQuotedReplies(input: string): string {
         break;
       }
       let checked = 0;
-      let hasContinuation = false;
-      for (let j = i + 1; j < lines.length && checked < 2; j++) {
+      let contMatches = 0;
+      let hasEmailInCont = false;
+      let hasMailOnlyHeader = false;
+      for (let j = i + 1; j < lines.length && checked < 3; j++) {
         const nextTrimmed = lines[j].trim();
         if (!nextTrimmed) continue;
         checked += 1;
         if (HEADER_BLOCK_CONT_RE.test(nextTrimmed)) {
-          hasContinuation = true;
-          break;
+          contMatches += 1;
+          if (EMAIL_ADDRESS_RE.test(nextTrimmed)) {
+            hasEmailInCont = true;
+          }
+          if (MAIL_ONLY_HEADER_RE.test(nextTrimmed)) {
+            hasMailOnlyHeader = true;
+          }
         }
       }
-      if (hasContinuation) {
+      if ((contMatches >= 1 && hasEmailInCont) || (contMatches >= 2 && hasMailOnlyHeader)) {
         break;
       }
     }
@@ -598,27 +633,38 @@ function stripSignaturesAndQuotedReplies(input: string): string {
     kept.push(rawLine);
   }
 
-  // Pass A: Remove trailing un-delimited sign-off + contact tail.
+  // Pass A: Remove trailing un-delimited closing sign-off + contiguous signature-shaped contact tail.
   while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
   const scanStart = Math.max(0, kept.length - 10);
   for (let s = scanStart; s < kept.length; s++) {
+    if (s === 0 || !kept.slice(0, s).some((l) => l.trim() !== '')) continue;
     const candidate = kept[s].trim();
     if (!SIGNOFF_LINE_RE.test(candidate)) continue;
-    const isSeparated = s === 0 || kept[s - 1].trim() === '' || kept.length - s <= 8;
+    const isSeparated = kept[s - 1].trim() === '' || kept.length - s <= 8;
     if (!isSeparated) continue;
-    const hasContact = kept.slice(s + 1).some((line) => {
-      const t = line.trim();
-      return EMAIL_ADDRESS_RE.test(t) || isContactFieldLine(t);
-    });
-    if (hasContact) {
+    const tail = kept
+      .slice(s + 1)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (tail.length < 1 || tail.length > 8) continue;
+    const hasStandaloneContact = tail.some(
+      (t) => isContactFieldLine(t) || isBareSignatureEmailLine(t)
+    );
+    const allSignatureShaped = tail.every(
+      (t) =>
+        isContactFieldLine(t) ||
+        isBareSignatureEmailLine(t) ||
+        BARE_PHONE_LINE_RE.test(t) ||
+        (t.length <= 80 && !/[.!?]\s+\S|[.!?]$/.test(t))
+    );
+    if (hasStandaloneContact && allSignatureShaped) {
       kept.length = s;
       break;
     }
   }
 
-  // Pass B: Remove trailing contact lines (with optional trailing bare phone lines) without sign-off.
+  // Pass B: Remove trailing contact lines (with optional trailing bare phone lines) without deleting preceding prose.
   while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
-  let poppedContact = false;
   let cursor = kept.length;
   while (cursor > 0) {
     const last = kept[cursor - 1].trim();
@@ -631,29 +677,9 @@ function stripSignaturesAndQuotedReplies(input: string): string {
     if (isContactLine || isBareEmailLine) {
       cursor -= 1;
       kept.length = cursor;
-      poppedContact = true;
       continue;
     }
     break;
-  }
-
-  if (poppedContact) {
-    while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
-    let blockStart = kept.length;
-    while (blockStart > 0 && kept[blockStart - 1].trim() !== '') {
-      blockStart -= 1;
-    }
-    const blockLen = kept.length - blockStart;
-    const hasEarlierBody = blockStart > 0 && kept.slice(0, blockStart).some((l) => l.trim() !== '');
-    if (hasEarlierBody && blockLen >= 1 && blockLen <= 4) {
-      const isNameTitleBlock = kept.slice(blockStart).every((l) => {
-        const t = l.trim();
-        return t.length <= 80 && !/[.!?]/.test(t);
-      });
-      if (isNameTitleBlock) {
-        kept.length = blockStart;
-      }
-    }
   }
 
   return kept.join('\n');

@@ -947,7 +947,7 @@ test('extractSafeReplyPlainText strips signatures, quoted headers, HTML containe
     'We can share the prototype notes tomorrow.'
   );
 
-  // Un-delimited blank-line-separated name/title/email block without sign-off.
+  // Un-delimited blank-line-separated contact lines strip email & phone without deleting preceding lines.
   assert.equal(
     extractSafeReplyPlainText({
       text: [
@@ -959,7 +959,7 @@ test('extractSafeReplyPlainText strips signatures, quoted headers, HTML containe
         '(303) 555-0199',
       ].join('\n'),
     }),
-    'Shipping the fix this afternoon.'
+    'Shipping the fix this afternoon.\n\nJane Founder\nCEO, Rocky Labs'
   );
 
   // Mobile footers.
@@ -1106,6 +1106,65 @@ test('extractSafeReplyPlainText strips signatures, quoted headers, HTML containe
       text: ['See you soon.', '', 'Thanks,', 'Jane', 'M: (303) 555-0199'].join('\n'),
     }),
     'See you soon.'
+  );
+
+  // Devin Review regressions: inline answers after single-line and wrapped attributions.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Answers inline below:',
+        '',
+        'On Mon, Dec 28, 2026 at 9:15 AM quoted@quoted-sender.example wrote:',
+        '> Does Friday work for the demo?',
+        'Yes, Friday works.',
+        '> Who will share the deck?',
+        'I will share it.',
+      ].join('\n'),
+    }),
+    'Answers inline below:\n\nYes, Friday works.\nI will share it.'
+  );
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Answers inline below:',
+        '',
+        'On Mon, Dec 28, 2026 at 9:15 AM Jane Founder',
+        '<quoted@quoted-sender.example> wrote:',
+        '> Can we confirm the venue?',
+        'Confirmed for Boulder.',
+      ].join('\n'),
+    }),
+    'Answers inline below:\n\nConfirmed for Boulder.'
+  );
+
+  // Devin Review regression: ordinary From:/To: itinerary labels in prose are preserved.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: ['Travel plan:', 'From: Denver', 'To: Boston', 'Leave after 10 a.m.'].join('\n'),
+    }),
+    ['Travel plan:', 'From: Denver', 'To: Boston', 'Leave after 10 a.m.'].join('\n')
+  );
+
+  // Devin Review regression: opening "Thanks!" followed by prose containing an email is preserved (redacted).
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: 'Thanks!\n\nPlease send the slides to events@example.org after the meeting.',
+    }),
+    'Thanks!\n\nPlease send the slides to [email redacted] after the meeting.'
+  );
+
+  // Devin Review regression: short closing instruction directly above un-delimited contact fields is preserved.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'Please update the event page.',
+        '',
+        'Move the event to Friday',
+        'Jane Founder',
+        'Phone: 303-555-0199',
+      ].join('\n'),
+    }),
+    'Please update the event page.\n\nMove the event to Friday\nJane Founder'
   );
 
   // Defense-in-depth inline email redaction preserves @mentions and package@version tokens.
