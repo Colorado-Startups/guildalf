@@ -347,15 +347,23 @@ const QUOTE_ATTR_SINGLE_RE =
   /^(?:on\s+.{3,220}|in\s+a\s+message\s+dated\s+.{3,220})\bwrote:$/i;
 const QUOTE_ATTR_START_RE = /^on\s+.{3,220}$/i;
 const QUOTE_ATTR_END_RE = /^.{0,220}\bwrote:$/i;
+const QUOTE_CUE_RE =
+  /(?:\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,\s|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b|\b\d{1,2}:\d{2}\b|\b20\d{2}\b)/i;
 const HEADER_BLOCK_START_RE = /^(?:from|sender|reply-to):\s+\S/i;
 const HEADER_BLOCK_CONT_RE = /^(?:sent|date|to|cc|bcc|subject|reply-to):\s+\S/i;
-const HEADER_WITH_EMAIL_RE =
-  /^(?:from|to|cc|bcc|reply-to|sender|delivered-to|return-path):\s+.*@.+$/i;
+const HEADER_LABEL_RE = /^(?:from|to|cc|bcc|reply-to|sender|delivered-to|return-path):\s+\S/i;
 const SIGNOFF_LINE_RE =
   /^(?:best|best\s+regards|kind\s+regards|warm\s+regards|regards|thanks|thank\s+you|many\s+thanks|cheers|sincerely|respectfully|all\s+the\s+best|yours\s+truly|thanks\s+again|warmly)[,!]?$/i;
-const CONTACT_FIELD_RE =
-  /^(?:e-?mail|e|tel|telephone|phone|mobile|mob|cell|office|direct|fax|m|t|p|w|web|website)\s*[:|]\s*\S/i;
+const CONTACT_WORD_FIELD_RE =
+  /^(?:e-?mail|tel|telephone|phone|mobile|mob|cell|office|direct|fax|web|website)\s*[:|]\s*\S/i;
+const CONTACT_SHORT_FIELD_RE =
+  /^[emtpw]\s*[:|]\s*(?:mailto:\s*|(?:https?:\/\/|www\.)\S|[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]{1,251}\.[a-z]{2,24}\b|\+?\(?\d[\d().\s-]{6,})/i;
 const BARE_PHONE_LINE_RE = /^(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\+\d[\d\s().-]{6,20})$/;
+const CONTAINER_TAGS = new Set(['div', 'table', 'pre', 'p', 'section', 'span']);
+
+function isContactFieldLine(line: string): boolean {
+  return CONTACT_WORD_FIELD_RE.test(line) || CONTACT_SHORT_FIELD_RE.test(line);
+}
 
 const QUOTE_OR_SIGNATURE_CLASSES = new Set([
   'gmail_quote',
@@ -405,34 +413,67 @@ function isQuoteOrSignatureContainer(attrs: string): boolean {
 }
 
 function stripHtmlQuoteAndSignatureContainers(html: string): string {
-  const tagRe = /<\/?([a-z][a-z0-9]*)\b([^>]*)>/gi;
+  const src = html.replace(/<!--[\s\S]*?-->/g, '');
   const parts: string[] = [];
-  let lastIndex = 0;
+  let pos = 0;
   let skipTag = '';
   let skipDepth = 0;
-  let match: RegExpExecArray | null;
 
-  while ((match = tagRe.exec(html)) !== null) {
-    const full = match[0];
-    const isClose = full.startsWith('</');
-    const tag = match[1].toLowerCase();
-    const attrs = match[2] || '';
-    const isSelfClosing = !isClose && /\/\s*$/.test(attrs);
-
-    if (skipDepth === 0) {
-      if (
-        !isClose &&
-        !isSelfClosing &&
-        (tag === 'blockquote' ||
-          ((tag === 'div' || tag === 'table') && isQuoteOrSignatureContainer(attrs)))
-      ) {
-        parts.push(html.slice(lastIndex, match.index), '\n');
-        skipTag = tag;
-        skipDepth = 1;
-        lastIndex = tagRe.lastIndex;
+  while (pos < src.length) {
+    const lt = src.indexOf('<', pos);
+    if (lt === -1) {
+      if (skipDepth === 0) {
+        parts.push(src.slice(pos));
       }
-    } else {
-      if (tag === skipTag) {
+      break;
+    }
+    if (skipDepth === 0 && lt > pos) {
+      parts.push(src.slice(pos, lt));
+    }
+
+    // Quote-aware scan for closing '>' so '>' inside quoted attributes does not truncate tags.
+    let end = lt + 1;
+    let quote = '';
+    while (end < src.length) {
+      const ch = src[end];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      end += 1;
+    }
+    if (end >= src.length) {
+      if (skipDepth === 0) {
+        parts.push(src.slice(lt));
+      }
+      break;
+    }
+
+    const inner = src.slice(lt + 1, end);
+    const tagMatch = /^(\/?)([a-z][a-z0-9]*)\b([\s\S]*)$/i.exec(inner);
+    if (tagMatch) {
+      const isClose = tagMatch[1] === '/';
+      const tag = tagMatch[2].toLowerCase();
+      const attrs = tagMatch[3] || '';
+      const isSelfClosing = !isClose && /\/\s*$/.test(attrs);
+
+      if (skipDepth === 0) {
+        if (
+          !isClose &&
+          !isSelfClosing &&
+          (tag === 'blockquote' ||
+            (CONTAINER_TAGS.has(tag) && isQuoteOrSignatureContainer(attrs)))
+        ) {
+          parts.push('\n');
+          skipTag = tag;
+          skipDepth = 1;
+        } else {
+          parts.push(src.slice(lt, end + 1));
+        }
+      } else if (tag === skipTag) {
         if (isClose) {
           skipDepth -= 1;
           if (skipDepth === 0) {
@@ -442,14 +483,13 @@ function stripHtmlQuoteAndSignatureContainers(html: string): string {
           skipDepth += 1;
         }
       }
-      lastIndex = tagRe.lastIndex;
+    } else if (skipDepth === 0) {
+      parts.push(src.slice(lt, end + 1));
     }
+
+    pos = end + 1;
   }
 
-  // If a quote/signature container was unclosed, drop the remainder fail-closed.
-  if (skipDepth === 0) {
-    parts.push(html.slice(lastIndex));
-  }
   return parts.join('');
 }
 
@@ -490,7 +530,10 @@ function stripSignaturesAndQuotedReplies(input: string): string {
       FORWARDED_DIVIDER_RE.test(trimmed) ||
       MOBILE_FOOTER_RE.test(trimmed) ||
       DISCLAIMER_FOOTER_RE.test(trimmed) ||
-      QUOTE_ATTR_SINGLE_RE.test(trimmed)
+      (QUOTE_ATTR_SINGLE_RE.test(trimmed) &&
+        (QUOTE_CUE_RE.test(trimmed) ||
+          EMAIL_ADDRESS_RE.test(trimmed) ||
+          /^in\s+a\s+message\s+dated\b/i.test(trimmed)))
     ) {
       break;
     }
@@ -498,13 +541,16 @@ function stripSignaturesAndQuotedReplies(input: string): string {
     if (
       i + 1 < lines.length &&
       QUOTE_ATTR_START_RE.test(trimmed) &&
-      QUOTE_ATTR_END_RE.test(lines[i + 1].trim())
+      QUOTE_ATTR_END_RE.test(lines[i + 1].trim()) &&
+      (QUOTE_CUE_RE.test(trimmed) ||
+        EMAIL_ADDRESS_RE.test(trimmed) ||
+        EMAIL_ADDRESS_RE.test(lines[i + 1].trim()))
     ) {
       break;
     }
 
     if (HEADER_BLOCK_START_RE.test(trimmed)) {
-      if (trimmed.includes('@')) {
+      if (EMAIL_ADDRESS_RE.test(trimmed)) {
         break;
       }
       let checked = 0;
@@ -523,7 +569,7 @@ function stripSignaturesAndQuotedReplies(input: string): string {
       }
     }
 
-    if (/^\s*>/.test(rawLine) || HEADER_WITH_EMAIL_RE.test(trimmed)) {
+    if (/^\s*>/.test(rawLine) || (HEADER_LABEL_RE.test(trimmed) && EMAIL_ADDRESS_RE.test(trimmed))) {
       continue;
     }
 
@@ -540,7 +586,7 @@ function stripSignaturesAndQuotedReplies(input: string): string {
     if (!isSeparated) continue;
     const hasContact = kept.slice(s + 1).some((line) => {
       const t = line.trim();
-      return EMAIL_ADDRESS_RE.test(t) || CONTACT_FIELD_RE.test(t);
+      return EMAIL_ADDRESS_RE.test(t) || isContactFieldLine(t);
     });
     if (hasContact) {
       kept.length = s;
@@ -558,7 +604,7 @@ function stripSignaturesAndQuotedReplies(input: string): string {
       cursor -= 1;
       continue;
     }
-    const isContactLine = CONTACT_FIELD_RE.test(last);
+    const isContactLine = isContactFieldLine(last);
     const isBareEmailLine = isBareSignatureEmailLine(last);
     if (isContactLine || isBareEmailLine) {
       cursor -= 1;
@@ -593,13 +639,26 @@ function stripSignaturesAndQuotedReplies(input: string): string {
 
 function decodeHtmlEntities(input: string): string {
   return input
-    .replace(/&nbsp;|&#160;|&#xa0;/gi, ' ')
-    .replace(/&quot;|&#34;|&#x22;/gi, '"')
-    .replace(/&#39;|&apos;|&#x27;/gi, "'")
-    .replace(/&lt;|&#60;|&#x3c;/gi, '<')
-    .replace(/&gt;|&#62;|&#x3e;/gi, '>')
-    .replace(/&#64;|&#x40;/gi, '@')
-    .replace(/&amp;|&#38;|&#x26;/gi, '&');
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&commat;/gi, '@')
+    .replace(/&period;/gi, '.')
+    .replace(/&#0*(\d+);/g, (match, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      if (code === 0xa0) return ' ';
+      if (code >= 0x20 && code <= 0x7e) return String.fromCharCode(code);
+      return match;
+    })
+    .replace(/&#x0*([0-9a-f]+);/gi, (match, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      if (code === 0xa0) return ' ';
+      if (code >= 0x20 && code <= 0x7e) return String.fromCharCode(code);
+      return match;
+    })
+    .replace(/&amp;/gi, '&');
 }
 
 function sanitizeAndNormalizeBody(raw: string, isHtml: boolean): string {

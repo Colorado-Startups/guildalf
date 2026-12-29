@@ -1064,6 +1064,49 @@ test('extractSafeReplyPlainText strips signatures, quoted headers, HTML containe
     }),
     'Ping [email redacted] about the demo.'
   );
+  // Padded numeric, &commat;, and &period; entity obfuscation cannot bypass email redaction.
+  assert.equal(
+    extractSafeReplyPlainText({
+      html: '<p>Reach jane&#064;personal-mailbox&#46;example or alt&commat;personal-mailbox&period;example or x&#x0040;personal-mailbox&#x2e;example.</p>',
+    }),
+    'Reach [email redacted] or [email redacted] or [email redacted].'
+  );
+  // HTML comment spoofed closer, '>' in quoted attribute, and <pre class="moz-signature">.
+  assert.equal(
+    extractSafeReplyPlainText({
+      html: [
+        '<p>Clean body before signature.</p>',
+        '<div title="a > b" class="gmail_signature"><!-- </div> -->jane.founder@personal-mailbox.example</div>',
+        '<pre class="moz-signature">Jane | moz@personal-mailbox.example</pre>',
+        '<section class="gmail_quote"><span class="gmail_attr">On Mon, Dec 28 wrote:</span>quoted@quoted-sender.example</section>',
+      ].join(''),
+    }),
+    'Clean body before signature.'
+  );
+  // Preserve legitimate prose that happens to mention "On ...", "wrote:", "From: @handle", or "M:".
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: [
+        'On Monday we shipped the feature.',
+        'Everyone wrote:',
+        'From: @alice-co we learned a helpful tip.',
+        'M: meeting moved to Friday',
+      ].join('\n'),
+    }),
+    [
+      'On Monday we shipped the feature.',
+      'Everyone wrote:',
+      'From: @alice-co we learned a helpful tip.',
+      'M: meeting moved to Friday',
+    ].join('\n')
+  );
+  // Single-letter contact prefixes with contact-shaped values are still stripped.
+  assert.equal(
+    extractSafeReplyPlainText({
+      text: ['See you soon.', '', 'Thanks,', 'Jane', 'M: (303) 555-0199'].join('\n'),
+    }),
+    'See you soon.'
+  );
 
   // Defense-in-depth inline email redaction preserves @mentions and package@version tokens.
   assert.equal(
