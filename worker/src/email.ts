@@ -331,31 +331,305 @@ export async function verifySignedReplyAddress(
   };
 }
 
+const EMAIL_ADDRESS_RE =
+  /(?:mailto:\s*)?[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]{1,251}\.[a-z]{2,24}\b/i;
+const EMAIL_ADDRESS_RE_GLOBAL =
+  /(?:mailto:\s*)?[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]{1,251}\.[a-z]{2,24}\b/gi;
+const SIGNATURE_DELIMITER_RE = /^--[ \t]*$/;
+const OUTLOOK_RULE_RE = /^_{6,}[ \t]*$/;
+const FORWARDED_DIVIDER_RE =
+  /^(?:-{2,}\s*(?:original\s+message|forwarded\s+message)\s*-{2,}|begin\s+forwarded\s+message:)$/i;
+const MOBILE_FOOTER_RE =
+  /^(?:sent\s+(?:from|via)\s+(?:my\s+)?(?:iphone|ipad|ipod|android|galaxy|pixel|mobile|mail|outlook|yahoo|gmail|proton\s*mail|apple\s+mail|spark|superhuman|blackberry|windows\s+mail)\b|get\s+outlook\s+for\s+(?:ios|android|mac|windows)\b)/i;
+const DISCLAIMER_FOOTER_RE =
+  /^(?:confidentiality\s+notice\s*:|this\s+(?:e-?mail|message)\s+(?:and\s+any\s+attachments?\s+)?(?:is|are)\s+(?:confidential|intended\s+only\b))/i;
+const QUOTE_ATTR_SINGLE_RE =
+  /^(?:on\s+.{3,220}|in\s+a\s+message\s+dated\s+.{3,220})\bwrote:$/i;
+const QUOTE_ATTR_START_RE = /^on\s+.{3,220}$/i;
+const QUOTE_ATTR_END_RE = /^.{0,220}\bwrote:$/i;
+const HEADER_BLOCK_START_RE = /^(?:from|sender|reply-to):\s+\S/i;
+const HEADER_BLOCK_CONT_RE = /^(?:sent|date|to|cc|bcc|subject|reply-to):\s+\S/i;
+const HEADER_WITH_EMAIL_RE =
+  /^(?:from|to|cc|bcc|reply-to|sender|delivered-to|return-path):\s+.*@.+$/i;
+const SIGNOFF_LINE_RE =
+  /^(?:best|best\s+regards|kind\s+regards|warm\s+regards|regards|thanks|thank\s+you|many\s+thanks|cheers|sincerely|respectfully|all\s+the\s+best|yours\s+truly|thanks\s+again|warmly)[,!]?$/i;
+const CONTACT_FIELD_RE =
+  /^(?:e-?mail|e|tel|telephone|phone|mobile|mob|cell|office|direct|fax|m|t|p|w|web|website)\s*[:|]\s*\S/i;
+const BARE_PHONE_LINE_RE = /^(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\+\d[\d\s().-]{6,20})$/;
+
+const QUOTE_OR_SIGNATURE_CLASSES = new Set([
+  'gmail_quote',
+  'gmail_quote_container',
+  'gmail_signature',
+  'gmail_attr',
+  'gmail_extra',
+  'moz-signature',
+  'moz-cite-prefix',
+  'outlookmessageheader',
+  'yahoo_quoted',
+  'protonmail_quote',
+  'protonmail_signature_block',
+  'appleoriginalcontents',
+]);
+
+const QUOTE_OR_SIGNATURE_IDS = new Set([
+  'signature',
+  'divrplyfwdmsg',
+  'appendonsend',
+  'mail-editor-reference-message-container',
+  'isforwardcontent',
+  'isreplycontent',
+]);
+
+function isQuoteOrSignatureContainer(attrs: string): boolean {
+  if (/\bdata-smartmail\s*=\s*(?:"gmail_signature"|'gmail_signature'|gmail_signature\b)/i.test(attrs)) {
+    return true;
+  }
+  const classMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+  if (classMatch) {
+    const classValue = (classMatch[1] ?? classMatch[2] ?? classMatch[3] ?? '').toLowerCase();
+    for (const token of classValue.split(/\s+/)) {
+      if (QUOTE_OR_SIGNATURE_CLASSES.has(token)) {
+        return true;
+      }
+    }
+  }
+  const idMatch = /\bid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+  if (idMatch) {
+    const idValue = (idMatch[1] ?? idMatch[2] ?? idMatch[3] ?? '').toLowerCase();
+    if (QUOTE_OR_SIGNATURE_IDS.has(idValue)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripHtmlQuoteAndSignatureContainers(html: string): string {
+  const tagRe = /<\/?([a-z][a-z0-9]*)\b([^>]*)>/gi;
+  const parts: string[] = [];
+  let lastIndex = 0;
+  let skipTag = '';
+  let skipDepth = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tagRe.exec(html)) !== null) {
+    const full = match[0];
+    const isClose = full.startsWith('</');
+    const tag = match[1].toLowerCase();
+    const attrs = match[2] || '';
+    const isSelfClosing = !isClose && /\/\s*$/.test(attrs);
+
+    if (skipDepth === 0) {
+      if (
+        !isClose &&
+        !isSelfClosing &&
+        (tag === 'blockquote' ||
+          ((tag === 'div' || tag === 'table') && isQuoteOrSignatureContainer(attrs)))
+      ) {
+        parts.push(html.slice(lastIndex, match.index), '\n');
+        skipTag = tag;
+        skipDepth = 1;
+        lastIndex = tagRe.lastIndex;
+      }
+    } else {
+      if (tag === skipTag) {
+        if (isClose) {
+          skipDepth -= 1;
+          if (skipDepth === 0) {
+            skipTag = '';
+          }
+        } else if (!isSelfClosing) {
+          skipDepth += 1;
+        }
+      }
+      lastIndex = tagRe.lastIndex;
+    }
+  }
+
+  // If a quote/signature container was unclosed, drop the remainder fail-closed.
+  if (skipDepth === 0) {
+    parts.push(html.slice(lastIndex));
+  }
+  return parts.join('');
+}
+
+function isBareSignatureEmailLine(line: string): boolean {
+  if (!EMAIL_ADDRESS_RE.test(line) || line.length > 120) return false;
+  if (/[.!?]\s+\S|[.!?]$/.test(line)) return false;
+  const withoutEmail = line.replace(EMAIL_ADDRESS_RE_GLOBAL, '').trim();
+  if (!withoutEmail || !/[a-z]/i.test(withoutEmail)) return true;
+  if (
+    /^[^<>]{1,50}<\s*(?:mailto:\s*)?[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9.-]{1,251}\.[a-z]{2,24}\s*>$/i.test(
+      line
+    )
+  ) {
+    return true;
+  }
+  if (line.includes('|')) {
+    const parts = line
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return parts.some((p) => !/[a-z]/i.test(p.replace(EMAIL_ADDRESS_RE_GLOBAL, '')));
+  }
+  return false;
+}
+
+function stripSignaturesAndQuotedReplies(input: string): string {
+  const normalized = input.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+  const lines = normalized.split('\n');
+  const kept: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (
+      SIGNATURE_DELIMITER_RE.test(trimmed) ||
+      OUTLOOK_RULE_RE.test(trimmed) ||
+      FORWARDED_DIVIDER_RE.test(trimmed) ||
+      MOBILE_FOOTER_RE.test(trimmed) ||
+      DISCLAIMER_FOOTER_RE.test(trimmed) ||
+      QUOTE_ATTR_SINGLE_RE.test(trimmed)
+    ) {
+      break;
+    }
+
+    if (
+      i + 1 < lines.length &&
+      QUOTE_ATTR_START_RE.test(trimmed) &&
+      QUOTE_ATTR_END_RE.test(lines[i + 1].trim())
+    ) {
+      break;
+    }
+
+    if (HEADER_BLOCK_START_RE.test(trimmed)) {
+      if (trimmed.includes('@')) {
+        break;
+      }
+      let checked = 0;
+      let hasContinuation = false;
+      for (let j = i + 1; j < lines.length && checked < 2; j++) {
+        const nextTrimmed = lines[j].trim();
+        if (!nextTrimmed) continue;
+        checked += 1;
+        if (HEADER_BLOCK_CONT_RE.test(nextTrimmed)) {
+          hasContinuation = true;
+          break;
+        }
+      }
+      if (hasContinuation) {
+        break;
+      }
+    }
+
+    if (/^\s*>/.test(rawLine) || HEADER_WITH_EMAIL_RE.test(trimmed)) {
+      continue;
+    }
+
+    kept.push(rawLine);
+  }
+
+  // Pass A: Remove trailing un-delimited sign-off + contact tail.
+  while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+  const scanStart = Math.max(0, kept.length - 10);
+  for (let s = scanStart; s < kept.length; s++) {
+    const candidate = kept[s].trim();
+    if (!SIGNOFF_LINE_RE.test(candidate)) continue;
+    const isSeparated = s === 0 || kept[s - 1].trim() === '' || kept.length - s <= 8;
+    if (!isSeparated) continue;
+    const hasContact = kept.slice(s + 1).some((line) => {
+      const t = line.trim();
+      return EMAIL_ADDRESS_RE.test(t) || CONTACT_FIELD_RE.test(t);
+    });
+    if (hasContact) {
+      kept.length = s;
+      break;
+    }
+  }
+
+  // Pass B: Remove trailing contact lines (with optional trailing bare phone lines) without sign-off.
+  while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+  let poppedContact = false;
+  let cursor = kept.length;
+  while (cursor > 0) {
+    const last = kept[cursor - 1].trim();
+    if (!last || BARE_PHONE_LINE_RE.test(last)) {
+      cursor -= 1;
+      continue;
+    }
+    const isContactLine = CONTACT_FIELD_RE.test(last);
+    const isBareEmailLine = isBareSignatureEmailLine(last);
+    if (isContactLine || isBareEmailLine) {
+      cursor -= 1;
+      kept.length = cursor;
+      poppedContact = true;
+      continue;
+    }
+    break;
+  }
+
+  if (poppedContact) {
+    while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+    let blockStart = kept.length;
+    while (blockStart > 0 && kept[blockStart - 1].trim() !== '') {
+      blockStart -= 1;
+    }
+    const blockLen = kept.length - blockStart;
+    const hasEarlierBody = blockStart > 0 && kept.slice(0, blockStart).some((l) => l.trim() !== '');
+    if (hasEarlierBody && blockLen >= 1 && blockLen <= 4) {
+      const isNameTitleBlock = kept.slice(blockStart).every((l) => {
+        const t = l.trim();
+        return t.length <= 80 && !/[.!?]/.test(t);
+      });
+      if (isNameTitleBlock) {
+        kept.length = blockStart;
+      }
+    }
+  }
+
+  return kept.join('\n');
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, ' ')
+    .replace(/&quot;|&#34;|&#x22;/gi, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&lt;|&#60;|&#x3c;/gi, '<')
+    .replace(/&gt;|&#62;|&#x3e;/gi, '>')
+    .replace(/&#64;|&#x40;/gi, '@')
+    .replace(/&amp;|&#38;|&#x26;/gi, '&');
+}
+
 function sanitizeAndNormalizeBody(raw: string, isHtml: boolean): string {
   let text = raw.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, '');
   if (isHtml) {
-    text = text.replace(/<(?:br\s*\/?>|\/p>|\/div>|\/li>|\/h[1-6]>|\/tr>)/gi, '\n');
+    text = stripHtmlQuoteAndSignatureContainers(text);
+    text = text.replace(/<(?:br\s*\/?>|hr\b[^>]*>|\/p>|\/div>|\/li>|\/h[1-6]>|\/tr>)/gi, '\n');
+    text = text.replace(/<[^>]*>/g, '');
+    text = decodeHtmlEntities(text);
+    text = stripSignaturesAndQuotedReplies(text);
+  } else {
+    text = stripSignaturesAndQuotedReplies(text);
+    text = text.replace(/<[^>]*>/g, '');
   }
-  text = text.replace(/<[^>]*>/g, '');
-  if (isHtml) {
-    text = text
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;|&apos;/gi, "'");
-  }
-  return text
+  text = text
+    .replace(EMAIL_ADDRESS_RE_GLOBAL, '[email redacted]')
     .replace(/[<>]/g, '')
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim()
-    .slice(0, MAX_EMAIL_REPLY_CHARS)
     .trim();
+  if (text.replace(/\[email redacted\]/g, '').replace(/[\s\p{P}\p{S}]+/gu, '') === '') {
+    return '';
+  }
+  return text.slice(0, MAX_EMAIL_REPLY_CHARS).trim();
 }
 
 /**
- * Extracts bounded plain text from a parsed email, stripping HTML tags and residual angle brackets.
+ * Extracts bounded plain text from a parsed email, stripping signatures, quoted headers,
+ * HTML markup, residual angle brackets, and inline personal email addresses.
  */
 export function extractSafeReplyPlainText(parsed: { text?: string; html?: string }): string {
   if (typeof parsed.text === 'string' && parsed.text.trim()) {
