@@ -10,7 +10,7 @@ import {
   SERVICE_VERSION,
   clampInt,
   readBoundedText,
-  verifyHmacSha256,
+  verifyHmacSha256Hex,
 } from './domain.ts';
 import {
   acceptReply,
@@ -252,7 +252,7 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Re
   const bodyResult = await readBoundedText(request);
   if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
 
-  const valid = await verifyHmacSha256(
+  const valid = await verifyHmacSha256Hex(
     env.GITHUB_WEBHOOK_SECRET,
     bodyResult.text,
     request.headers.get('x-hub-signature-256')
@@ -316,7 +316,7 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
   const bodyResult = await readBoundedText(request);
   if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
 
-  const valid = await verifyHmacSha256(
+  const valid = await verifyHmacSha256Hex(
     env.EVENTS_WEBHOOK_SECRET,
     bodyResult.text,
     request.headers.get('x-guildalf-signature-256')

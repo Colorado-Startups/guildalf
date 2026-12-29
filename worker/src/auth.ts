@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // GitHub OAuth, explicit Demo Guest auth, HMAC-SHA256 session cookies, and CSRF/Origin verification.
 
-import { signHmacSha256, verifyHmacSha256 } from './domain.ts';
+import {
+  SHA256_HEX_SIGNATURE_RE,
+  signHmacSha256Hex,
+  verifyHmacSha256Hex,
+} from './domain.ts';
 import {
   type AuthenticatedMember,
   type WorkerEnv,
@@ -142,13 +146,23 @@ export function verifyCsrfOrigin(request: Request, env: WorkerEnv): boolean {
   }
 }
 
-async function signSessionToken(secret: string, rawToken: string): Promise<string> {
-  const signature = await signHmacSha256(secret, rawToken);
-  const sigHex = signature.startsWith('sha256=') ? signature.slice('sha256='.length) : signature;
+export async function signSessionToken(
+  secret: string,
+  rawToken: string,
+  signer: (secret: string, body: string) => Promise<string> = signHmacSha256Hex
+): Promise<string> {
+  if (!HEX_64_RE.test(rawToken)) {
+    throw new Error('invalid_session_token_format');
+  }
+  const signature = await signer(secret, rawToken);
+  if (!SHA256_HEX_SIGNATURE_RE.test(signature)) {
+    throw new Error('session_signature_format_mismatch');
+  }
+  const sigHex = signature.slice('sha256='.length);
   return `${rawToken}.${sigHex}`;
 }
 
-async function verifySignedSessionCookie(
+export async function verifySignedSessionCookie(
   secret: string | undefined,
   cookieValue: string | undefined
 ): Promise<string | null> {
@@ -160,7 +174,7 @@ async function verifySignedSessionCookie(
   if (!HEX_64_RE.test(rawToken) || !HEX_64_RE.test(sigHex)) {
     return null;
   }
-  const valid = await verifyHmacSha256(secret, rawToken, `sha256=${sigHex}`);
+  const valid = await verifyHmacSha256Hex(secret, rawToken, `sha256=${sigHex}`);
   return valid ? rawToken : null;
 }
 

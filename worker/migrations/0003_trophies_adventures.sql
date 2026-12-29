@@ -1,4 +1,6 @@
--- Guildalf Migration 0003: Sessions, Trophies, Adventures, Streak Ledger, Moderation Flags, and FTS5 Search (Apache-2.0)
+-- Guildalf Migration 0003: Trophies, Adventures, Streak Ledger, and FTS5 Search (Apache-2.0)
+-- Note: sessions and moderation_flags now originate in 0001_init.sql and are retained below
+-- with IF NOT EXISTS for backwards-compatible upgrades from pre-#80 databases.
 
 CREATE TABLE IF NOT EXISTS sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

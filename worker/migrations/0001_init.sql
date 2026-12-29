@@ -64,8 +64,28 @@ CREATE TABLE IF NOT EXISTS kudos_log (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  member_handle TEXT NOT NULL REFERENCES members(handle),
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS moderation_flags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  target_type TEXT NOT NULL CHECK (target_type IN ('topic', 'reply')),
+  target_id INTEGER NOT NULL,
+  reporter_handle TEXT NOT NULL REFERENCES members(handle),
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dismissed')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_topics_hall ON topics(hall_slug, pinned DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_replies_topic ON replies(topic_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_sparks_member_date ON spark_events(member_handle, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_spark_events_dedup ON spark_events(member_handle, event_type, source_ref) WHERE source_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_kudos_pair ON kudos_log(giver_handle, receiver_handle, awarded_on);
+CREATE INDEX IF NOT EXISTS idx_sessions_member ON sessions(member_handle, expires_at);
+CREATE INDEX IF NOT EXISTS idx_moderation_flags_status ON moderation_flags(status, created_at DESC);

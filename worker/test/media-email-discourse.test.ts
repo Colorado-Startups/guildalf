@@ -25,7 +25,7 @@ import worker, {
   type R2PutOptionsLike,
   type WorkerEnv,
 } from '../src/index.ts';
-import { signHmacSha256 } from '../src/domain.ts';
+import { signHmacSha256Hex } from '../src/domain.ts';
 
 // Compile-time verification that @cloudflare/workers-types interfaces satisfy Guildalf contracts.
 const _verifyR2Contract: (bucket: R2Bucket) => R2BucketLike = (bucket) => bucket;
@@ -275,7 +275,7 @@ test('POST /webhooks/discourse wires end-to-end handleRequest (503, 401, 200/202
   );
   assert.equal(badSigRes.status, 401);
 
-  const validSig = await signHmacSha256(TEST_DISCOURSE_SECRET, payload);
+  const validSig = await signHmacSha256Hex(TEST_DISCOURSE_SECRET, payload);
   const okRes = await handleRequest(
     new Request(`${ORIGIN}/webhooks/discourse`, {
       method: 'POST',

@@ -16,7 +16,7 @@ import {
   evaluateMemberTrophies,
   handleRequest,
   listSegmentedLeaderboard,
-  signHmacSha256,
+  signHmacSha256Hex,
   syncMemberStreak,
   toIsoWeek,
   type D1DatabaseLike,
@@ -209,7 +209,7 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
       pull_request: { number: 42, merged: true, user: { login: 'alice-all8' } },
       repository: { full_name: 'Colorado-Startups/guildalf' },
     });
-    const prSig = await signHmacSha256(TEST_GH_SECRET, prBody);
+    const prSig = await signHmacSha256Hex(TEST_GH_SECRET, prBody);
     const prRes = await handleRequest(
       new Request(`${ORIGIN}/webhooks/github`, {
         method: 'POST',
@@ -270,7 +270,7 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
       member_handle: 'alice-all8',
       checked_in: true,
     });
-    const evtSig = await signHmacSha256(TEST_EVENTS_SECRET, evtBody);
+    const evtSig = await signHmacSha256Hex(TEST_EVENTS_SECRET, evtBody);
     const evtRes = await handleRequest(
       new Request(`${ORIGIN}/webhooks/events`, {
         method: 'POST',

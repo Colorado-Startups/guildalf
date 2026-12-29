@@ -14,7 +14,7 @@ import worker, {
   evaluatePeerKudosAward,
   handleRequest,
   scoreWelcomeNewcomer,
-  signHmacSha256,
+  signHmacSha256Hex,
   toPublicMember,
   type D1DatabaseLike,
   type D1PreparedLike,
@@ -290,7 +290,7 @@ test('POST /webhooks/github rejects bad signature and awards +25 Sparks on merge
     pull_request: { number: 7, merged: true, user: { login: 'builder-co' } },
     repository: { full_name: 'Colorado-Startups/guildalf' },
   });
-  const sig = await signHmacSha256(TEST_ENV.GITHUB_WEBHOOK_SECRET, rawBody);
+  const sig = await signHmacSha256Hex(TEST_ENV.GITHUB_WEBHOOK_SECRET, rawBody);
 
   const okRes = await handleRequest(
     new Request('https://community.coloradostartups.org/webhooks/github', {
@@ -378,7 +378,7 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
       pull_request: { number: 99, merged: true, user: { login: 'co-builder' } },
       repository: { full_name: 'Colorado-Startups/guildalf' },
     });
-    const prSig = await signHmacSha256(TEST_ENV.GITHUB_WEBHOOK_SECRET, prBody);
+    const prSig = await signHmacSha256Hex(TEST_ENV.GITHUB_WEBHOOK_SECRET, prBody);
     const firstHook = await handleRequest(
       new Request('https://community.coloradostartups.org/webhooks/github', {
         method: 'POST',
@@ -475,7 +475,7 @@ test('POST /webhooks/events validates region and awards +20 Sparks on check-in',
     member_handle: 'cos-founder',
     checked_in: true,
   });
-  const sig = await signHmacSha256(TEST_ENV.EVENTS_WEBHOOK_SECRET, rawBody);
+  const sig = await signHmacSha256Hex(TEST_ENV.EVENTS_WEBHOOK_SECRET, rawBody);
 
   const res = await handleRequest(
     new Request('https://community.coloradostartups.org/webhooks/events', {

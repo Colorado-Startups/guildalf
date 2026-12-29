@@ -319,7 +319,13 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function signHmacSha256(secret: string, body: string): Promise<string> {
+export const SHA256_HEX_SIGNATURE_RE = /^sha256=[0-9a-f]{64}$/;
+
+/**
+ * Computes an HMAC-SHA256 signature formatted as `sha256=<64-lowercase-hex>`.
+ * Distinct from `@colorado-startups/character-kit` `signHmacSha256`, which returns base64url.
+ */
+export async function signHmacSha256Hex(secret: string, body: string): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     'raw',
@@ -332,13 +338,13 @@ export async function signHmacSha256(secret: string, body: string): Promise<stri
   return `sha256=${bytesToHex(new Uint8Array(sig))}`;
 }
 
-export async function verifyHmacSha256(
+export async function verifyHmacSha256Hex(
   secret: string | undefined,
   body: string,
   providedHeader: string | null
 ): Promise<boolean> {
-  if (!secret || !providedHeader) return false;
-  const expected = await signHmacSha256(secret, body);
+  if (!secret || !providedHeader || !SHA256_HEX_SIGNATURE_RE.test(providedHeader)) return false;
+  const expected = await signHmacSha256Hex(secret, body);
   const encoder = new TextEncoder();
   const [providedHash, expectedHash] = await Promise.all([
     crypto.subtle.digest('SHA-256', encoder.encode(providedHeader)),

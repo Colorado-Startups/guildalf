@@ -9,7 +9,7 @@ import {
   evaluatePeerKudosAward,
   readBoundedText,
   scoreWelcomeNewcomer,
-  verifyHmacSha256,
+  verifyHmacSha256Hex,
   type KarmaEventType,
 } from './domain.ts';
 
@@ -728,7 +728,7 @@ export async function handleDiscourseWebhook(
   }
 
   const signature = resolveDiscourseSignature(request.headers.get('x-discourse-event-signature'));
-  const valid = await verifyHmacSha256(webhookSecret, bodyResult.text, signature);
+  const valid = await verifyHmacSha256Hex(webhookSecret, bodyResult.text, signature);
   if (!valid) {
     return jsonResponse({ error: 'invalid_signature' }, 401);
   }

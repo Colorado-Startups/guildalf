@@ -27,7 +27,7 @@ import {
   resolveDiscourseSignature,
   type DiscourseBridgeEnv,
 } from '../src/discourse-bridge.ts';
-import { ANTI_GAMING, CANONICAL_REGIONS, CANONICAL_TIERS, KARMA_WEIGHTS, signHmacSha256 } from '../src/domain.ts';
+import { ANTI_GAMING, CANONICAL_REGIONS, CANONICAL_TIERS, KARMA_WEIGHTS, signHmacSha256Hex } from '../src/domain.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '../..');
@@ -87,7 +87,7 @@ async function signedDiscourseRequest(
   const sig =
     options.signatureOverride !== undefined
       ? options.signatureOverride
-      : await signHmacSha256(options.secret ?? BRIDGE_TEST_ENV.DISCOURSE_WEBHOOK_SECRET!, rawBody);
+      : await signHmacSha256Hex(options.secret ?? BRIDGE_TEST_ENV.DISCOURSE_WEBHOOK_SECRET!, rawBody);
 
   const headers: Record<string, string> = {
     'content-type': 'application/json',

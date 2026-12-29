@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHash, createHmac } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
@@ -9,9 +9,14 @@ import {
   DEMO_GUEST_HANDLE,
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  SHA256_HEX_SIGNATURE_RE,
   handleRequest,
   readAuthenticatedMember,
+  signHmacSha256Hex,
+  signSessionToken,
   verifyCsrfOrigin,
+  verifyHmacSha256Hex,
+  verifySignedSessionCookie,
   type AuthenticatedMember,
   type D1DatabaseLike,
   type D1PreparedLike,
@@ -1140,6 +1145,253 @@ test('GitHub OAuth callback blocks reserved handles and is_ai_agent accounts wit
     assert.equal(demoRow, undefined);
   } finally {
     globalThis.fetch = originalFetch;
+    sqlite.close();
+  }
+});
+
+test('Fresh 0001_init.sql boot supports auth sessions and moderation_flags without 0003', async () => {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
+
+    const objects = sqlite
+      .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
+      .all()
+      .map((r) => `${String(r.type)}:${String(r.name)}`);
+
+    assert.ok(objects.includes('table:sessions'), 'Missing sessions table in 0001_init.sql');
+    assert.ok(objects.includes('table:moderation_flags'), 'Missing moderation_flags table in 0001_init.sql');
+    assert.ok(objects.includes('index:idx_sessions_member'), 'Missing idx_sessions_member in 0001_init.sql');
+    assert.ok(objects.includes('index:idx_moderation_flags_status'), 'Missing idx_moderation_flags_status in 0001_init.sql');
+
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
+
+    const db: D1DatabaseLike = {
+      prepare(query: string): D1PreparedLike {
+        let params: SQLInputValue[] = [];
+        const stmt: D1PreparedLike = {
+          bind(...values: unknown[]) {
+            params = values as SQLInputValue[];
+            return stmt;
+          },
+          async all<T = Record<string, unknown>>() {
+            return { results: sqlite.prepare(query).all(...params) as T[] };
+          },
+          async first<T = Record<string, unknown>>() {
+            return (sqlite.prepare(query).get(...params) as T | undefined) ?? null;
+          },
+          async run() {
+            const info = sqlite.prepare(query).run(...params);
+            return {
+              success: true,
+              meta: {
+                changes: Number(info.changes || 0),
+                last_row_id: Number(info.lastInsertRowid || 0),
+              },
+            };
+          },
+        };
+        return stmt;
+      },
+    };
+
+    const env: AuthTestEnv = {
+      DB: db,
+      COMMUNITY_NAME: 'Colorado Startups',
+      SITE_URL: ORIGIN,
+      MAIN_SITE_URL: 'https://coloradostartups.org',
+      SESSION_SECRET: TEST_SESSION_SECRET,
+      DEMO_MODE: 'true',
+    };
+
+    const loginRes = await handleRequest(
+      new Request(`${ORIGIN}/auth/demo`, { method: 'POST', headers: { origin: ORIGIN } }),
+      env
+    );
+    assert.equal(loginRes.status, 200);
+    const setCookie = findSetCookie(loginRes, SESSION_COOKIE_NAME);
+    const sessionCookie = cookiePair(setCookie);
+    const rawCookieValue = sessionCookie.slice(`${SESSION_COOKIE_NAME}=`.length);
+    assert.match(rawCookieValue, /^[0-9a-f]{64}\.[0-9a-f]{64}$/);
+
+    const sessionRows = sqlite.prepare('SELECT COUNT(*) AS c FROM sessions').get() as { c: number };
+    assert.equal(sessionRows.c, 1);
+
+    const meRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, { headers: { cookie: sessionCookie } }),
+      env
+    );
+    assert.equal(meRes.status, 200);
+    const meBody = await readJson<{ member: AuthenticatedMember }>(meRes);
+    assert.equal(meBody.member.handle, DEMO_GUEST_HANDLE);
+
+    const flagRes = await handleRequest(
+      new Request(`${ORIGIN}/api/flags`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: sessionCookie },
+        body: JSON.stringify({ target_type: 'topic', target_id: 1, reason: 'Check base schema flag insert' }),
+      }),
+      env
+    );
+    assert.equal(flagRes.status, 201);
+    const flagRow = sqlite
+      .prepare('SELECT status, target_type, target_id FROM moderation_flags')
+      .get() as { status: string; target_type: string; target_id: number } | undefined;
+    assert.ok(flagRow);
+    assert.equal(flagRow.status, 'open');
+    assert.equal(flagRow.target_type, 'topic');
+    assert.equal(flagRow.target_id, 1);
+
+    const logoutRes = await handleRequest(
+      new Request(`${ORIGIN}/auth/logout`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: sessionCookie },
+      }),
+      env
+    );
+    assert.equal(logoutRes.status, 200);
+    const afterLogoutRows = sqlite.prepare('SELECT COUNT(*) AS c FROM sessions').get() as { c: number };
+    assert.equal(afterLogoutRows.c, 0);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Ordered migration chain (0001..0006) boots cleanly and 0003 remains upgrade-safe for legacy DBs', () => {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const migrationsDir = resolve(__dirname, '../migrations');
+  const files = readdirSync(migrationsDir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+
+  assert.equal(files[0], '0001_init.sql');
+  for (const prefix of ['0001_', '0002_', '0003_', '0004_', '0005_', '0006_']) {
+    assert.ok(
+      files.some((name) => name.startsWith(prefix)),
+      `Expected migration file starting with ${prefix}`
+    );
+  }
+
+  const fresh = new DatabaseSync(':memory:');
+  try {
+    fresh.exec('PRAGMA foreign_keys = ON;');
+    for (const file of files) {
+      fresh.exec(readFileSync(resolve(migrationsDir, file), 'utf8'));
+    }
+
+    const fkErrors = fresh.prepare('PRAGMA foreign_key_check;').all();
+    assert.deepEqual(fkErrors, []);
+
+    const tables = fresh
+      .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name")
+      .all()
+      .map((r) => String(r.name));
+    for (const expected of [
+      'members',
+      'halls',
+      'topics',
+      'replies',
+      'spark_events',
+      'kudos_log',
+      'sessions',
+      'moderation_flags',
+      'badges',
+      'member_badges',
+      'adventures',
+      'adventure_progress',
+      'streak_ledger',
+      'topics_fts',
+    ]) {
+      assert.ok(tables.includes(expected), `Missing table ${expected}`);
+    }
+
+    const indexes = fresh
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+      .all()
+      .map((r) => String(r.name));
+    assert.ok(indexes.includes('idx_sessions_member'));
+    assert.ok(indexes.includes('idx_moderation_flags_status'));
+  } finally {
+    fresh.close();
+  }
+
+  // Legacy pre-#80 upgrade simulation: 0001+0002 without sessions/moderation_flags, then 0003.
+  const legacy = new DatabaseSync(':memory:');
+  try {
+    legacy.exec('PRAGMA foreign_keys = ON;');
+    legacy.exec(readFileSync(resolve(migrationsDir, '0001_init.sql'), 'utf8'));
+    legacy.exec(readFileSync(resolve(migrationsDir, '0002_seed_colorado.sql'), 'utf8'));
+    legacy.exec('DROP TABLE sessions; DROP TABLE moderation_flags;');
+    legacy.exec(readFileSync(resolve(migrationsDir, '0003_trophies_adventures.sql'), 'utf8'));
+
+    const objects = legacy
+      .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
+      .all()
+      .map((r) => `${String(r.type)}:${String(r.name)}`);
+    assert.ok(objects.includes('table:sessions'));
+    assert.ok(objects.includes('table:moderation_flags'));
+    assert.ok(objects.includes('index:idx_sessions_member'));
+    assert.ok(objects.includes('index:idx_moderation_flags_status'));
+  } finally {
+    legacy.close();
+  }
+});
+
+test('signHmacSha256Hex, verifyHmacSha256Hex, and session cookie format guard reject non-hex signatures', async () => {
+  const secret = TEST_SESSION_SECRET;
+  const payload = 'a'.repeat(64);
+  const expectedHex = createHmac('sha256', secret).update(payload).digest('hex');
+  const expectedBase64Url = createHmac('sha256', secret).update(payload).digest('base64url');
+
+  const signedHeader = await signHmacSha256Hex(secret, payload);
+  assert.match(signedHeader, SHA256_HEX_SIGNATURE_RE);
+  assert.equal(signedHeader, `sha256=${expectedHex}`);
+
+  assert.equal(await verifyHmacSha256Hex(secret, payload, `sha256=${expectedHex}`), true);
+  assert.equal(await verifyHmacSha256Hex(secret, payload, expectedBase64Url), false);
+  assert.equal(await verifyHmacSha256Hex(secret, payload, `sha256=${expectedBase64Url}`), false);
+  assert.equal(await verifyHmacSha256Hex(secret, payload, expectedHex), false);
+  assert.equal(await verifyHmacSha256Hex(secret, payload, `sha256=${expectedHex.toUpperCase()}`), false);
+  assert.equal(await verifyHmacSha256Hex(secret, payload, `sha256=${'f'.repeat(64)}`), false);
+
+  const signedCookieValue = await signSessionToken(secret, payload);
+  assert.match(signedCookieValue, /^[0-9a-f]{64}\.[0-9a-f]{64}$/);
+  assert.equal(signedCookieValue, `${payload}.${expectedHex}`);
+  assert.equal(await verifySignedSessionCookie(secret, signedCookieValue), payload);
+
+  await assert.rejects(
+    () => signSessionToken(secret, payload, async () => expectedBase64Url),
+    /session_signature_format_mismatch/
+  );
+  await assert.rejects(
+    () => signSessionToken(secret, payload, async () => expectedHex),
+    /session_signature_format_mismatch/
+  );
+  await assert.rejects(
+    () => signSessionToken(secret, 'not-64-hex'),
+    /invalid_session_token_format/
+  );
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${expectedBase64Url}`), null);
+
+  const { sqlite, env } = createD1Harness({ demoMode: 'true' });
+  try {
+    const res = await handleRequest(
+      new Request(`${ORIGIN}/auth/demo`, { method: 'POST', headers: { origin: ORIGIN } }),
+      env
+    );
+    assert.equal(res.status, 200);
+    const cookie = cookiePair(findSetCookie(res, SESSION_COOKIE_NAME));
+    const value = cookie.slice(`${SESSION_COOKIE_NAME}=`.length);
+    assert.match(value, /^[0-9a-f]{64}\.[0-9a-f]{64}$/);
+
+    const meRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, { headers: { cookie } }),
+      env
+    );
+    assert.equal(meRes.status, 200);
+  } finally {
     sqlite.close();
   }
 });
