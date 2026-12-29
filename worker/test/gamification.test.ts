@@ -194,6 +194,7 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
           display_name: 'Alice Founder',
           home_region: 'photon-mountain',
           annual_revenue_usd: 18_000,
+          total_capital_usd: 0,
         }),
       }),
       env

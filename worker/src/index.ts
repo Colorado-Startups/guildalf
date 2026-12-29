@@ -139,55 +139,65 @@ async function requireAuthenticatedMutation(
 function buildProfileUpdateInput(
   data: Record<string, unknown>
 ): { ok: true; input: UpdateMemberProfileInput } | { ok: false; error: string } {
-  const input: UpdateMemberProfileInput = {};
+  const base: {
+    displayName?: string;
+    homeRegion?: string;
+    hudHidden?: boolean;
+    sparksOptOut?: boolean;
+  } = {};
 
   if (data.display_name !== undefined) {
     if (typeof data.display_name !== 'string') return { ok: false, error: 'invalid_display_name' };
     const trimmed = data.display_name.trim();
     if (!trimmed || trimmed.length > 80) return { ok: false, error: 'invalid_display_name' };
-    input.displayName = trimmed;
+    base.displayName = trimmed;
   }
 
   if (data.home_region !== undefined) {
     if (typeof data.home_region !== 'string' || !CANONICAL_REGIONS.includes(data.home_region)) {
       return { ok: false, error: 'unknown_region_id' };
     }
-    input.homeRegion = data.home_region;
+    base.homeRegion = data.home_region;
   }
 
-  if (data.annual_revenue_usd !== undefined) {
+  if (data.hud_hidden !== undefined) {
+    if (typeof data.hud_hidden !== 'boolean') return { ok: false, error: 'invalid_hud_hidden' };
+    base.hudHidden = data.hud_hidden;
+  }
+
+  if (data.sparks_opt_out !== undefined) {
+    if (typeof data.sparks_opt_out !== 'boolean') return { ok: false, error: 'invalid_sparks_opt_out' };
+    base.sparksOptOut = data.sparks_opt_out;
+  }
+
+  const hasRevenue = data.annual_revenue_usd !== undefined;
+  const hasCapital = data.total_capital_usd !== undefined;
+  if (hasRevenue !== hasCapital) {
+    return { ok: false, error: 'incomplete_stage_calibration' };
+  }
+
+  if (hasRevenue && hasCapital) {
     if (
       typeof data.annual_revenue_usd !== 'number' ||
       !Number.isFinite(data.annual_revenue_usd) ||
-      data.annual_revenue_usd < 0
-    ) {
-      return { ok: false, error: 'invalid_financial_metric' };
-    }
-    input.annualRevenueUsd = data.annual_revenue_usd;
-  }
-
-  if (data.total_capital_usd !== undefined) {
-    if (
+      data.annual_revenue_usd < 0 ||
       typeof data.total_capital_usd !== 'number' ||
       !Number.isFinite(data.total_capital_usd) ||
       data.total_capital_usd < 0
     ) {
       return { ok: false, error: 'invalid_financial_metric' };
     }
-    input.totalCapitalUsd = data.total_capital_usd;
+    return {
+      ok: true,
+      input: {
+        ...base,
+        annualRevenueUsd: data.annual_revenue_usd,
+        totalCapitalUsd: data.total_capital_usd,
+      },
+    };
   }
 
-  if (data.hud_hidden !== undefined) {
-    if (typeof data.hud_hidden !== 'boolean') return { ok: false, error: 'invalid_hud_hidden' };
-    input.hudHidden = data.hud_hidden;
-  }
-
-  if (data.sparks_opt_out !== undefined) {
-    if (typeof data.sparks_opt_out !== 'boolean') return { ok: false, error: 'invalid_sparks_opt_out' };
-    input.sparksOptOut = data.sparks_opt_out;
-  }
-
-  return { ok: true, input };
+  return { ok: true, input: base };
 }
 
 const HTML_CSP =
