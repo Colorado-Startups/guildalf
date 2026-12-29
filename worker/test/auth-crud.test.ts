@@ -20,6 +20,7 @@ import {
   type AuthenticatedMember,
   type D1DatabaseLike,
   type D1PreparedLike,
+  type D1RunResultLike,
   type WorkerEnv,
 } from '../src/index.ts';
 import { updateMemberProfile, type UpdateMemberProfileInput } from '../src/db.ts';
@@ -38,6 +39,8 @@ function createD1Harness(options: {
   githubClientId?: string;
   githubClientSecret?: string;
   sessionSecret?: string;
+  enableBatch?: boolean;
+  beforeRun?: (query: string, params: readonly SQLInputValue[]) => void;
 } = {}): { sqlite: DatabaseSync; env: AuthTestEnv } {
   const __dirname = dirname(fileURLToPath(import.meta.url));
   const sqlite = new DatabaseSync(':memory:');
@@ -47,9 +50,23 @@ function createD1Harness(options: {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
 
+  const runSyncMap = new WeakMap<D1PreparedLike, () => D1RunResultLike>();
+  const enableBatch = options.enableBatch !== false;
+
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
       let params: SQLInputValue[] = [];
+      const execRunSync = (): D1RunResultLike => {
+        options.beforeRun?.(query, params);
+        const info = sqlite.prepare(query).run(...params);
+        return {
+          success: true,
+          meta: {
+            changes: Number(info.changes || 0),
+            last_row_id: Number(info.lastInsertRowid || 0),
+          },
+        };
+      };
       const stmt: D1PreparedLike = {
         bind(...values: unknown[]) {
           params = values as SQLInputValue[];
@@ -62,18 +79,35 @@ function createD1Harness(options: {
           return (sqlite.prepare(query).get(...params) as T | undefined) ?? null;
         },
         async run() {
-          const info = sqlite.prepare(query).run(...params);
-          return {
-            success: true,
-            meta: {
-              changes: Number(info.changes || 0),
-              last_row_id: Number(info.lastInsertRowid || 0),
-            },
-          };
+          return execRunSync();
         },
       };
+      runSyncMap.set(stmt, execRunSync);
       return stmt;
     },
+    ...(enableBatch
+      ? {
+          async batch(statements: D1PreparedLike[]): Promise<D1RunResultLike[]> {
+            // Execute all statements synchronously inside a single transaction so concurrent Promise.all callers never interleave.
+            sqlite.exec('BEGIN IMMEDIATE');
+            try {
+              const results: D1RunResultLike[] = [];
+              for (const stmt of statements) {
+                const exec = runSyncMap.get(stmt);
+                if (!exec) {
+                  throw new Error('unknown_prepared_statement');
+                }
+                results.push(exec());
+              }
+              sqlite.exec('COMMIT');
+              return results;
+            } catch (error) {
+              sqlite.exec('ROLLBACK');
+              throw error;
+            }
+          },
+        }
+      : {}),
   };
 
   return {
@@ -1592,6 +1626,701 @@ test('signHmacSha256Hex, verifyHmacSha256Hex, and session cookie format guard re
     );
     assert.equal(meRes.status, 200);
   } finally {
+    sqlite.close();
+  }
+});
+
+test('acceptReply transactional batch rolls back cleanly on base, mentor boost, and reply marker failures (#51)', async () => {
+  let hook: ((query: string, params: readonly SQLInputValue[]) => void) | null = null;
+  const { sqlite, env } = createD1Harness({
+    beforeRun: (query, params) => {
+      hook?.(query, params);
+    },
+  });
+  try {
+    const aliceCookie = await createMemberWithSession(sqlite, env, 'tx-alice', 'Tx Alice');
+    const bobCookie = await createMemberWithSession(sqlite, env, 'tx-bob', 'Tx Bob');
+    const carolCookie = await createMemberWithSession(sqlite, env, 'tx-carol', 'Tx Carol');
+    const mentorCookie = await createMemberWithSession(sqlite, env, 'tx-mentor', 'Tx Mentor');
+    sqlite.prepare("UPDATE members SET tier_code = 'L4', track = 'revenue_led' WHERE handle = ?").run('tx-mentor');
+
+    const createTopicAndReplies = async (title: string) => {
+      const topicRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: aliceCookie },
+          body: JSON.stringify({ hall_slug: 'quest-board', title, body: 'Question body' }),
+        }),
+        env
+      );
+      assert.equal(topicRes.status, 201);
+      const topicId = (await readJson<{ topic: { id: number } }>(topicRes)).topic.id;
+
+      const bobReplyRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: bobCookie },
+          body: JSON.stringify({ body: 'Bob answer' }),
+        }),
+        env
+      );
+      const bobReplyId = (await readJson<{ reply: { id: number } }>(bobReplyRes)).reply.id;
+
+      const carolReplyRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: carolCookie },
+          body: JSON.stringify({ body: 'Carol answer' }),
+        }),
+        env
+      );
+      const carolReplyId = (await readJson<{ reply: { id: number } }>(carolReplyRes)).reply.id;
+
+      const mentorReplyRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: mentorCookie },
+          body: JSON.stringify({ body: 'Mentor answer' }),
+        }),
+        env
+      );
+      const mentorReplyId = (await readJson<{ reply: { id: number } }>(mentorReplyRes)).reply.id;
+
+      return { topicId, bobReplyId, carolReplyId, mentorReplyId };
+    };
+
+    const getTopicClaim = (topicId: number) =>
+      (sqlite.prepare('SELECT accepted_reply_id FROM topics WHERE id = ?').get(topicId) as {
+        accepted_reply_id: number | null;
+      }).accepted_reply_id;
+    const getReplyAccepted = (replyId: number) =>
+      (sqlite.prepare('SELECT is_accepted FROM replies WHERE id = ?').get(replyId) as {
+        is_accepted: number;
+      }).is_accepted;
+    const getTopicSparks = (topicId: number) =>
+      sqlite
+        .prepare(
+          `SELECT member_handle, points, source_ref FROM spark_events
+           WHERE event_type = 'accepted_solution' AND (source_ref = ? OR source_ref = ?)
+           ORDER BY source_ref`
+        )
+        .all(`topic:${topicId}`, `mentor-boost:topic:${topicId}`) as Array<{
+        member_handle: string;
+        points: number;
+        source_ref: string;
+      }>;
+
+    // 1. Fail on base spark_events insert -> full rollback, retry succeeds once.
+    const t1 = await createTopicAndReplies('Base spark failure topic');
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        throw new Error('injected_base_spark_failure');
+      }
+    };
+    const t1Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t1.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t1Fail.status, 500);
+    assert.equal(getTopicClaim(t1.topicId), null);
+    assert.equal(getReplyAccepted(t1.bobReplyId), 0);
+    assert.equal(getTopicSparks(t1.topicId).length, 0);
+
+    hook = null;
+    const t1Retry = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t1.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t1Retry.status, 200);
+    const t1Body = await readJson<{ award: { status: string; points: number } }>(t1Retry);
+    assert.deepEqual(t1Body.award, { status: 'awarded', points: 15 });
+    assert.equal(getTopicClaim(t1.topicId), t1.bobReplyId);
+    assert.equal(getReplyAccepted(t1.bobReplyId), 1);
+    assert.equal(getTopicSparks(t1.topicId).length, 1);
+
+    const t1Carol = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t1.carolReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t1Carol.status, 409);
+
+    const t1Repeat = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t1.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t1Repeat.status, 409);
+    assert.equal(getTopicSparks(t1.topicId).length, 1);
+
+    // 2. Fail on reply marker update -> full rollback allows competing reply to win.
+    const t2 = await createTopicAndReplies('Reply marker failure topic');
+    hook = (query) => {
+      if (query.includes('UPDATE replies') && query.includes('SET is_accepted = 1')) {
+        throw new Error('injected_reply_marker_failure');
+      }
+    };
+    const t2Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2Fail.status, 500);
+    assert.equal(getTopicClaim(t2.topicId), null);
+    assert.equal(getReplyAccepted(t2.bobReplyId), 0);
+    assert.equal(getTopicSparks(t2.topicId).length, 0);
+
+    hook = null;
+    const t2Carol = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.carolReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2Carol.status, 200);
+    assert.equal(getTopicClaim(t2.topicId), t2.carolReplyId);
+    assert.equal(getReplyAccepted(t2.carolReplyId), 1);
+    assert.equal(getReplyAccepted(t2.bobReplyId), 0);
+    assert.deepEqual(
+      getTopicSparks(t2.topicId).map((r) => ({ handle: r.member_handle, points: r.points })),
+      [{ handle: 'tx-carol', points: 15 }]
+    );
+
+    const t2BobLate = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2BobLate.status, 409);
+
+    // 3. Fail on mentor boost spark insert -> rolls back base award too; retry awards 23 once.
+    const t3 = await createTopicAndReplies('Mentor boost failure topic');
+    hook = (query, params) => {
+      if (
+        query.includes('INSERT OR IGNORE INTO spark_events') &&
+        params.some((p) => typeof p === 'string' && p.startsWith('mentor-boost:'))
+      ) {
+        throw new Error('injected_mentor_boost_failure');
+      }
+    };
+    const t3Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t3.mentorReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t3Fail.status, 500);
+    assert.equal(getTopicClaim(t3.topicId), null);
+    assert.equal(getReplyAccepted(t3.mentorReplyId), 0);
+    assert.equal(getTopicSparks(t3.topicId).length, 0);
+
+    hook = null;
+    const t3Retry = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t3.mentorReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t3Retry.status, 200);
+    const t3Body = await readJson<{
+      award: { status: string; points: number };
+      mentor_boost: { applied: boolean; bonus_points: number; total_points: number };
+    }>(t3Retry);
+    assert.deepEqual(t3Body.award, { status: 'awarded', points: 23 });
+    assert.equal(t3Body.mentor_boost.applied, true);
+    assert.equal(t3Body.mentor_boost.bonus_points, 8);
+    assert.equal(t3Body.mentor_boost.total_points, 23);
+    assert.equal(getTopicClaim(t3.topicId), t3.mentorReplyId);
+    assert.equal(getReplyAccepted(t3.mentorReplyId), 1);
+    assert.deepEqual(
+      getTopicSparks(t3.topicId).map((r) => ({ source_ref: r.source_ref, points: r.points })),
+      [
+        { source_ref: `mentor-boost:topic:${t3.topicId}`, points: 8 },
+        { source_ref: `topic:${t3.topicId}`, points: 15 },
+      ]
+    );
+
+    const t3Repeat = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t3.mentorReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t3Repeat.status, 409);
+    assert.equal(getTopicSparks(t3.topicId).length, 2);
+
+    // 4. Pre-existing stranded claim repair in batch mode (accepted_reply_id set, is_accepted = 0, 0 sparks).
+    const t4 = await createTopicAndReplies('Pre-existing stranded claim batch');
+    sqlite.prepare('UPDATE topics SET accepted_reply_id = ? WHERE id = ?').run(t4.bobReplyId, t4.topicId);
+
+    const t4Competing = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t4.carolReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t4Competing.status, 409);
+
+    const t4Repair = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t4.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t4Repair.status, 200);
+    assert.deepEqual((await readJson<{ award: { status: string; points: number } }>(t4Repair)).award, {
+      status: 'awarded',
+      points: 15,
+    });
+    assert.equal(getTopicClaim(t4.topicId), t4.bobReplyId);
+    assert.equal(getReplyAccepted(t4.bobReplyId), 1);
+    assert.equal(getTopicSparks(t4.topicId).length, 1);
+
+    const t4After = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t4.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t4After.status, 409);
+    assert.equal(getTopicSparks(t4.topicId).length, 1);
+  } finally {
+    hook = null;
+    sqlite.close();
+  }
+});
+
+test('acceptReply sequential fallback rolls back and repairs stranded claims without duplicate awards (#51)', async () => {
+  let hook: ((query: string, params: readonly SQLInputValue[]) => void) | null = null;
+  const { sqlite, env } = createD1Harness({
+    enableBatch: false,
+    beforeRun: (query, params) => {
+      hook?.(query, params);
+    },
+  });
+  try {
+    assert.equal(env.DB.batch, undefined);
+    const aliceCookie = await createMemberWithSession(sqlite, env, 'seq-alice', 'Seq Alice');
+    const bobCookie = await createMemberWithSession(sqlite, env, 'seq-bob', 'Seq Bob');
+    const carolCookie = await createMemberWithSession(sqlite, env, 'seq-carol', 'Seq Carol');
+
+    const setupTopic = async (title: string) => {
+      const topicRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: aliceCookie },
+          body: JSON.stringify({ hall_slug: 'quest-board', title, body: 'Question body' }),
+        }),
+        env
+      );
+      const topicId = (await readJson<{ topic: { id: number } }>(topicRes)).topic.id;
+
+      const bobRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: bobCookie },
+          body: JSON.stringify({ body: 'Bob reply' }),
+        }),
+        env
+      );
+      const bobReplyId = (await readJson<{ reply: { id: number } }>(bobRes)).reply.id;
+
+      const carolRes = await handleRequest(
+        new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: carolCookie },
+          body: JSON.stringify({ body: 'Carol reply' }),
+        }),
+        env
+      );
+      const carolReplyId = (await readJson<{ reply: { id: number } }>(carolRes)).reply.id;
+
+      return { topicId, bobReplyId, carolReplyId };
+    };
+
+    const getClaim = (topicId: number) =>
+      (sqlite.prepare('SELECT accepted_reply_id FROM topics WHERE id = ?').get(topicId) as {
+        accepted_reply_id: number | null;
+      }).accepted_reply_id;
+    const getAccepted = (replyId: number) =>
+      (sqlite.prepare('SELECT is_accepted FROM replies WHERE id = ?').get(replyId) as {
+        is_accepted: number;
+      }).is_accepted;
+    const getSparksCount = (topicId: number) =>
+      (sqlite
+        .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE event_type = 'accepted_solution' AND source_ref = ?")
+        .get(`topic:${topicId}`) as { c: number }).c;
+
+    // 1. Fail on base spark insert -> compensating rollback clears accepted_reply_id; retry succeeds once.
+    const t1 = await setupTopic('Seq spark failure');
+    hook = (query) => {
+      if (query.includes('INSERT OR IGNORE INTO spark_events')) {
+        throw new Error('injected_seq_spark_failure');
+      }
+    };
+    const t1Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t1.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t1Fail.status, 500);
+    assert.equal(getClaim(t1.topicId), null);
+    assert.equal(getAccepted(t1.bobReplyId), 0);
+    assert.equal(getSparksCount(t1.topicId), 0);
+
+    hook = null;
+    const t1Retry = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t1.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t1Retry.status, 200);
+    assert.deepEqual((await readJson<{ award: { status: string; points: number } }>(t1Retry)).award, {
+      status: 'awarded',
+      points: 15,
+    });
+    assert.equal(getClaim(t1.topicId), t1.bobReplyId);
+    assert.equal(getAccepted(t1.bobReplyId), 1);
+    assert.equal(getSparksCount(t1.topicId), 1);
+
+    // 2. Fail reply marker AND rollback (leaving stranded claim with 1 spark event) -> repair on retry with no duplicate.
+    const t2 = await setupTopic('Seq stranded claim with spark');
+    hook = (query) => {
+      if (query.includes('UPDATE replies') && query.includes('SET is_accepted = 1')) {
+        throw new Error('injected_seq_marker_failure');
+      }
+      if (query.includes('DELETE FROM spark_events')) {
+        throw new Error('injected_rollback_delete_failure');
+      }
+      if (query.includes('SET accepted_reply_id = NULL')) {
+        throw new Error('injected_rollback_topic_failure');
+      }
+    };
+    const t2Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2Fail.status, 500);
+    assert.equal(getClaim(t2.topicId), t2.bobReplyId);
+    assert.equal(getAccepted(t2.bobReplyId), 0);
+    assert.equal(getSparksCount(t2.topicId), 1);
+
+    hook = null;
+    const t2Competing = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.carolReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2Competing.status, 409);
+    assert.equal((await readJson<{ error: string }>(t2Competing)).error, 'topic_already_accepted');
+    assert.equal(getAccepted(t2.carolReplyId), 0);
+    assert.equal(getSparksCount(t2.topicId), 1);
+
+    const t2Repair = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2Repair.status, 200);
+    assert.equal(getClaim(t2.topicId), t2.bobReplyId);
+    assert.equal(getAccepted(t2.bobReplyId), 1);
+    assert.equal(getSparksCount(t2.topicId), 1);
+
+    const t2After = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t2.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t2After.status, 409);
+    assert.equal(getSparksCount(t2.topicId), 1);
+
+    // 3. Stranded claim with 0 sparks (delete succeeded, topic reset failed) -> repair inserts 1 spark and marks accepted.
+    const t3 = await setupTopic('Seq stranded claim without spark');
+    hook = (query) => {
+      if (query.includes('UPDATE replies') && query.includes('SET is_accepted = 1')) {
+        throw new Error('injected_seq_marker_failure');
+      }
+      if (query.includes('SET accepted_reply_id = NULL')) {
+        throw new Error('injected_rollback_topic_failure');
+      }
+    };
+    const t3Fail = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t3.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t3Fail.status, 500);
+    assert.equal(getClaim(t3.topicId), t3.bobReplyId);
+    assert.equal(getAccepted(t3.bobReplyId), 0);
+    assert.equal(getSparksCount(t3.topicId), 0);
+
+    hook = null;
+    const t3Repair = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${t3.bobReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(t3Repair.status, 200);
+    assert.deepEqual((await readJson<{ award: { status: string; points: number } }>(t3Repair)).award, {
+      status: 'awarded',
+      points: 15,
+    });
+    assert.equal(getClaim(t3.topicId), t3.bobReplyId);
+    assert.equal(getAccepted(t3.bobReplyId), 1);
+    assert.equal(getSparksCount(t3.topicId), 1);
+  } finally {
+    hook = null;
+    sqlite.close();
+  }
+});
+
+test('acceptReply preserves opt-out, self-accept, and single-winner concurrency under failure/retry (#51)', async () => {
+  let hook: ((query: string, params: readonly SQLInputValue[]) => void) | null = null;
+  const { sqlite, env } = createD1Harness({
+    beforeRun: (query, params) => {
+      hook?.(query, params);
+    },
+  });
+  try {
+    const aliceCookie = await createMemberWithSession(sqlite, env, 'inv-alice', 'Inv Alice');
+    const optOutCookie = await createMemberWithSession(sqlite, env, 'inv-optout', 'Inv OptOut');
+    const bobCookie = await createMemberWithSession(sqlite, env, 'inv-bob', 'Inv Bob');
+    const carolCookie = await createMemberWithSession(sqlite, env, 'inv-carol', 'Inv Carol');
+
+    sqlite.prepare('UPDATE members SET sparks_opt_out = 1 WHERE handle = ?').run('inv-optout');
+
+    const topicRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: aliceCookie },
+        body: JSON.stringify({ hall_slug: 'quest-board', title: 'Opt-out invariance', body: 'Body' }),
+      }),
+      env
+    );
+    const topicId = (await readJson<{ topic: { id: number } }>(topicRes)).topic.id;
+
+    const aliceReplyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: aliceCookie },
+        body: JSON.stringify({ body: 'Self reply' }),
+      }),
+      env
+    );
+    const aliceReplyId = (await readJson<{ reply: { id: number } }>(aliceReplyRes)).reply.id;
+
+    const optOutReplyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics/${topicId}/replies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: optOutCookie },
+        body: JSON.stringify({ body: 'Opt-out answer' }),
+      }),
+      env
+    );
+    const optOutReplyId = (await readJson<{ reply: { id: number } }>(optOutReplyRes)).reply.id;
+
+    // Self-accept remains blocked.
+    const selfRes = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${aliceReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(selfRes.status, 400);
+
+    // Inject failure on reply marker for opted-out helper -> rolls back cleanly.
+    hook = (query) => {
+      if (query.includes('UPDATE replies') && query.includes('SET is_accepted = 1')) {
+        throw new Error('injected_optout_marker_failure');
+      }
+    };
+    const failRes = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${optOutReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(failRes.status, 500);
+    const rolledBack = sqlite
+      .prepare('SELECT accepted_reply_id FROM topics WHERE id = ?')
+      .get(topicId) as { accepted_reply_id: number | null };
+    assert.equal(rolledBack.accepted_reply_id, null);
+
+    hook = null;
+    const retryRes = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${optOutReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(retryRes.status, 200);
+    const retryBody = await readJson<{ award: { status: string; points: number } }>(retryRes);
+    assert.deepEqual(retryBody.award, { status: 'opted_out', points: 0 });
+    const sparkCountAfterOptOut = (sqlite
+      .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE event_type = 'accepted_solution' AND source_ref = ?")
+      .get(`topic:${topicId}`) as { c: number }).c;
+    assert.equal(sparkCountAfterOptOut, 0);
+
+    // Opting back in later cannot retroactively claim the already accepted topic.
+    sqlite.prepare('UPDATE members SET sparks_opt_out = 0 WHERE handle = ?').run('inv-optout');
+    const retroactiveRes = await handleRequest(
+      new Request(`${ORIGIN}/api/replies/${optOutReplyId}/accept`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: aliceCookie },
+      }),
+      env
+    );
+    assert.equal(retroactiveRes.status, 409);
+    const sparkCountAfterOptIn = (sqlite
+      .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE event_type = 'accepted_solution' AND source_ref = ?")
+      .get(`topic:${topicId}`) as { c: number }).c;
+    assert.equal(sparkCountAfterOptIn, 0);
+
+    // Concurrent competing accepts -> strictly [200, 409], 1 accepted reply, 1 spark event.
+    const t2Res = await handleRequest(
+      new Request(`${ORIGIN}/api/topics`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: aliceCookie },
+        body: JSON.stringify({ hall_slug: 'quest-board', title: 'Concurrent competing', body: 'Body' }),
+      }),
+      env
+    );
+    const t2Id = (await readJson<{ topic: { id: number } }>(t2Res)).topic.id;
+    const bobReplyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics/${t2Id}/replies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: bobCookie },
+        body: JSON.stringify({ body: 'Bob' }),
+      }),
+      env
+    );
+    const bobReplyId = (await readJson<{ reply: { id: number } }>(bobReplyRes)).reply.id;
+    const carolReplyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics/${t2Id}/replies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: carolCookie },
+        body: JSON.stringify({ body: 'Carol' }),
+      }),
+      env
+    );
+    const carolReplyId = (await readJson<{ reply: { id: number } }>(carolReplyRes)).reply.id;
+
+    const competingResponses = await Promise.all([
+      handleRequest(
+        new Request(`${ORIGIN}/api/replies/${bobReplyId}/accept`, {
+          method: 'POST',
+          headers: { origin: ORIGIN, cookie: aliceCookie },
+        }),
+        env
+      ),
+      handleRequest(
+        new Request(`${ORIGIN}/api/replies/${carolReplyId}/accept`, {
+          method: 'POST',
+          headers: { origin: ORIGIN, cookie: aliceCookie },
+        }),
+        env
+      ),
+    ]);
+    assert.deepEqual(
+      competingResponses.map((r) => r.status).sort((a, b) => a - b),
+      [200, 409]
+    );
+    const t2AcceptedCount = (sqlite
+      .prepare('SELECT COUNT(*) AS c FROM replies WHERE topic_id = ? AND is_accepted = 1')
+      .get(t2Id) as { c: number }).c;
+    const t2SparkCount = (sqlite
+      .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE event_type = 'accepted_solution' AND source_ref = ?")
+      .get(`topic:${t2Id}`) as { c: number }).c;
+    assert.equal(t2AcceptedCount, 1);
+    assert.equal(t2SparkCount, 1);
+
+    // Concurrent duplicate accepts of the same reply -> strictly [200, 409], 1 spark event.
+    const t3Res = await handleRequest(
+      new Request(`${ORIGIN}/api/topics`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: aliceCookie },
+        body: JSON.stringify({ hall_slug: 'quest-board', title: 'Concurrent duplicate', body: 'Body' }),
+      }),
+      env
+    );
+    const t3Id = (await readJson<{ topic: { id: number } }>(t3Res)).topic.id;
+    const t3BobReplyRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics/${t3Id}/replies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: bobCookie },
+        body: JSON.stringify({ body: 'Bob' }),
+      }),
+      env
+    );
+    const t3BobReplyId = (await readJson<{ reply: { id: number } }>(t3BobReplyRes)).reply.id;
+
+    const dupResponses = await Promise.all([
+      handleRequest(
+        new Request(`${ORIGIN}/api/replies/${t3BobReplyId}/accept`, {
+          method: 'POST',
+          headers: { origin: ORIGIN, cookie: aliceCookie },
+        }),
+        env
+      ),
+      handleRequest(
+        new Request(`${ORIGIN}/api/replies/${t3BobReplyId}/accept`, {
+          method: 'POST',
+          headers: { origin: ORIGIN, cookie: aliceCookie },
+        }),
+        env
+      ),
+    ]);
+    assert.deepEqual(
+      dupResponses.map((r) => r.status).sort((a, b) => a - b),
+      [200, 409]
+    );
+    const t3SparkCount = (sqlite
+      .prepare("SELECT COUNT(*) AS c FROM spark_events WHERE event_type = 'accepted_solution' AND source_ref = ?")
+      .get(`topic:${t3Id}`) as { c: number }).c;
+    assert.equal(t3SparkCount, 1);
+  } finally {
+    hook = null;
     sqlite.close();
   }
 });
