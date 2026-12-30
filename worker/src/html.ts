@@ -39,6 +39,14 @@ export interface ViewerContext {
   demoModeEnabled: boolean;
   siteUrl: string;
   communityName: string;
+  pqAuthEnabled?: boolean;
+  webseidonSsoEnabled?: boolean;
+  webseidonIssuer?: string | null;
+  totpConfigured?: boolean;
+  passwordAuthEnabled?: boolean;
+  emailDeliveryEnabled?: boolean;
+  badgeBridgeConfigured?: boolean;
+  pqTlsStatus?: string | null;
 }
 
 export function esc(value: unknown): string {
@@ -342,19 +350,23 @@ footer {
 function renderAuthControl(viewer: ViewerContext): string {
   if (viewer.member) {
     return `<span class="pill">@${esc(viewer.member.handle)}</span>
+      <a href="/security">Security</a>
       <form class="hud__form" method="post" action="/auth/logout" data-js-action="logout">
         <button type="submit" class="hud__btn">Sign out</button>
       </form>`;
   }
   if (viewer.githubOAuthConfigured) {
-    return `<a class="hud__cta" href="/auth/github">Sign in with GitHub</a>`;
+    return `<a class="hud__cta" href="/auth/github">Sign in with GitHub</a>
+      <a href="/login">PQ Sign In</a>`;
   }
   if (viewer.demoModeEnabled) {
     return `<form class="hud__form" method="post" action="/auth/demo" data-js-action="demo-login">
       <button type="submit" class="hud__btn">Demo Sign-In</button>
-    </form>`;
+    </form>
+    <a href="/login">PQ Sign In</a>`;
   }
-  return `<span class="pill">Read-Only Preview</span>`;
+  return `<span class="pill">Read-Only Preview</span>
+    <a href="/login">PQ Sign In</a>`;
 }
 
 function renderSignedOutCta(viewer: ViewerContext, actionLabel: string): string {
@@ -1381,6 +1393,241 @@ export function renderMcpPage(input: {
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer: input.viewer,
+    body,
+  });
+}
+
+export function renderLoginPage(input: {
+  hudHidden: boolean;
+  mainSiteUrl: string;
+  viewer?: ViewerContext;
+  pathWithQuery?: string;
+}): string {
+  const viewer = input.viewer ?? defaultViewer(input.mainSiteUrl);
+  const tlsLabel = viewer.pqTlsStatus || 'observe';
+  const ssoSection = viewer.webseidonSsoEnabled
+    ? `<article class="card">
+        <div class="card__meta">
+          <span class="pill pill--ok">Optional Federation</span>
+          <span class="pill pill--light">ML-DSA-65</span>
+        </div>
+        <h3>Webseidon PQ Single Sign-On</h3>
+        <p>Exchange a verified assertion from <code>${esc(viewer.webseidonIssuer || 'host site')}</code> for a host-only Guildalf session cookie. Guildalf never shares session cookies with the host site.</p>
+        <p class="card__meta">Endpoint: <code>POST /auth/webseidon/sso</code></p>
+      </article>`
+    : `<article class="card">
+        <div class="card__meta"><span class="pill pill--light">Standalone Mode</span></div>
+        <h3>No Host Website Required</h3>
+        <p>This Guild runs standalone with its own isolated D1 auth tables and host-only session cookies.</p>
+      </article>`;
+
+  const altButtons = [
+    viewer.githubOAuthConfigured ? '<a class="btn" href="/auth/github">Sign in with GitHub</a>' : '',
+    viewer.demoModeEnabled
+      ? '<form method="post" action="/auth/demo" data-js-action="demo-login"><button type="submit" class="btn btn--secondary">Demo Sign-In</button></form>'
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const body = `
+    <section class="hero">
+      <div class="hero__meta-row">
+        <span class="pill pill--light">Post-Quantum Encrypted Logins</span>
+        <span class="pill pill--ok">Edge TLS: ${esc(tlsLabel)}</span>
+      </div>
+      <h1>Sign in to ${esc(viewer.communityName)}</h1>
+      <p>Guildalf uses host-only cookies, WebAuthn Level 3 Passkeys (ML-DSA-65 with EdDSA/ES256 fallback), ML-KEM-768 encrypted TOTP MFA, and isolated D1 credentials.</p>
+      ${altButtons ? `<div class="btn-row">${altButtons}</div>` : ''}
+    </section>
+
+    <section id="pq-token-panel" class="callout" hidden>
+      <h2>Complete Email Link Verification</h2>
+      <p id="pq-token-status" class="form-status" role="status" aria-live="polite"></p>
+      <form id="pq-reset-form" data-js-form="pq-reset-confirm" hidden>
+        <div class="field">
+          <label for="pq-reset-password">New Password (min 10 chars)</label>
+          <input id="pq-reset-password" name="new_password" type="password" autocomplete="new-password" minlength="10" required />
+        </div>
+        <button type="submit" class="btn">Update Password</button>
+      </form>
+    </section>
+
+    <h2 class="section-head">Passkey and Email Sign-In</h2>
+    <div class="grid">
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--ok">WebAuthn L3</span></div>
+        <h3>Sign in with a Passkey</h3>
+        <p>Use Touch ID, Face ID, Windows Hello, or a hardware security key scoped strictly to this Guild host.</p>
+        <div class="btn-row">
+          <button type="button" class="btn" data-js-action="pq-passkey-login">Sign in with Passkey</button>
+        </div>
+        <p id="pq-passkey-status" class="form-status" role="status" aria-live="polite"></p>
+      </article>
+
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--light">Email + Password</span></div>
+        <h3>Sign in with Email</h3>
+        <form data-js-form="pq-login" method="post" action="/api/auth/login">
+          <div class="field">
+            <label for="pq-login-email">Email</label>
+            <input id="pq-login-email" name="email" type="email" autocomplete="email" required />
+          </div>
+          <div class="field">
+            <label for="pq-login-password">Password (optional for magic link)</label>
+            <input id="pq-login-password" name="password" type="password" autocomplete="current-password" />
+          </div>
+          <button type="submit" class="btn">Continue</button>
+          <p class="form-status" role="status" aria-live="polite"></p>
+        </form>
+      </article>
+
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--light">New Member</span></div>
+        <h3>Create Standalone Guild Account</h3>
+        ${viewer.emailDeliveryEnabled === false ? '<p class="card__meta">Outbound verification email is not configured on this deployment (set <code>RESEND_API_KEY</code> to send inbox links).</p>' : ''}
+        <form data-js-form="pq-join" method="post" action="/api/auth/join">
+          <div class="field">
+            <label for="pq-join-email">Email</label>
+            <input id="pq-join-email" name="email" type="email" autocomplete="email" required />
+          </div>
+          <div class="field">
+            <label for="pq-join-name">Public Display Name</label>
+            <input id="pq-join-name" name="display_name" type="text" maxlength="80" placeholder="Trailhead Builder" />
+          </div>
+          <div class="field">
+            <label for="pq-join-password">Password (optional, min 10 chars)</label>
+            <input id="pq-join-password" name="password" type="password" autocomplete="new-password" minlength="10" />
+          </div>
+          <button type="submit" class="btn btn--secondary">Create Account</button>
+          <p class="form-status" role="status" aria-live="polite"></p>
+        </form>
+      </article>
+
+      ${ssoSection}
+    </div>
+
+    <h2 class="section-head">Strict Privacy and Isolation</h2>
+    <div class="callout">
+      <p>Your email stays strictly inside the isolated auth tables and never appears in public Guild profiles, leaderboards, or MCP tools. Revenue and capital figures never leave server-only storage.</p>
+      <p><a href="/.well-known/jwks.json">Inspect public ML-DSA-65 JWKS</a> | <a href="/security">Open Security Settings</a></p>
+    </div>
+  `;
+
+  return renderLayout({
+    title: 'PQ Sign In',
+    description:
+      'Sign in to Guildalf with WebAuthn Level 3 Passkeys, ML-KEM-768 TOTP MFA, email magic links, GitHub OAuth, or optional Webseidon PQ SSO.',
+    activeNav: 'home',
+    pathWithQuery: input.pathWithQuery || '/login',
+    hudHidden: input.hudHidden,
+    mainSiteUrl: input.mainSiteUrl,
+    viewer,
+    body,
+  });
+}
+
+export function renderSecurityPage(input: {
+  hudHidden: boolean;
+  mainSiteUrl: string;
+  viewer?: ViewerContext;
+  pathWithQuery?: string;
+}): string {
+  const viewer = input.viewer ?? defaultViewer(input.mainSiteUrl);
+  const totpNote = viewer.totpConfigured
+    ? 'ML-KEM-768 envelope encryption is active for TOTP secrets.'
+    : 'Configure PQ_KEM_PRIVATE_SEED_V1 on this Worker to enable encrypted TOTP enrollment.';
+  const bridgeNote = viewer.badgeBridgeConfigured
+    ? 'Outbound signed webhook delivery is configured for PII-free tier crests and badge slugs.'
+    : 'No outbound webhook URL is configured; sync runs locally in standalone mode.';
+
+  const signedInNotice = viewer.member
+    ? `<p class="card__meta">Signed in as <strong>@${esc(viewer.member.handle)}</strong> (${esc(getTierByCode(viewer.member.tierCode).label)} ${esc(getTierByCode(viewer.member.tierCode).name)}, ${esc(formatTrackLabel(viewer.member.track))} Track).</p>`
+    : `<div class="callout"><p><a class="btn" href="/login">Sign in on /login</a> to manage passkeys, TOTP MFA, AI-app connectors, and badge bridge sync.</p></div>`;
+
+  const body = `
+    <section class="hero">
+      <div class="hero__meta-row">
+        <span class="pill pill--light">Host-Only Cookies</span>
+        <span class="pill pill--ok">Edge TLS: ${esc(viewer.pqTlsStatus || 'observe')}</span>
+      </div>
+      <h1>Account Security and Badge Bridge</h1>
+      <p>Manage WebAuthn Level 3 Passkeys, ML-KEM-768 encrypted TOTP MFA, OAuth 2.1 AI-app connectors, and the signed one-way Quest Badge Bridge.</p>
+      ${signedInNotice}
+    </section>
+
+    <h2 class="section-head">Post-Quantum Factors</h2>
+    <div class="grid">
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--ok">WebAuthn L3</span></div>
+        <h3>Passkeys</h3>
+        <p>Passkeys advertise COSE -49 (ML-DSA-65), -48 (ML-DSA-44), and -50 (ML-DSA-87) with EdDSA and ES256 fallback, locked to this exact Guild hostname.</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn--sm" data-js-action="pq-passkey-register">Register Passkey</button>
+          <button type="button" class="btn btn--secondary btn--sm" data-js-action="pq-passkey-list">Refresh List</button>
+        </div>
+        <p id="sec-passkey-status" class="form-status" role="status" aria-live="polite"></p>
+      </article>
+
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--light">ML-KEM-768</span></div>
+        <h3>Encrypted TOTP MFA</h3>
+        <p>${esc(totpNote)}</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn--sm" data-js-action="pq-totp-enroll"${viewer.totpConfigured ? '' : ' disabled'}>Enroll TOTP</button>
+        </div>
+        <div id="sec-totp-details" hidden>
+          <p class="card__meta">Secret: <code id="sec-totp-secret"></code></p>
+          <p class="card__meta">URI: <code id="sec-totp-uri"></code></p>
+          <form data-js-form="pq-totp-confirm">
+            <div class="field">
+              <label for="sec-totp-code">6-digit authenticator code</label>
+              <input id="sec-totp-code" name="code" type="text" inputmode="numeric" maxlength="8" required />
+            </div>
+            <button type="submit" class="btn btn--sm">Confirm TOTP</button>
+          </form>
+          <div id="sec-totp-recovery" hidden></div>
+        </div>
+        <p id="sec-totp-status" class="form-status" role="status" aria-live="polite"></p>
+      </article>
+
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--light">OAuth 2.1 PKCE</span></div>
+        <h3>AI-App Connectors</h3>
+        <p>Link supported AI desktop and CLI apps via OAuth 2.1 PKCE/DCR or one-time pairing codes without sharing your password.</p>
+        <div class="btn-row">
+          <a class="btn btn--secondary btn--sm" href="/mcp">Open MCP Setup</a>
+          <a class="btn btn--secondary btn--sm" href="/.well-known/oauth-authorization-server">OAuth Metadata</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card__meta"><span class="pill pill--ok">PII-Free Bridge</span></div>
+        <h3>Quest and Tier Badge Bridge</h3>
+        <p>${esc(bridgeNote)}</p>
+        <p class="card__meta">Payload includes tier label, track, renown, and badge slugs only. Zero emails and zero dollar figures.</p>
+        <div class="btn-row">
+          <button type="button" class="btn btn--sm" data-js-action="bridge-badges-sync">Sync Quest and Tier Badges</button>
+        </div>
+        <p id="sec-bridge-status" class="form-status" role="status" aria-live="polite"></p>
+      </article>
+    </div>
+
+    <h2 class="section-head">Public Verification Endpoints</h2>
+    <div class="callout">
+      <p><a href="/.well-known/jwks.json"><code>/.well-known/jwks.json</code></a> | <a href="/api/auth/status"><code>/api/auth/status</code></a> | <a href="/.well-known/oauth-protected-resource"><code>/.well-known/oauth-protected-resource</code></a></p>
+    </div>
+  `;
+
+  return renderLayout({
+    title: 'Security and Badge Bridge',
+    description:
+      'Manage Guildalf post-quantum passkeys, ML-KEM-768 TOTP MFA, OAuth 2.1 AI-app connectors, and the signed PII-free Quest Badge Bridge.',
+    activeNav: 'home',
+    pathWithQuery: input.pathWithQuery || '/security',
+    hudHidden: input.hudHidden,
+    mainSiteUrl: input.mainSiteUrl,
+    viewer,
     body,
   });
 }

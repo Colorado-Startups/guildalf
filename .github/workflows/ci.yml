@@ -16,7 +16,7 @@ jobs:
   ci:
     uses: SoulCraft-Org/bastion/.github/workflows/ci-standard.yml@0719662ec0229ad14c8d1aca4a5f2dfd4c954abf # v7.2.0
     with:
-      node-version: "24"
+      node-version: "26"
       standard-paths: |
         desktop-linux/**
       short: |

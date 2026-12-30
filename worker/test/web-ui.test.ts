@@ -40,6 +40,7 @@ function createFullD1Harness(overrides: Partial<WorkerEnv> = {}): {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0008_level_labels.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0009_pq_auth_and_badge_bridge.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {

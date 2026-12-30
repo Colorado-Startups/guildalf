@@ -3,7 +3,7 @@
   "name": "guildalf",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-10",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
   "observability": {
     "enabled": true,
     "logs": {
@@ -45,8 +45,22 @@
   //   DISCOURSE_WEBHOOK_SECRET
   //   GITHUB_CLIENT_ID
   //   GITHUB_CLIENT_SECRET
-  // Optional non-secret var (must be a >=3-label subdomain, never an apex domain):
-  //   "INBOUND_EMAIL_DOMAIN": "guild.example.org"
+  //   PQ_SIGNING_SEED_V2
+  //   PQ_KEM_PRIVATE_SEED_V1
+  //   PASSWORD_PEPPER
+  //   RESEND_API_KEY
+  //   OAUTH_STATE_SECRET
+  //   QUEST_BADGE_BRIDGE_SECRET
+  // Optional non-secret vars:
+  //   "INBOUND_EMAIL_DOMAIN": "guild.example.org" (must be a >=3-label subdomain, never an apex domain)
+  //   "PQ_TLS_MODE": "observe"
+  //   "WEBSEIDON_SSO_ISSUER": "https://example.org"
+  //   "WEBSEIDON_SSO_JWKS_URL": "https://example.org/.well-known/jwks.json"
+  //   "WEBSEIDON_SSO_AUDIENCE": "guildalf"
+  //   "QUEST_BADGE_BRIDGE_WEBHOOK_URL": "https://example.org/api/guild/badges/webhook"
+  // Optional Cron Trigger to invoke scheduled() cleanup of expired PQ auth records & replay JTIs
+  // (note Cloudflare Workers Free allows 5 cron triggers per account):
+  // "triggers": { "crons": ["0 4 * * *"] },
   "vars": {
     "COMMUNITY_NAME": "My Guild",
     "SITE_URL": "https://guild.example.org",

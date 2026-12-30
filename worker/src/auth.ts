@@ -16,6 +16,10 @@ import {
   readSessionMember,
   upsertMemberFromOAuth,
 } from './db.ts';
+import {
+  readPqAuthenticatedMember,
+  revokePqSessionIfPresent,
+} from './pq-auth.ts';
 
 export const SESSION_COOKIE_NAME = 'guildalf_session';
 export const OAUTH_STATE_COOKIE_NAME = 'guildalf_oauth_state';
@@ -178,7 +182,10 @@ export async function verifySignedSessionCookie(
   return valid ? rawToken : null;
 }
 
-async function issueMemberSessionCookie(env: WorkerEnv, memberHandle: string): Promise<string> {
+export async function issueMemberSessionCookie(
+  env: WorkerEnv,
+  memberHandle: string
+): Promise<string> {
   if (!env.SESSION_SECRET) {
     throw new Error('session_secret_unconfigured');
   }
@@ -193,19 +200,39 @@ async function issueMemberSessionCookie(env: WorkerEnv, memberHandle: string): P
   return formatSessionCookie(signedValue, SESSION_TTL_SECONDS);
 }
 
+export async function revokeLegacySessionIfPresent(
+  request: Request,
+  env: WorkerEnv
+): Promise<string | null> {
+  const cookies = parseCookies(request);
+  const rawCookie = cookies.get(SESSION_COOKIE_NAME);
+  if (!rawCookie) return null;
+  const rawToken = await verifySignedSessionCookie(env.SESSION_SECRET, rawCookie);
+  if (rawToken && env.DB) {
+    const tokenHash = await sha256Hex(rawToken);
+    await deleteSessionRecord(env, tokenHash);
+  }
+  return formatSessionCookie('', 0);
+}
+
 export async function readAuthenticatedMember(
   request: Request,
   env: WorkerEnv
 ): Promise<AuthenticatedMember | null> {
-  if (!env.DB || !env.SESSION_SECRET) return null;
-  const cookies = parseCookies(request);
-  const rawToken = await verifySignedSessionCookie(
-    env.SESSION_SECRET,
-    cookies.get(SESSION_COOKIE_NAME)
-  );
-  if (!rawToken) return null;
-  const tokenHash = await sha256Hex(rawToken);
-  return readSessionMember(env, tokenHash);
+  if (!env.DB) return null;
+  if (env.SESSION_SECRET) {
+    const cookies = parseCookies(request);
+    const rawToken = await verifySignedSessionCookie(
+      env.SESSION_SECRET,
+      cookies.get(SESSION_COOKIE_NAME)
+    );
+    if (rawToken) {
+      const tokenHash = await sha256Hex(rawToken);
+      const legacyMember = await readSessionMember(env, tokenHash);
+      if (legacyMember) return legacyMember;
+    }
+  }
+  return await readPqAuthenticatedMember(request, env);
 }
 
 export function handleGitHubLoginStart(request: Request, env: WorkerEnv): Response {
@@ -318,6 +345,7 @@ export async function handleGitHubCallback(
   const displayName = (rawName || login).slice(0, 80);
 
   await upsertMemberFromOAuth(env, { handle: login, displayName });
+  const clearedPqCookies = await revokePqSessionIfPresent(request, env);
   const sessionCookie = await issueMemberSessionCookie(env, login);
 
   const headers = new Headers({
@@ -325,6 +353,7 @@ export async function handleGitHubCallback(
     'cache-control': 'no-store',
   });
   headers.append('set-cookie', clearStateCookie);
+  for (const c of clearedPqCookies) headers.append('set-cookie', c);
   headers.append('set-cookie', sessionCookie);
   return new Response(null, { status: 302, headers });
 }
@@ -350,16 +379,18 @@ export async function handleLogout(request: Request, env: WorkerEnv): Promise<Re
   }
 
   const clearedCookie = formatSessionCookie('', 0);
+  const clearedPqCookies = await revokePqSessionIfPresent(request, env);
+  const allClearedCookies = [clearedCookie, ...clearedPqCookies];
   if (wantsHtmlRedirect(request)) {
     const headers = new Headers({
       location: '/',
       'cache-control': 'no-store',
     });
-    headers.append('set-cookie', clearedCookie);
+    for (const c of allClearedCookies) headers.append('set-cookie', c);
     return new Response(null, { status: 303, headers });
   }
 
-  return jsonNoStore({ ok: true }, 200, [clearedCookie]);
+  return jsonNoStore({ ok: true }, 200, allClearedCookies);
 }
 
 export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise<Response> {
@@ -377,16 +408,18 @@ export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise
     handle: DEMO_GUEST_HANDLE,
     displayName: DEMO_GUEST_DISPLAY_NAME,
   });
+  const clearedPqCookies = await revokePqSessionIfPresent(request, env);
   const sessionCookie = await issueMemberSessionCookie(env, DEMO_GUEST_HANDLE);
   if (wantsHtmlRedirect(request)) {
     const headers = new Headers({
       location: '/',
       'cache-control': 'no-store',
     });
+    for (const c of clearedPqCookies) headers.append('set-cookie', c);
     headers.append('set-cookie', sessionCookie);
     return new Response(null, { status: 303, headers });
   }
   const member = await getMemberProfile(env, DEMO_GUEST_HANDLE);
 
-  return jsonNoStore({ ok: true, member }, 200, [sessionCookie]);
+  return jsonNoStore({ ok: true, member }, 200, [...clearedPqCookies, sessionCookie]);
 }

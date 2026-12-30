@@ -3,7 +3,7 @@
   "name": "guildalf-demo",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-10",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
   "workers_dev": true,
   "observability": {
     "enabled": true,
