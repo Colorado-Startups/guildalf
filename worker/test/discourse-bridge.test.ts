@@ -486,6 +486,36 @@ test('worker/src/discourse-bridge.ts exports version and pure parser helpers', (
   assert.equal(mapBadgeToKarmaEventType('helios-mesa'), 'region_event');
   assert.equal(mapBadgeToKarmaEventType('therma-caldera'), 'region_event');
 
+  const nameOnlyBadge = parseDiscourseWebhookPayload({
+    eventName: 'user_badge_granted',
+    payload: {
+      user_badge: {
+        id: 88,
+        badge: { name: 'Helios Mesa' },
+        user: { username: 'west-founder' },
+      },
+    },
+  });
+  assert.equal(nameOnlyBadge.ok, true);
+  if (nameOnlyBadge.ok && nameOnlyBadge.action === 'award') {
+    assert.equal(nameOnlyBadge.event.eventType, 'region_event');
+    assert.equal(nameOnlyBadge.event.regionId, 'zeolite-plateau');
+  }
+
+  const standaloneBadgeSlug = parseDiscourseWebhookPayload({
+    eventName: 'user_badge_granted',
+    payload: {
+      id: 89,
+      badge_slug: 'space-peak',
+      username: 'cos-founder',
+    },
+  });
+  assert.equal(standaloneBadgeSlug.ok, true);
+  if (standaloneBadgeSlug.ok && standaloneBadgeSlug.action === 'award') {
+    assert.equal(standaloneBadgeSlug.event.eventType, 'region_event');
+    assert.equal(standaloneBadgeSlug.event.regionId, 'fluxon-ridge');
+  }
+
   assert.equal(mapBadgeToKarmaEventType('Great Answer'), 'accepted_solution');
   assert.equal(mapBadgeToKarmaEventType('Newcomer Welcome'), 'welcome_newcomer');
   assert.equal(mapBadgeToKarmaEventType('Peer Kudos'), 'peer_kudos');

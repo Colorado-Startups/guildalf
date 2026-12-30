@@ -648,7 +648,10 @@ test('0007_decision_152_regions migrates all 6 legacy slugs FK-safely and matche
         .run(oldSlug, handle, `Topic in ${oldSlug}`, `Body for ${oldSlug}`);
       sqlite
         .prepare('INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES (?, ?, ?, ?, ?)')
-        .run(handle, 'region_event', 20, oldSlug, `d152:${oldSlug}`);
+        .run(handle, 'region_event', 20, oldSlug, `${oldSlug}:demo-day`);
+      sqlite
+        .prepare('INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES (?, ?, ?, ?, ?)')
+        .run(handle, 'region_event', 20, oldSlug, `discourse:user_badge_granted:${oldSlug}`);
       sqlite
         .prepare('INSERT INTO adventures (slug, title, kind, summary, hall_slug) VALUES (?, ?, ?, ?, ?)')
         .run(`adv-${oldSlug}`, `Adv ${oldSlug}`, 'rally', 'Legacy adventure.', oldSlug);
@@ -661,7 +664,8 @@ test('0007_decision_152_regions migrates all 6 legacy slugs FK-safely and matche
       const handle = `founder-${oldSlug}`;
       assert.equal((sqlite.prepare('SELECT home_region FROM members WHERE handle = ?').get(handle) as { home_region: string }).home_region, newSlug);
       assert.equal((sqlite.prepare('SELECT hall_slug FROM topics WHERE title = ?').get(`Topic in ${oldSlug}`) as { hall_slug: string }).hall_slug, newSlug);
-      assert.equal((sqlite.prepare('SELECT region_id FROM spark_events WHERE source_ref = ?').get(`d152:${oldSlug}`) as { region_id: string }).region_id, newSlug);
+      assert.equal((sqlite.prepare('SELECT region_id FROM spark_events WHERE source_ref = ?').get(`${newSlug}:demo-day`) as { region_id: string }).region_id, newSlug);
+      assert.equal((sqlite.prepare('SELECT region_id FROM spark_events WHERE source_ref = ?').get(`discourse:user_badge_granted:${oldSlug}`) as { region_id: string }).region_id, newSlug);
       assert.equal((sqlite.prepare('SELECT hall_slug FROM adventures WHERE slug = ?').get(`adv-${oldSlug}`) as { hall_slug: string }).hall_slug, newSlug);
       assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM halls WHERE slug = ?').get(oldSlug) as { n: number }).n, 0);
     }
@@ -677,17 +681,68 @@ test('0007_decision_152_regions migrates all 6 legacy slugs FK-safely and matche
     sqlite.close();
   }
 
-  const { env } = createTestD1Env();
-  const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
-  assert.equal(res.status, 200);
-  const body = await readJson<{ halls: Array<{ slug: string; summary: string }> }>(res);
-  const bySlug = new Map(body.halls.map((h) => [h.slug, h.summary]));
-  assert.equal(body.halls.length, 7);
-  assert.match(bySlug.get('plasma-prairie') ?? '', /Greeley/);
-  assert.doesNotMatch(bySlug.get('graviton-upland') ?? '', /Watkins/);
-  assert.match(bySlug.get('therma-mesa') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
-  assert.doesNotMatch(bySlug.get('therma-mesa') ?? '', /Pagosa Springs/);
-  assert.match(bySlug.get('zeolite-plateau') ?? '', /Grand Junction, Fruita, and Palisade/);
+  const { sqlite: dupSqlite, env } = createTestD1Env();
+  try {
+    dupSqlite
+      .prepare('INSERT INTO members (handle, display_name, tier_code, track, home_region) VALUES (?, ?, ?, ?, ?)')
+      .run('dup-founder', 'Dup Founder', 'L1', 'revenue_led', 'fluxon-ridge');
+    dupSqlite
+      .prepare('INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES (?, ?, ?, ?, ?)')
+      .run('dup-founder', 'region_event', 20, 'fluxon-ridge', 'fluxon-ridge:demo-day');
+    for (const incomingRegion of ['fluxon-ridge', 'space-peak']) {
+      const evtRaw = JSON.stringify({
+        event_id: 'demo-day',
+        region_id: incomingRegion,
+        member_handle: 'dup-founder',
+        checked_in: true,
+      });
+      const evtSig = await signHmacSha256Hex(TEST_ENV.EVENTS_WEBHOOK_SECRET, evtRaw);
+      const evtRes = await handleRequest(
+        new Request('https://community.coloradostartups.org/webhooks/events', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-guildalf-signature-256': evtSig },
+          body: evtRaw,
+        }),
+        env
+      );
+      assert.equal(evtRes.status, 200);
+      const evtBody = await readJson<{ status: string; points: number; region_id: string }>(evtRes);
+      assert.equal(evtBody.status, 'duplicate');
+      assert.equal(evtBody.points, 0);
+      assert.equal(evtBody.region_id, 'fluxon-ridge');
+    }
+
+    const redirectRes = await handleRequest(
+      new Request('https://community.coloradostartups.org/halls/fusion-canyon?x=1'),
+      env
+    );
+    assert.equal(redirectRes.status, 301);
+    assert.equal(redirectRes.headers.get('location'), '/halls/plasma-prairie?x=1');
+
+    dupSqlite
+      .prepare('INSERT INTO topics (hall_slug, author_handle, title, body) VALUES (?, ?, ?, ?)')
+      .run('plasma-prairie', 'dup-founder', 'Prairie Topic', 'Hello Prairie.');
+    const topicsAliasRes = await handleRequest(
+      new Request('https://community.coloradostartups.org/api/topics?hall=fusion-canyon'),
+      env
+    );
+    assert.equal(topicsAliasRes.status, 200);
+    const topicsAliasBody = await readJson<{ topics: Array<{ hallSlug: string; title: string }> }>(topicsAliasRes);
+    assert.ok(topicsAliasBody.topics.some((t) => t.hallSlug === 'plasma-prairie' && t.title === 'Prairie Topic'));
+
+    const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
+    assert.equal(res.status, 200);
+    const body = await readJson<{ halls: Array<{ slug: string; summary: string }> }>(res);
+    const bySlug = new Map(body.halls.map((h) => [h.slug, h.summary]));
+    assert.equal(body.halls.length, 7);
+    assert.match(bySlug.get('plasma-prairie') ?? '', /Greeley/);
+    assert.doesNotMatch(bySlug.get('graviton-upland') ?? '', /Watkins/);
+    assert.match(bySlug.get('therma-mesa') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
+    assert.doesNotMatch(bySlug.get('therma-mesa') ?? '', /Pagosa Springs/);
+    assert.match(bySlug.get('zeolite-plateau') ?? '', /Grand Junction, Fruita, and Palisade/);
+  } finally {
+    dupSqlite.close();
+  }
 
   const presetText = readFileSync(resolve(__dirname, '../../blueprints/presets/colorado.yaml'), 'utf8');
   const expectedCities: Record<string, string[]> = {

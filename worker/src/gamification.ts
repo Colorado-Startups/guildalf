@@ -7,6 +7,7 @@ import {
   CANONICAL_REGIONS,
   clampInt,
   getTierByCode,
+  normalizeRegionId,
   toPublicMember,
   type PublicMemberProfile,
   type TierCode,
@@ -1439,7 +1440,7 @@ export function parseLeaderboardSegment(
     return { ok: true, segment: trimmed };
   }
   if (trimmed.startsWith('region:')) {
-    const regionId = trimmed.slice('region:'.length);
+    const regionId = normalizeRegionId(trimmed.slice('region:'.length));
     if (CANONICAL_REGIONS.includes(regionId)) {
       return { ok: true, segment: `region:${regionId}`, regionId };
     }

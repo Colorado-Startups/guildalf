@@ -94,6 +94,26 @@ SET region_id = CASE region_id
 END
 WHERE region_id IN ('space-peak', 'fusion-canyon', 'genome-basin', 'aero-plateau', 'therma-caldera', 'helios-mesa');
 
+UPDATE OR IGNORE spark_events
+SET source_ref = CASE
+  WHEN source_ref LIKE 'space-peak:%' THEN 'fluxon-ridge:' || SUBSTR(source_ref, 12)
+  WHEN source_ref LIKE 'fusion-canyon:%' THEN 'plasma-prairie:' || SUBSTR(source_ref, 15)
+  WHEN source_ref LIKE 'genome-basin:%' THEN 'neuron-basin:' || SUBSTR(source_ref, 14)
+  WHEN source_ref LIKE 'aero-plateau:%' THEN 'graviton-upland:' || SUBSTR(source_ref, 14)
+  WHEN source_ref LIKE 'therma-caldera:%' THEN 'therma-mesa:' || SUBSTR(source_ref, 16)
+  WHEN source_ref LIKE 'helios-mesa:%' THEN 'zeolite-plateau:' || SUBSTR(source_ref, 13)
+  ELSE source_ref
+END
+WHERE event_type = 'region_event'
+  AND (
+    source_ref LIKE 'space-peak:%'
+    OR source_ref LIKE 'fusion-canyon:%'
+    OR source_ref LIKE 'genome-basin:%'
+    OR source_ref LIKE 'aero-plateau:%'
+    OR source_ref LIKE 'therma-caldera:%'
+    OR source_ref LIKE 'helios-mesa:%'
+  );
+
 UPDATE adventures
 SET hall_slug = CASE hall_slug
   WHEN 'space-peak' THEN 'fluxon-ridge'

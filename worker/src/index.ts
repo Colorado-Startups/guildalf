@@ -6,9 +6,11 @@ import {
   CANONICAL_TIERS,
   CO_BRAND_LINE,
   KARMA_WEIGHTS,
+  LEGACY_REGION_ALIASES,
   REGION_SPECS,
   SERVICE_VERSION,
   clampInt,
+  normalizeRegionId,
   readBoundedText,
   verifyHmacSha256Hex,
 } from './domain.ts';
@@ -347,7 +349,8 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
       : typeof payload.handle === 'string'
         ? payload.handle.trim()
         : '';
-  const regionId = typeof payload.region_id === 'string' ? payload.region_id.trim() : '';
+  const rawRegionId = typeof payload.region_id === 'string' ? payload.region_id.trim() : '';
+  const regionId = normalizeRegionId(rawRegionId);
   const eventId = typeof payload.event_id === 'string' ? payload.event_id.trim() : '';
 
   if (!checkedIn) return jsonResponse({ status: 'skipped', reason: 'not_checked_in' }, 202);
@@ -552,7 +555,8 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
 
     if (url.pathname === '/api/topics') {
       if (isRead) {
-        const hallSlug = url.searchParams.get('hall') || undefined;
+        const rawHallSlug = url.searchParams.get('hall') || '';
+        const hallSlug = rawHallSlug ? normalizeRegionId(rawHallSlug) : undefined;
         return jsonResponse({ topics: await listTopics(env, { hallSlug }) });
       }
       if (request.method === 'POST') {
@@ -1208,6 +1212,15 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (url.pathname.startsWith('/halls/')) {
         const ctx = await loadViewerContext(request, env, url);
         const slug = url.pathname.slice('/halls/'.length).replace(/\/+$/, '');
+        if (Object.hasOwn(LEGACY_REGION_ALIASES, slug)) {
+          return new Response(null, {
+            status: 301,
+            headers: {
+              location: `/halls/${LEGACY_REGION_ALIASES[slug]}${url.search}`,
+              'cache-control': 'public, max-age=3600',
+            },
+          });
+        }
         const hall = await getHallBySlug(env, slug);
         if (!hall) {
           return htmlResponse(

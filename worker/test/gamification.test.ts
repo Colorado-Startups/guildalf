@@ -16,6 +16,7 @@ import {
   evaluateMemberTrophies,
   handleRequest,
   listSegmentedLeaderboard,
+  parseLeaderboardSegment,
   signHmacSha256Hex,
   syncMemberStreak,
   toIsoWeek,
@@ -1266,6 +1267,12 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
     assert.ok(older7d);
     assert.equal(older7d.sparks30d, 0);
     assert.equal(older7d.sparks90d, 25);
+
+    assert.deepEqual(parseLeaderboardSegment('region:fusion-canyon'), {
+      ok: true,
+      segment: 'region:plasma-prairie',
+      regionId: 'plasma-prairie',
+    });
   } finally {
     sqlite.close();
   }
