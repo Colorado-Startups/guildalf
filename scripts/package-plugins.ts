@@ -1151,7 +1151,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
                 description: 'List regional and founder tier community halls',
                 prompt: 'List Guildalf regional halls and summarize active Colorado founder hubs.',
                 tools_triggered: 'list_halls',
-                expected_behavior: 'Returns L0-L5 tier halls, 6 Colorado regions, and general guild halls without mutating state.',
+                expected_behavior: 'Returns L0-L5 tier halls, 7 Colorado regions, and general guild halls without mutating state.',
               },
               {
                 description: 'Read recent founder topics in a hall',

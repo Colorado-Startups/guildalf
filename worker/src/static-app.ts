@@ -58,12 +58,12 @@ export const APP_JS = `'use strict';
   function formatRegionLabel(regionId) {
     var names = {
       'photon-mountain': 'Photon Mountain',
-      'space-peak': 'Space Peak',
-      'fusion-canyon': 'Fusion Canyon',
-      'genome-basin': 'Genome Basin',
-      'aero-plateau': 'Aero Plateau',
-      'therma-caldera': 'Therma Caldera',
-      'helios-mesa': 'Helios Mesa'
+      'fluxon-ridge': 'Fluxon Ridge',
+      'plasma-prairie': 'Plasma Prairie',
+      'neuron-basin': 'Neuron Basin',
+      'graviton-upland': 'Graviton Upland',
+      'therma-mesa': 'Therma Mesa',
+      'zeolite-plateau': 'Zeolite Plateau'
     };
     return names[regionId] || regionId;
   }

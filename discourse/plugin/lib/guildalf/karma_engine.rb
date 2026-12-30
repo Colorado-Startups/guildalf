@@ -68,16 +68,21 @@ module Guildalf
 
     REGIONS = %w[
       photon-mountain
-      space-peak
-      fusion-canyon
-      genome-basin
-      aero-plateau
-      therma-caldera
-      helios-mesa
+      fluxon-ridge
+      plasma-prairie
+      neuron-basin
+      graviton-upland
+      therma-mesa
+      zeolite-plateau
     ].freeze
 
     LEGACY_REGION_ALIASES = {
-      "therma-mesa" => "therma-caldera"
+      "space-peak" => "fluxon-ridge",
+      "fusion-canyon" => "plasma-prairie",
+      "genome-basin" => "neuron-basin",
+      "aero-plateau" => "graviton-upland",
+      "therma-caldera" => "therma-mesa",
+      "helios-mesa" => "zeolite-plateau"
     }.freeze
 
     def self.normalize_region(region_id)

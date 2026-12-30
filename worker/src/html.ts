@@ -550,7 +550,7 @@ export function renderHomePage(input: {
         <img class="hero__keeper" src="/assets/keeper.png" alt="Communitas Keeper" width="96" height="96" decoding="async" />
         <div class="hero__copy">
           <h1>Colorado Startups Guild Hall</h1>
-          <p>Connect with founders at your exact stage (L0 Trailhead to L5 14er) and across six Colorado regions. Financial dollar metrics stay private; only stage crests and opt-in 30-day Sparks appear publicly.</p>
+          <p>Connect with founders at your exact stage (L0 Trailhead to L5 14er) and across seven Colorado regions. Financial dollar metrics stay private; only stage crests and opt-in 30-day Sparks appear publicly.</p>
         </div>
       </div>
       <div class="kpis">
@@ -572,7 +572,7 @@ export function renderHomePage(input: {
     <div class="tabs" role="navigation" aria-label="Filter halls" data-js-hall-tabs="true">
       <a class="tab" href="/?tab=all" data-hall-tab="all" aria-current="${activeTab === 'all'}">All Halls (${input.halls.length})</a>
       <a class="tab" href="/?tab=level" data-hall-tab="level" aria-current="${activeTab === 'level'}">L0-L5 Level Rooms</a>
-      <a class="tab" href="/?tab=region" data-hall-tab="region" aria-current="${activeTab === 'region'}">6 Colorado Regions</a>
+      <a class="tab" href="/?tab=region" data-hall-tab="region" aria-current="${activeTab === 'region'}">7 Colorado Regions</a>
       <a class="tab" href="/?tab=guild" data-hall-tab="guild" aria-current="${activeTab === 'guild'}">Tavern and Quest Board</a>
     </div>
 
@@ -590,7 +590,7 @@ export function renderHomePage(input: {
   return renderLayout({
     title: 'Guild Halls',
     description:
-      'Join Colorado founders across L0-L5 stages and six Colorado regions with private financial metrics, 30-day Sparks Karma, and Streamable HTTP MCP.',
+      'Join Colorado founders across L0-L5 stages and seven Colorado regions with private financial metrics, 30-day Sparks Karma, and Streamable HTTP MCP.',
     activeNav: 'home',
     pathWithQuery: input.pathWithQuery || (activeTab === 'all' ? '/' : `/?tab=${encodeURIComponent(activeTab)}`),
     hudHidden: input.hudHidden,
@@ -608,7 +608,7 @@ export function renderHallsIndexPage(input: {
 }): string {
   const groups: Array<{ category: HallSummary['category']; heading: string }> = [
     { category: 'level', heading: 'L0 to L5 Stage Rooms' },
-    { category: 'region', heading: '6 Colorado Regional Hubs' },
+    { category: 'region', heading: '7 Colorado Regional Hubs' },
     { category: 'guild', heading: 'Tavern and Quest Board' },
   ];
 
@@ -631,14 +631,14 @@ export function renderHallsIndexPage(input: {
   const body = `
     <section class="hero">
       <h1>All Guild Halls</h1>
-      <p>Browse founder peer rooms by stage (L0 Trailhead to L5 14er), six Colorado regional hubs, and open quest channels.</p>
+      <p>Browse founder peer rooms by stage (L0 Trailhead to L5 14er), seven Colorado regional hubs, and open quest channels.</p>
     </section>
     ${sections}
   `;
 
   return renderLayout({
     title: 'All Guild Halls',
-    description: 'Browse all Guildalf L0-L5 stage rooms, six Colorado regional hubs, Tavern, and Quest Board.',
+    description: 'Browse all Guildalf L0-L5 stage rooms, seven Colorado regional hubs, Tavern, and Quest Board.',
     activeNav: 'home',
     pathWithQuery: '/halls',
     hudHidden: input.hudHidden,
@@ -1064,7 +1064,7 @@ export function renderLeaderboardPage(input: {
   return renderLayout({
     title: 'Sparks Leaderboard',
     description:
-      'View segmented 30-day and 90-day Sparks Karma standings across newcomers, mentors, OSS builders, and six Colorado regions.',
+      'View segmented 30-day and 90-day Sparks Karma standings across newcomers, mentors, OSS builders, and seven Colorado regions.',
     activeNav: 'leaderboard',
     pathWithQuery: input.pathWithQuery || `/leaderboard?segment=${encodeURIComponent(segment)}&window=${windowDays}`,
     hudHidden: input.hudHidden,

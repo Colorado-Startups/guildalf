@@ -118,44 +118,60 @@ export const REGION_SPECS: readonly RegionSpec[] = [
     summary: 'Quantum, photonics, and software hubs across Boulder, Golden, Arvada, and Denver.',
   },
   {
-    id: 'space-peak',
-    name: 'Space Peak',
+    id: 'fluxon-ridge',
+    name: 'Fluxon Ridge',
     cities: ['Colorado Springs', 'Fountain'],
     summary: 'Aerospace, defense, and orbital systems across Colorado Springs and Fountain.',
   },
   {
-    id: 'fusion-canyon',
-    name: 'Fusion Canyon',
+    id: 'plasma-prairie',
+    name: 'Plasma Prairie',
     cities: ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
     summary: 'Clean-energy, hardware, and deep-tech hubs across Northern Colorado.',
   },
   {
-    id: 'genome-basin',
-    name: 'Genome Basin',
+    id: 'neuron-basin',
+    name: 'Neuron Basin',
     cities: ['Aurora', 'Glendale', 'Cherry Hills Village'],
     summary: 'Biotech, health, and life sciences corridors anchored in Aurora and Glendale.',
   },
   {
-    id: 'aero-plateau',
-    name: 'Aero Plateau',
+    id: 'graviton-upland',
+    name: 'Graviton Upland',
     cities: ['Centennial', 'Lone Tree', 'Greenwood Village'],
     summary: 'Aviation, autonomous flight, and South Metro enterprise corridor.',
   },
   {
-    id: 'therma-caldera',
-    name: 'Therma Caldera',
+    id: 'therma-mesa',
+    name: 'Therma Mesa',
     cities: ['Durango', 'Bayfield', 'Ignacio'],
     summary: 'Geothermal, clean tech, and Southwest Colorado founders.',
   },
   {
-    id: 'helios-mesa',
-    name: 'Helios Mesa',
+    id: 'zeolite-plateau',
+    name: 'Zeolite Plateau',
     cities: ['Grand Junction', 'Fruita', 'Palisade'],
     summary: 'Grand Valley and Western Slope founders and builders.',
   },
 ] as const;
 
 export const CANONICAL_REGIONS = REGION_SPECS.map((r) => r.id);
+
+export const LEGACY_REGION_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  'space-peak': 'fluxon-ridge',
+  'fusion-canyon': 'plasma-prairie',
+  'genome-basin': 'neuron-basin',
+  'aero-plateau': 'graviton-upland',
+  'therma-caldera': 'therma-mesa',
+  'helios-mesa': 'zeolite-plateau',
+});
+
+export function normalizeRegionId(regionId: string): string {
+  const normalized = regionId.trim().toLowerCase();
+  return Object.hasOwn(LEGACY_REGION_ALIASES, normalized)
+    ? LEGACY_REGION_ALIASES[normalized]
+    : normalized;
+}
 
 export const CO_BRAND_LINE = 'Built jointly by Colorado Startups and Colorado Compute.';
 

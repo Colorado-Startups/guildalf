@@ -45,7 +45,9 @@ function createTestD1Env(): { sqlite: DatabaseSync; env: DiscourseBridgeEnv & { 
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0002_seed_colorado.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(REPO_ROOT, 'worker/migrations/0007_decision_152_regions.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -466,13 +468,53 @@ test('worker/src/discourse-bridge.ts exports version and pure parser helpers', (
   );
 
   assert.equal(
+    extractDiscourseRegionId({ topic: { category_slug: 'plasma-prairie' } }),
+    'plasma-prairie'
+  );
+  assert.equal(
+    extractDiscourseRegionId({ post: { tags: ['guildalf', 'fluxon-ridge'] } }),
+    'fluxon-ridge'
+  );
+  assert.equal(
     extractDiscourseRegionId({ topic: { category_slug: 'fusion-canyon' } }),
-    'fusion-canyon'
+    'plasma-prairie'
   );
   assert.equal(
     extractDiscourseRegionId({ post: { tags: ['guildalf', 'space-peak'] } }),
-    'space-peak'
+    'fluxon-ridge'
   );
+  assert.equal(mapBadgeToKarmaEventType('helios-mesa'), 'region_event');
+  assert.equal(mapBadgeToKarmaEventType('therma-caldera'), 'region_event');
+
+  const nameOnlyBadge = parseDiscourseWebhookPayload({
+    eventName: 'user_badge_granted',
+    payload: {
+      user_badge: {
+        id: 88,
+        badge: { name: 'Helios Mesa' },
+        user: { username: 'west-founder' },
+      },
+    },
+  });
+  assert.equal(nameOnlyBadge.ok, true);
+  if (nameOnlyBadge.ok && nameOnlyBadge.action === 'award') {
+    assert.equal(nameOnlyBadge.event.eventType, 'region_event');
+    assert.equal(nameOnlyBadge.event.regionId, 'zeolite-plateau');
+  }
+
+  const standaloneBadgeSlug = parseDiscourseWebhookPayload({
+    eventName: 'user_badge_granted',
+    payload: {
+      id: 89,
+      badge_slug: 'space-peak',
+      username: 'cos-founder',
+    },
+  });
+  assert.equal(standaloneBadgeSlug.ok, true);
+  if (standaloneBadgeSlug.ok && standaloneBadgeSlug.action === 'award') {
+    assert.equal(standaloneBadgeSlug.event.eventType, 'region_event');
+    assert.equal(standaloneBadgeSlug.event.regionId, 'fluxon-ridge');
+  }
 
   assert.equal(mapBadgeToKarmaEventType('Great Answer'), 'accepted_solution');
   assert.equal(mapBadgeToKarmaEventType('Newcomer Welcome'), 'welcome_newcomer');
@@ -767,7 +809,7 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks, enforces D1 de
         user: { username: 'helper-co' },
         granted_by: { username: 'solver-co' },
       },
-      region_id: 'space-peak',
+      region_id: 'fluxon-ridge',
     };
     const badgeRes = await handleDiscourseWebhook(
       await signedDiscourseRequest('user_badge_granted', badgePayload),
@@ -785,7 +827,7 @@ test('handleDiscourseWebhook verifies HMAC-SHA256, awards Sparks, enforces D1 de
     assert.equal(badgeBody.event_type, 'peer_kudos');
     assert.equal(badgeBody.points, 10);
     assert.equal(badgeBody.source_ref, 'discourse:user_badge_granted:77');
-    assert.equal(badgeBody.region_id, 'space-peak');
+    assert.equal(badgeBody.region_id, 'fluxon-ridge');
 
     // Replay of the exact same kudos badge returns duplicate (0 points), not a cap error.
     const badgeReplay = await handleDiscourseWebhook(

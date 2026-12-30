@@ -7,6 +7,7 @@ import {
   CANONICAL_REGIONS,
   KARMA_WEIGHTS,
   evaluatePeerKudosAward,
+  normalizeRegionId,
   readBoundedText,
   scoreWelcomeNewcomer,
   verifyHmacSha256Hex,
@@ -169,12 +170,31 @@ export function parseDiscourseEventName(
   return raw;
 }
 
+function slugifyBadgeIdentifier(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function extractBadgeIdentifiers(payload: Record<string, unknown>): string[] {
+  const userBadge = asRecord(payload.user_badge) || payload;
+  const badge = asRecord(userBadge.badge) || asRecord(payload.badge);
+  return [
+    firstString(badge?.slug),
+    firstString(userBadge.badge_slug),
+    firstString(badge?.name),
+    firstString(userBadge.badge_name),
+    firstString(payload.badge_slug),
+    firstString(payload.badge_name),
+  ].filter(Boolean);
+}
+
 /** Extracts a canonical Colorado region slug from Discourse category, topic, tags, or payload fields. */
 export function extractDiscourseRegionId(payload: Record<string, unknown>): string | null {
   const topic = asRecord(payload.topic);
   const post = asRecord(payload.post);
-  const userBadge = asRecord(payload.user_badge);
-  const badge = asRecord(userBadge?.badge) || asRecord(payload.badge);
 
   const candidates = [
     firstString(payload.region_id),
@@ -183,11 +203,10 @@ export function extractDiscourseRegionId(payload: Record<string, unknown>): stri
     firstString(topic?.category_slug),
     firstString(post?.category_slug),
     firstString(payload.category_slug),
-    firstString(badge?.slug),
   ];
 
   for (const candidate of candidates) {
-    const normalized = candidate.toLowerCase();
+    const normalized = normalizeRegionId(candidate);
     if (CANONICAL_REGIONS.includes(normalized)) {
       return normalized;
     }
@@ -196,10 +215,17 @@ export function extractDiscourseRegionId(payload: Record<string, unknown>): stri
   for (const tagList of [topic?.tags, post?.tags, payload.tags]) {
     if (!Array.isArray(tagList)) continue;
     for (const tag of tagList) {
-      const normalized = typeof tag === 'string' ? tag.trim().toLowerCase() : '';
+      const normalized = typeof tag === 'string' ? normalizeRegionId(tag) : '';
       if (CANONICAL_REGIONS.includes(normalized)) {
         return normalized;
       }
+    }
+  }
+
+  for (const badgeId of extractBadgeIdentifiers(payload)) {
+    const normalized = normalizeRegionId(slugifyBadgeIdentifier(badgeId));
+    if (CANONICAL_REGIONS.includes(normalized)) {
+      return normalized;
     }
   }
 
@@ -214,11 +240,7 @@ export function mapBadgeToKarmaEventType(
   if (explicitEventType && VALID_KARMA_EVENT_TYPES.has(explicitEventType)) {
     return explicitEventType as KarmaEventType;
   }
-  const normalized = badgeSlugOrName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  const normalized = normalizeRegionId(slugifyBadgeIdentifier(badgeSlugOrName));
 
   if (!normalized) return null;
   if (CANONICAL_REGIONS.includes(normalized)) {

@@ -7,6 +7,7 @@ import {
   CANONICAL_REGIONS,
   clampInt,
   getTierByCode,
+  normalizeRegionId,
   toPublicMember,
   type PublicMemberProfile,
   type TierCode,
@@ -249,7 +250,7 @@ const FALLBACK_ADVENTURES: readonly AdventureSummary[] = [
     slug: 'monthly-summit-raid',
     title: 'Monthly Summit Raid',
     kind: 'raid',
-    summary: 'Coordinated community goal across all six regions to ship open-source PRs and accepted solutions.',
+    summary: 'Coordinated community goal across all seven regions to ship open-source PRs and accepted solutions.',
     targetValue: 25,
     currentValue: 0,
     progressPct: 0,
@@ -1439,7 +1440,7 @@ export function parseLeaderboardSegment(
     return { ok: true, segment: trimmed };
   }
   if (trimmed.startsWith('region:')) {
-    const regionId = trimmed.slice('region:'.length);
+    const regionId = normalizeRegionId(trimmed.slice('region:'.length));
     if (CANONICAL_REGIONS.includes(regionId)) {
       return { ok: true, segment: `region:${regionId}`, regionId };
     }

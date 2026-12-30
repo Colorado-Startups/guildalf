@@ -36,7 +36,9 @@ function createFullD1Harness(overrides: Partial<WorkerEnv> = {}): {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -317,7 +319,7 @@ test('Authenticated SSR HUD, Trophies, Quests, Search, MCP setup, no-JS form fal
     const cookie = await seedMemberSession(sqlite, 'alice-ui', xssDisplay, {
       tier: 'L3',
       track: 'capital_led',
-      region: 'space-peak',
+      region: 'fluxon-ridge',
       privateUsd: 4_750_000,
     });
 
@@ -333,7 +335,7 @@ test('Authenticated SSR HUD, Trophies, Quests, Search, MCP setup, no-JS form fal
     const authHomeHtml = await authHome.text();
     assert.match(authHomeHtml, /L3 Timberline/);
     assert.match(authHomeHtml, /Capital-Led Track/);
-    assert.match(authHomeHtml, /Space Peak/);
+    assert.match(authHomeHtml, /Fluxon Ridge/);
     assert.match(authHomeHtml, /Renown: 0/);
     assert.match(authHomeHtml, /Streak: 0w/);
     assert.match(authHomeHtml, /Grace Shield: Ready/);
@@ -504,7 +506,7 @@ test('Review fixes: POST /tiers/profile security, step=any, HUD tier preview, gu
         },
         body: new URLSearchParams({
           display_name: 'Mentor Builder Updated',
-          home_region: 'space-peak',
+          home_region: 'fluxon-ridge',
           annual_revenue_usd: '10500',
           total_capital_usd: '0',
         }).toString(),
@@ -519,14 +521,14 @@ test('Review fixes: POST /tiers/profile security, step=any, HUD tier preview, gu
     assert.equal(row.tier_code, 'L1');
     assert.equal(row.track, 'revenue_led');
     assert.equal(row.private_metric_usd, 10_500);
-    assert.equal(row.home_region, 'space-peak');
+    assert.equal(row.home_region, 'fluxon-ridge');
 
     // 4. Mentors leaderboard displays segmentSparks alongside all-activity windowSparks.
     sqlite
       .prepare(
         `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref)
-         VALUES (?, 'accepted_solution', 15, 'space-peak', 'topic:901'),
-                (?, 'merged_oss_pr', 25, 'space-peak', 'repo/pr#901')`
+         VALUES (?, 'accepted_solution', 15, 'fluxon-ridge', 'topic:901'),
+                (?, 'merged_oss_pr', 25, 'fluxon-ridge', 'repo/pr#901')`
       )
       .run('mentor-ui', 'mentor-ui');
 

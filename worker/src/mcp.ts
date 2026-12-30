@@ -57,7 +57,7 @@ function readOnlyAnnotations(title: string) {
 export const MCP_TOOLS = [
   {
     name: 'list_halls',
-    description: 'List Guildalf community halls across L0-L5 founder tiers, 6 Colorado regions, and general guild halls.',
+    description: 'List Guildalf community halls across L0-L5 founder tiers, 7 Colorado regions, and general guild halls.',
     inputSchema: {
       type: 'object',
       properties: {
