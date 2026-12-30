@@ -9,7 +9,7 @@ Open-source (`Apache-2.0`) AI-powered **Hero Agent** (gamified founder community
 ```mermaid
 flowchart LR
   OSS["Linux Desktop OSS (.AppImage / .deb)"] --> MCP["13-Surface + OpenAI ZIP Packager + server.json"]
-  GH["GitHub Webhooks (+25 Sparks)"] --> W["Cloudflare Worker (Node 24 TypeScript)"]
+  GH["GitHub Webhooks (+25 Sparks)"] --> W["Cloudflare Worker (Node 26 TypeScript + webcrypto_modern_algorithms)"]
   W --> D1["Cloudflare D1 (Migrations + FTS5)"]
   W --> R2["Optional R2 Media (PNG/JPEG/WebP)"]
   EM["Subdomain Email Routing (postal-mime)"] --> W
@@ -46,7 +46,8 @@ flowchart LR
 | **Free Linux Desktop** | Historical [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) assets: `.AppImage`, `.deb`, `SHA256SUMS`; validate downloaded names/checksums before claiming a new release |
 | **Public Demo Sandbox** | [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev), configured for `DEMO_MODE=true`; historical Lighthouse results are not a current audit |
 | **Dogfood Guild Forum** | [`https://guild.coloradostartups.org`](https://guild.coloradostartups.org), legacy community.coloradostartups.org redirects there |
-| **Remote MCP** | `/mcp` has seven annotated read-only tools. PR #43 removed unsupported OAuth discovery metadata; no authorization server is claimed. |
+| **Remote MCP & OAuth 2.1** | `/mcp` has seven annotated read-only tools. D1-backed instances mount `@colorado-startups/post-quantum-encrypted-logins` OAuth 2.1 AI connector metadata at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`; DB-less read-only instances return `404` on protected-resource metadata. |
+| **Auth & PQ Security (`GL-1`)** | `@colorado-startups/post-quantum-encrypted-logins@^0.2.0` (`PR #94`, `a9c220f`, deployed live via `Guild` `PR #28`, `f2a0a49` on `2026-12-30`): standalone `/login` and `/security` with WebAuthn L3 Passkeys, `ML-KEM-768` encrypted TOTP, password auth, public `ML-DSA-65` JWKS (`/.well-known/jwks.json`), optional Webseidon PQ SSO (strict Guild/website auth isolation, host-only cookies, 403 RP/issuer guard), signed one-way PII-free Quest Badge Bridge, and D1 migration `0009_pq_auth_and_badge_bridge.sql`. |
 | **Project Board #30** | [Session-sized mini-plans](https://github.com/orgs/Colorado-Startups/projects/30) and [Agent Handoff](Agent-Handoff); defects remain [Issues](https://github.com/Colorado-Startups/guildalf/issues) |
 | **OAuth activation** | Issue #5 is closed with deployment and OAuth-start evidence. Do not repeat completed owner secret generation or infer a complete founder session from the start redirect. |
 | **Implementation evidence** | #12, #13-#16, #32 and #38 link earlier milestones; PR #46 aligned kit-backed clients; PR #47 unified dual-spec 2026-07-28, supportedVersions and legacy /mcp negotiation while ignoring Tauri build output; PR #48 shared ZIP/URL primitives. Residual defects remain independently trackable. |

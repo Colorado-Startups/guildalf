@@ -30,9 +30,9 @@ flowchart LR
 | Layer | Component | What It Ships | License |
 | --- | --- | --- | --- |
 | Declarative config | [`blueprints/guildalf.yaml`](blueprints/guildalf.yaml) and [`Colorado preset`](blueprints/presets/colorado.yaml) | Generic blueprint plus explicit Colorado Decision 131 tiers, regions, Sparks weights and caps; automatic feed synchronization remains roadmap work | Apache-2.0 |
-| Database schema & FTS5 | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables for halls, topics, replies, spark events, kudos logs, sessions, trophies, adventures, streak ledger, FTS5 search, and server-only `private_metric_usd` | Apache-2.0 |
+| Database schema & FTS5 | [`worker/migrations/`](worker/migrations/0001_init.sql) | D1 tables through migration `0009_pq_auth_and_badge_bridge.sql` for halls, topics, replies, spark events, kudos logs, sessions, trophies, adventures, streak ledger, FTS5 search, server-only `private_metric_usd`, PQ WebAuthn passkeys, `ML-KEM-768` encrypted TOTP factors, OAuth 2.1 AI connectors, password credentials, Webseidon SSO replay guards, and PII-free Quest Badge Bridge deliveries | Apache-2.0 |
 | Domain & Karma engine | [`worker/src/domain.ts`](worker/src/domain.ts) | Dual-track progression (`Revenue-Led` / `Capital-Led`), private-dollar redaction, anti-gaming kudos & welcome caps, HMAC verification | Apache-2.0 |
-| Auth & CRUD guardrails | [`worker/src/auth.ts`](worker/src/auth.ts) | GitHub OAuth, HMAC-SHA256 session cookies, explicit Demo Mode, and Origin/Referer CSRF verification | Apache-2.0 |
+| Auth & CRUD guardrails | [`worker/src/auth.ts`](worker/src/auth.ts), [`worker/src/pq-auth.ts`](worker/src/pq-auth.ts), [`worker/src/badge-bridge.ts`](worker/src/badge-bridge.ts) | `@colorado-startups/post-quantum-encrypted-logins` (`^0.2.0`) standalone logins (`/login`, `/security`, WebAuthn L3 Passkeys, `ML-KEM-768` TOTP, password auth, OAuth 2.1 AI connectors, public `ML-DSA-65` JWKS at `/.well-known/jwks.json`), optional Webseidon `ML-DSA-65` PQ SSO (strict Guild/website auth isolation, host-only cookies, 403 RP/issuer guard), signed one-way PII-free Quest Badge Bridge, GitHub OAuth, HMAC-SHA256 session cookies, explicit Demo Mode, and Origin/Referer CSRF verification | Apache-2.0 |
 | Trophies, Streaks & Raids | [`worker/src/gamification.ts`](worker/src/gamification.ts) | 8 canonical Trophies, permanent Renown, 1.5x Stage-Down Mentor boost, Streak Forger (1 Grace Shield / 30d), Summit Raids, Bounties, Segmented Leaderboards | Apache-2.0 |
 | Remote MCP server | [`worker/src/mcp.ts`](worker/src/mcp.ts) | Streamable HTTP `/mcp` discovery and 7 read-only JSON-RPC 2.0 tools | Apache-2.0 |
 | Brand Navy Web App UI | [`worker/src/html.ts`](worker/src/html.ts) | Interactive SSR views + external [`static-app.ts`](worker/src/static-app.ts) (`/app.js`), [`keeper-asset.ts`](worker/src/keeper-asset.ts) portrait & favicons, Character HUD, Trophies, Quests, FTS5 Search, and strict `script-src 'self'` CSP | Apache-2.0 |
@@ -66,7 +66,7 @@ Founders advance on `max(Annual Customer Revenue, Total Capital Raised)` across 
 
 ## Quickstart
 
-Requirements: Node.js 24 or later and Wrangler CLI.
+Requirements: Node.js 26 or later (with Cloudflare Workers `webcrypto_modern_algorithms` compatibility flag) and Wrangler CLI.
 
 ```bash
 # 1. Typecheck and run unit tests
