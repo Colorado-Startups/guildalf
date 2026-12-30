@@ -170,6 +170,9 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   if (kitClient.configFormat === 'yaml') {
     return ['config.yaml'];
   }
+  if (kitClient.configFormat === 'toml') {
+    return ['config.toml'];
+  }
   if (kitClient.remoteConfigKind === 'zedContextServers') {
     return ['extension.toml', 'settings.json'];
   }
@@ -870,7 +873,8 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       continue;
     }
 
-    queueFile(planned, `${surface}/mcp.json`, `${renderRemoteConfig()}\n`);
+    const outName = kitClient.configFormat === 'toml' ? 'config.toml' : 'mcp.json';
+    queueFile(planned, `${surface}/${outName}`, `${renderRemoteConfig()}\n`);
   }
 
   mkdirSync(outDir, { recursive: true });
