@@ -48,7 +48,9 @@ function createD1Harness(options: {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
 
   const runSyncMap = new WeakMap<D1PreparedLike, () => D1RunResultLike>();
   const enableBatch = options.enableBatch !== false;
@@ -540,7 +542,7 @@ test('POST /api/me recomputes tier and track, stores private_metric_usd server-o
         headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
         body: JSON.stringify({
           display_name: 'Rocky Mountain Builder',
-          home_region: 'space-peak',
+          home_region: 'fluxon-ridge',
           annual_revenue_usd: 150_000,
           total_capital_usd: 2_450_000,
           hud_hidden: true,
@@ -557,7 +559,7 @@ test('POST /api/me recomputes tier and track, stores private_metric_usd server-o
 
     const body = JSON.parse(rawText) as { member: AuthenticatedMember };
     assert.equal(body.member.displayName, 'Rocky Mountain Builder');
-    assert.equal(body.member.homeRegion, 'space-peak');
+    assert.equal(body.member.homeRegion, 'fluxon-ridge');
     assert.equal(body.member.tierCode, 'L3');
     assert.equal(body.member.tierName, 'Timberline');
     assert.equal(body.member.track, 'capital_led');
@@ -621,7 +623,7 @@ test('partial financial patches are rejected without mutating capital-led tier o
         headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
         body: JSON.stringify({
           display_name: 'Rocky Mountain Builder',
-          home_region: 'space-peak',
+          home_region: 'fluxon-ridge',
           annual_revenue_usd: 150_000,
           total_capital_usd: 2_450_000,
         }),
@@ -638,7 +640,7 @@ test('partial financial patches are rejected without mutating capital-led tier o
     assert.equal(seedBody.member.track, 'capital_led');
     assert.deepEqual(getRow(), {
       display_name: 'Rocky Mountain Builder',
-      home_region: 'space-peak',
+      home_region: 'fluxon-ridge',
       hud_hidden: 0,
       private_metric_usd: 2_450_000,
       tier_code: 'L3',
@@ -662,7 +664,7 @@ test('partial financial patches are rejected without mutating capital-led tier o
     assert.equal((JSON.parse(revOnlyRaw) as { error: string }).error, 'incomplete_stage_calibration');
     assert.deepEqual(getRow(), {
       display_name: 'Rocky Mountain Builder',
-      home_region: 'space-peak',
+      home_region: 'fluxon-ridge',
       hud_hidden: 0,
       private_metric_usd: 2_450_000,
       tier_code: 'L3',
@@ -685,7 +687,7 @@ test('partial financial patches are rejected without mutating capital-led tier o
     assert.equal((await readJson<{ error: string }>(mixedRes)).error, 'incomplete_stage_calibration');
     assert.deepEqual(getRow(), {
       display_name: 'Rocky Mountain Builder',
-      home_region: 'space-peak',
+      home_region: 'fluxon-ridge',
       hud_hidden: 0,
       private_metric_usd: 2_450_000,
       tier_code: 'L3',
@@ -705,7 +707,7 @@ test('partial financial patches are rejected without mutating capital-led tier o
     assert.equal((await readJson<{ error: string }>(capOnlyRes)).error, 'incomplete_stage_calibration');
     assert.deepEqual(getRow(), {
       display_name: 'Rocky Mountain Builder',
-      home_region: 'space-peak',
+      home_region: 'fluxon-ridge',
       hud_hidden: 0,
       private_metric_usd: 2_450_000,
       tier_code: 'L3',
@@ -723,7 +725,7 @@ test('partial financial patches are rejected without mutating capital-led tier o
     );
     assert.deepEqual(getRow(), {
       display_name: 'Rocky Mountain Builder',
-      home_region: 'space-peak',
+      home_region: 'fluxon-ridge',
       hud_hidden: 0,
       private_metric_usd: 2_450_000,
       tier_code: 'L3',
@@ -1493,7 +1495,7 @@ test('Fresh 0001_init.sql boot supports auth sessions and moderation_flags witho
   }
 });
 
-test('Ordered migration chain (0001..0006) boots cleanly and 0003 remains upgrade-safe for legacy DBs', () => {
+test('Ordered migration chain (0001..0007) boots cleanly and 0003 remains upgrade-safe for legacy DBs', () => {
   const __dirname = dirname(fileURLToPath(import.meta.url));
   const migrationsDir = resolve(__dirname, '../migrations');
   const files = readdirSync(migrationsDir)
@@ -1501,7 +1503,7 @@ test('Ordered migration chain (0001..0006) boots cleanly and 0003 remains upgrad
     .sort();
 
   assert.equal(files[0], '0001_init.sql');
-  for (const prefix of ['0001_', '0002_', '0003_', '0004_', '0005_', '0006_']) {
+  for (const prefix of ['0001_', '0002_', '0003_', '0004_', '0005_', '0006_', '0007_']) {
     assert.ok(
       files.some((name) => name.startsWith(prefix)),
       `Expected migration file starting with ${prefix}`
@@ -1517,6 +1519,30 @@ test('Ordered migration chain (0001..0006) boots cleanly and 0003 remains upgrad
 
     const fkErrors = fresh.prepare('PRAGMA foreign_key_check;').all();
     assert.deepEqual(fkErrors, []);
+
+    const regionSlugs = fresh
+      .prepare("SELECT slug FROM halls WHERE category = 'region' ORDER BY sort_order ASC")
+      .all()
+      .map((r) => String(r.slug));
+    assert.deepEqual(regionSlugs, [
+      'photon-mountain',
+      'fluxon-ridge',
+      'plasma-prairie',
+      'neuron-basin',
+      'graviton-upland',
+      'therma-mesa',
+      'zeolite-plateau',
+    ]);
+    for (const legacySlug of [
+      'space-peak',
+      'fusion-canyon',
+      'genome-basin',
+      'aero-plateau',
+      'therma-caldera',
+      'helios-mesa',
+    ]) {
+      assert.equal(regionSlugs.includes(legacySlug), false, `Legacy slug leaked: ${legacySlug}`);
+    }
 
     const tables = fresh
       .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name")

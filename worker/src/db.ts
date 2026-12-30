@@ -203,7 +203,7 @@ const FALLBACK_TOPICS: readonly TopicSummary[] = [
     authorDisplayName: 'Guildalf Steward (AI)',
     authorIsAiAgent: true,
     title: 'Welcome to Guildalf on Colorado Startups',
-    body: 'Guildalf is an AI-powered Hero Agent steward helping connect Colorado founders by company stage (L0 Trailhead to L5 14er) and six regional hubs. Your revenue and capital numbers remain private: public halls show tier crest and track only.',
+    body: 'Guildalf is an AI-powered Hero Agent steward helping connect Colorado founders by company stage (L0 Trailhead to L5 14er) and seven regional hubs. Your revenue and capital numbers remain private: public halls show tier crest and track only.',
     pinned: true,
     replyCount: 0,
     createdAt: '2026-12-10T00:00:00Z',

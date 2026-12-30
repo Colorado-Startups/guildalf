@@ -249,7 +249,7 @@ const FALLBACK_ADVENTURES: readonly AdventureSummary[] = [
     slug: 'monthly-summit-raid',
     title: 'Monthly Summit Raid',
     kind: 'raid',
-    summary: 'Coordinated community goal across all six regions to ship open-source PRs and accepted solutions.',
+    summary: 'Coordinated community goal across all seven regions to ship open-source PRs and accepted solutions.',
     targetValue: 25,
     currentValue: 0,
     progressPct: 0,

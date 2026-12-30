@@ -1,4 +1,4 @@
-# Declarative preset blueprint for Colorado-Startups/guildalf (Decision 131 + 6 Colorado Regions)
+# Declarative preset blueprint for Colorado-Startups/guildalf (Decision 131 + 7 Colorado Regions, Decision 152)
 # License: Apache-2.0
 # Strict 3-ecosystem stack: GitHub + Cloudflare (Workers, D1, R2, Email, Workers AI) + AI Desktop MCP
 # Never place literal secrets or tokens in this file.
@@ -63,23 +63,23 @@ regions:
     - id: photon-mountain
       name: Photon Mountain
       cities: [Boulder, Golden, Arvada, Denver]
-    - id: space-peak
-      name: Space Peak
+    - id: fluxon-ridge
+      name: Fluxon Ridge
       cities: [Colorado Springs, Fountain]
-    - id: fusion-canyon
-      name: Fusion Canyon
+    - id: plasma-prairie
+      name: Plasma Prairie
       cities: [Fort Collins, Loveland, Windsor, Greeley]
-    - id: genome-basin
-      name: Genome Basin
+    - id: neuron-basin
+      name: Neuron Basin
       cities: [Aurora, Glendale, Cherry Hills Village]
-    - id: aero-plateau
-      name: Aero Plateau
+    - id: graviton-upland
+      name: Graviton Upland
       cities: [Centennial, Lone Tree, Greenwood Village]
-    - id: therma-caldera
-      name: Therma Caldera
+    - id: therma-mesa
+      name: Therma Mesa
       cities: [Durango, Bayfield, Ignacio]
-    - id: helios-mesa
-      name: Helios Mesa
+    - id: zeolite-plateau
+      name: Zeolite Plateau
       cities: [Grand Junction, Fruita, Palisade]
 
 karma:

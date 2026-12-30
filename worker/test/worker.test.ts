@@ -316,8 +316,11 @@ function createTestD1Env(): { sqlite: DatabaseSync; env: TestEnv & { DB: D1Datab
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -471,7 +474,7 @@ test('D1-backed APIs, SSR views, private_metric_usd stripping, MCP edge cases, a
 test('POST /webhooks/events validates region and awards +20 Sparks on check-in', async () => {
   const rawBody = JSON.stringify({
     event_id: 'evt-2026-12',
-    region_id: 'space-peak',
+    region_id: 'fluxon-ridge',
     member_handle: 'cos-founder',
     checked_in: true,
   });
@@ -493,7 +496,7 @@ test('POST /webhooks/events validates region and awards +20 Sparks on check-in',
   assert.equal(body.status, 'memory_only');
   assert.equal(body.storage, 'memory');
   assert.equal(body.points, 20);
-  assert.equal(body.region_id, 'space-peak');
+  assert.equal(body.region_id, 'fluxon-ridge');
 });
 
 test('HEAD requests return 200 with headers and an empty body on read routes', async () => {
@@ -571,63 +574,134 @@ test('worker/wrangler.demo.jsonc configures public Demo Mode sandbox with zero s
   assert.match(demoHtml, /Demo Sign-In/);
 });
 
-test('0004_update_region_summaries updates pre-seeded halls and matches preset YAML cities', async () => {
+test('0004_update_region_summaries and 0005 migrate legacy therma-mesa cleanly before 0007', () => {
   const __dirname = dirname(fileURLToPath(import.meta.url));
-  const { sqlite, env } = createTestD1Env();
-  sqlite
-    .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
-    .run('Fort Collins, Loveland, and Windsor clean-energy, hardware, and deep-tech builders.', 'fusion-canyon');
-  sqlite
-    .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
-    .run('Centennial, Lone Tree, Greenwood Village, and Watkins aviation and autonomous systems hub.', 'aero-plateau');
-  sqlite
-    .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
-    .run('Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 'therma-mesa');
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
+    sqlite
+      .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
+      .run('Fort Collins, Loveland, and Windsor clean-energy, hardware, and deep-tech builders.', 'fusion-canyon');
+    sqlite
+      .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
+      .run('Centennial, Lone Tree, Greenwood Village, and Watkins aviation and autonomous systems hub.', 'aero-plateau');
+    sqlite
+      .prepare('UPDATE halls SET summary = ? WHERE slug = ?')
+      .run('Durango and Pagosa Springs geothermal, rural tech, and Southern Colorado builders.', 'therma-mesa');
 
-  sqlite.exec('PRAGMA foreign_keys = ON;');
-  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
-  sqlite
-    .prepare("INSERT INTO members (handle, display_name, tier_code, track, home_region) VALUES ('tm-founder', 'TM Founder', 'L1', 'revenue_led', 'therma-mesa')")
-    .run();
-  sqlite
-    .prepare("INSERT INTO topics (hall_slug, author_handle, title, body) VALUES ('therma-mesa', 'tm-founder', 'Legacy topic', 'Posted before rename.')")
-    .run();
-  sqlite
-    .prepare("INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES ('tm-founder', 'region_event', 20, 'therma-mesa', 'legacy:1')")
-    .run();
-  sqlite
-    .prepare("INSERT INTO adventures (slug, title, kind, summary, hall_slug) VALUES ('tm-rally', 'TM Rally', 'rally', 'Legacy rally.', 'therma-mesa')")
-    .run();
-  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
-  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
-  assert.equal((sqlite.prepare("SELECT hall_slug FROM topics WHERE title = 'Legacy topic'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
-  assert.equal((sqlite.prepare("SELECT home_region FROM members WHERE handle = 'tm-founder'").get() as { home_region: string }).home_region, 'therma-caldera');
-  assert.equal((sqlite.prepare("SELECT region_id FROM spark_events WHERE source_ref = 'legacy:1'").get() as { region_id: string }).region_id, 'therma-caldera');
-  assert.equal((sqlite.prepare("SELECT hall_slug FROM adventures WHERE slug = 'tm-rally'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
-  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM halls WHERE slug = 'therma-mesa'").get() as { n: number }).n, 0);
+    sqlite
+      .prepare("INSERT INTO members (handle, display_name, tier_code, track, home_region) VALUES ('tm-founder', 'TM Founder', 'L1', 'revenue_led', 'therma-mesa')")
+      .run();
+    sqlite
+      .prepare("INSERT INTO topics (hall_slug, author_handle, title, body) VALUES ('therma-mesa', 'tm-founder', 'Legacy topic', 'Posted before rename.')")
+      .run();
+    sqlite
+      .prepare("INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES ('tm-founder', 'region_event', 20, 'therma-mesa', 'legacy:1')")
+      .run();
+    sqlite
+      .prepare("INSERT INTO adventures (slug, title, kind, summary, hall_slug) VALUES ('tm-rally', 'TM Rally', 'rally', 'Legacy rally.', 'therma-mesa')")
+      .run();
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
+    assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check;').all(), []);
+    assert.equal((sqlite.prepare("SELECT hall_slug FROM topics WHERE title = 'Legacy topic'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
+    assert.equal((sqlite.prepare("SELECT home_region FROM members WHERE handle = 'tm-founder'").get() as { home_region: string }).home_region, 'therma-caldera');
+    assert.equal((sqlite.prepare("SELECT region_id FROM spark_events WHERE source_ref = 'legacy:1'").get() as { region_id: string }).region_id, 'therma-caldera');
+    assert.equal((sqlite.prepare("SELECT hall_slug FROM adventures WHERE slug = 'tm-rally'").get() as { hall_slug: string }).hall_slug, 'therma-caldera');
+    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM halls WHERE slug = 'therma-mesa'").get() as { n: number }).n, 0);
+  } finally {
+    sqlite.close();
+  }
+});
 
+test('0007_decision_152_regions migrates all 6 legacy slugs FK-safely and matches preset YAML', async () => {
+  const __dirname = dirname(fileURLToPath(import.meta.url));
+  const sqlite = new DatabaseSync(':memory:');
+  try {
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0001_init.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
+
+    const legacyPairs: Array<[string, string]> = [
+      ['space-peak', 'fluxon-ridge'],
+      ['fusion-canyon', 'plasma-prairie'],
+      ['genome-basin', 'neuron-basin'],
+      ['aero-plateau', 'graviton-upland'],
+      ['therma-caldera', 'therma-mesa'],
+      ['helios-mesa', 'zeolite-plateau'],
+    ];
+
+    for (const [oldSlug] of legacyPairs) {
+      const handle = `founder-${oldSlug}`;
+      sqlite
+        .prepare('INSERT INTO members (handle, display_name, tier_code, track, home_region) VALUES (?, ?, ?, ?, ?)')
+        .run(handle, handle, 'L1', 'revenue_led', oldSlug);
+      sqlite
+        .prepare('INSERT INTO topics (hall_slug, author_handle, title, body) VALUES (?, ?, ?, ?)')
+        .run(oldSlug, handle, `Topic in ${oldSlug}`, `Body for ${oldSlug}`);
+      sqlite
+        .prepare('INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref) VALUES (?, ?, ?, ?, ?)')
+        .run(handle, 'region_event', 20, oldSlug, `d152:${oldSlug}`);
+      sqlite
+        .prepare('INSERT INTO adventures (slug, title, kind, summary, hall_slug) VALUES (?, ?, ?, ?, ?)')
+        .run(`adv-${oldSlug}`, `Adv ${oldSlug}`, 'rally', 'Legacy adventure.', oldSlug);
+    }
+
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
+    assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check;').all(), []);
+
+    for (const [oldSlug, newSlug] of legacyPairs) {
+      const handle = `founder-${oldSlug}`;
+      assert.equal((sqlite.prepare('SELECT home_region FROM members WHERE handle = ?').get(handle) as { home_region: string }).home_region, newSlug);
+      assert.equal((sqlite.prepare('SELECT hall_slug FROM topics WHERE title = ?').get(`Topic in ${oldSlug}`) as { hall_slug: string }).hall_slug, newSlug);
+      assert.equal((sqlite.prepare('SELECT region_id FROM spark_events WHERE source_ref = ?').get(`d152:${oldSlug}`) as { region_id: string }).region_id, newSlug);
+      assert.equal((sqlite.prepare('SELECT hall_slug FROM adventures WHERE slug = ?').get(`adv-${oldSlug}`) as { hall_slug: string }).hall_slug, newSlug);
+      assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM halls WHERE slug = ?').get(oldSlug) as { n: number }).n, 0);
+    }
+
+    const topic1 = sqlite.prepare('SELECT body FROM topics WHERE id = 1').get() as { body: string };
+    assert.match(topic1.body, /seven regional hubs/);
+    assert.doesNotMatch(topic1.body, /six regional hubs/);
+
+    const summitRaid = sqlite.prepare("SELECT summary FROM adventures WHERE slug = 'monthly-summit-raid'").get() as { summary: string };
+    assert.match(summitRaid.summary, /all seven regions/);
+    assert.doesNotMatch(summitRaid.summary, /all six regions/);
+  } finally {
+    sqlite.close();
+  }
+
+  const { env } = createTestD1Env();
   const res = await handleRequest(new Request('https://community.coloradostartups.org/api/halls?category=region'), env);
   assert.equal(res.status, 200);
   const body = await readJson<{ halls: Array<{ slug: string; summary: string }> }>(res);
   const bySlug = new Map(body.halls.map((h) => [h.slug, h.summary]));
-  assert.match(bySlug.get('fusion-canyon') ?? '', /Greeley/);
-  assert.doesNotMatch(bySlug.get('aero-plateau') ?? '', /Watkins/);
-  assert.match(bySlug.get('therma-caldera') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
-  assert.doesNotMatch(bySlug.get('therma-caldera') ?? '', /Pagosa Springs/);
-  assert.match(bySlug.get('helios-mesa') ?? '', /Grand Junction, Fruita, and Palisade/);
+  assert.equal(body.halls.length, 7);
+  assert.match(bySlug.get('plasma-prairie') ?? '', /Greeley/);
+  assert.doesNotMatch(bySlug.get('graviton-upland') ?? '', /Watkins/);
+  assert.match(bySlug.get('therma-mesa') ?? '', /Bayfield, and Ignacio.*Southwest Colorado/);
+  assert.doesNotMatch(bySlug.get('therma-mesa') ?? '', /Pagosa Springs/);
+  assert.match(bySlug.get('zeolite-plateau') ?? '', /Grand Junction, Fruita, and Palisade/);
 
   const presetText = readFileSync(resolve(__dirname, '../../blueprints/presets/colorado.yaml'), 'utf8');
   const expectedCities: Record<string, string[]> = {
     'photon-mountain': ['Boulder', 'Golden', 'Arvada', 'Denver'],
-    'space-peak': ['Colorado Springs', 'Fountain'],
-    'fusion-canyon': ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
-    'genome-basin': ['Aurora', 'Glendale', 'Cherry Hills Village'],
-    'aero-plateau': ['Centennial', 'Lone Tree', 'Greenwood Village'],
-    'therma-caldera': ['Durango', 'Bayfield', 'Ignacio'],
-    'helios-mesa': ['Grand Junction', 'Fruita', 'Palisade'],
+    'fluxon-ridge': ['Colorado Springs', 'Fountain'],
+    'plasma-prairie': ['Fort Collins', 'Loveland', 'Windsor', 'Greeley'],
+    'neuron-basin': ['Aurora', 'Glendale', 'Cherry Hills Village'],
+    'graviton-upland': ['Centennial', 'Lone Tree', 'Greenwood Village'],
+    'therma-mesa': ['Durango', 'Bayfield', 'Ignacio'],
+    'zeolite-plateau': ['Grand Junction', 'Fruita', 'Palisade'],
   };
   for (const spec of REGION_SPECS) {
     assert.deepEqual(spec.cities, expectedCities[spec.id]);
-    assert.equal(presetText.includes(`cities: [${spec.cities.join(', ')}]`), true, `preset missing ${spec.id}`);
+    assert.equal(presetText.includes(`id: ${spec.id}`), true, `preset missing id ${spec.id}`);
+    assert.equal(presetText.includes(`cities: [${spec.cities.join(', ')}]`), true, `preset missing cities for ${spec.id}`);
   }
 });

@@ -44,7 +44,9 @@ function createD1Harness(): { sqlite: DatabaseSync; env: GamificationTestEnv } {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0002_seed_colorado.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0003_trophies_adventures.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0004_update_region_summaries.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -172,12 +174,12 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
     const bobCookie = await seedMember(sqlite, env, {
       handle: 'bob-space',
       displayName: 'Bob Space',
-      homeRegion: 'space-peak',
+      homeRegion: 'fluxon-ridge',
     });
     const carolCookie = await seedMember(sqlite, env, {
       handle: 'carol-fusion',
       displayName: 'Carol Fusion',
-      homeRegion: 'fusion-canyon',
+      homeRegion: 'plasma-prairie',
     });
 
     // Fresh unconfigured member starts with 0 badges and 0 Renown.
@@ -325,7 +327,7 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
       new Request(`${ORIGIN}/api/topics/${archTopicId}/replies`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: bobCookie },
-        body: JSON.stringify({ body: 'Helpful pattern for Space Peak.' }),
+        body: JSON.stringify({ body: 'Helpful pattern for Fluxon Ridge.' }),
       }),
       env
     );
@@ -333,7 +335,7 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
       new Request(`${ORIGIN}/api/topics/${archTopicId}/replies`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: carolCookie },
-        body: JSON.stringify({ body: 'Adopted in Fusion Canyon too.' }),
+        body: JSON.stringify({ body: 'Adopted in Plasma Prairie too.' }),
       }),
       env
     );
@@ -353,7 +355,7 @@ test('All 8 canonical trophies evaluate idempotently and accumulate Renown accur
     sqlite
       .prepare(
         `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref)
-         VALUES ('bob-space', 'merged_oss_pr', 25, 'space-peak', 'Colorado-Startups/guildalf#90')`
+         VALUES ('bob-space', 'merged_oss_pr', 25, 'fluxon-ridge', 'Colorado-Startups/guildalf#90')`
       )
       .run();
     const concurrentEvals = await Promise.all(
@@ -820,12 +822,12 @@ test('Summit Raid and Weekly Bounties enforce atomic single-winner completion un
     const onboardCookieA = await seedMember(sqlite, env, {
       handle: 'onboard-a',
       displayName: 'Onboard A',
-      homeRegion: 'fusion-canyon',
+      homeRegion: 'plasma-prairie',
     });
     const onboardCookieB = await seedMember(sqlite, env, {
       handle: 'onboard-b',
       displayName: 'Onboard B',
-      homeRegion: 'space-peak',
+      homeRegion: 'fluxon-ridge',
     });
 
     const onboardA = await handleRequest(
@@ -1048,7 +1050,7 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
       displayName: 'L2 Space Builder',
       tierCode: 'L2',
       track: 'capital_led',
-      homeRegion: 'space-peak',
+      homeRegion: 'fluxon-ridge',
       privateMetricUsd: 750_000,
     });
     await seedMember(sqlite, env, {
@@ -1078,8 +1080,8 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
            ('l0-newcomer', 'region_event', 20, 'photon-mountain', 'evt:1'),
            ('l4-photon-mentor', 'accepted_solution', 15, 'photon-mountain', 'topic:100'),
            ('l4-photon-mentor', 'accepted_solution', 8, 'photon-mountain', 'mentor-boost:topic:100'),
-           ('l2-space-builder', 'merged_oss_pr', 25, 'space-peak', 'repo#10'),
-           ('l2-space-builder', 'merged_oss_pr', 25, 'space-peak', 'repo#11'),
+           ('l2-space-builder', 'merged_oss_pr', 25, 'fluxon-ridge', 'repo#10'),
+           ('l2-space-builder', 'merged_oss_pr', 25, 'fluxon-ridge', 'repo#11'),
            ('bot-builder', 'merged_oss_pr', 25, 'photon-mountain', 'repo#12')`
       )
       .run();
@@ -1245,12 +1247,12 @@ test('Segmented leaderboards, opt-out exclusion, AI disclosure, zero private_met
       displayName: 'Older Builder',
       tierCode: 'L1',
       track: 'revenue_led',
-      homeRegion: 'space-peak',
+      homeRegion: 'fluxon-ridge',
     });
     sqlite
       .prepare(
         `INSERT INTO spark_events (member_handle, event_type, points, region_id, source_ref, created_at)
-         VALUES ('older-builder', 'merged_oss_pr', 25, 'space-peak', 'repo#older', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-12 days'))`
+         VALUES ('older-builder', 'merged_oss_pr', 25, 'fluxon-ridge', 'repo#older', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-12 days'))`
       )
       .run();
     const legacy7dRes = await handleRequest(new Request(`${ORIGIN}/api/leaderboard?days=7`), env);
