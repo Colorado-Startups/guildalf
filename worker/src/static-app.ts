@@ -997,6 +997,203 @@ export const APP_JS = `'use strict';
     }
   }
 
+  function b64urlToBuf(input) {
+    var pad = input.replace(/-/g, '+').replace(/_/g, '/');
+    while (pad.length % 4) pad += '=';
+    var bin = window.atob(pad);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+
+  function bufToB64url(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = '';
+    for (var i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+    return window.btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  }
+
+  function bindPqAuthAndBridge() {
+    var loginForm = document.querySelector('form[data-js-form="pq-login"]');
+    if (loginForm) {
+      loginForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var statusEl = loginForm.querySelector('.form-status');
+        var emailEl = loginForm.querySelector('input[name="email"]');
+        var passEl = loginForm.querySelector('input[name="password"]');
+        var email = emailEl ? emailEl.value.trim() : '';
+        var password = passEl ? passEl.value : '';
+        setStatus(statusEl, 'Submitting sign-in request...', false);
+        try {
+          var body = password ? { email: email, password: password } : { email: email };
+          await apiRequest('/api/auth/login', 'POST', body);
+          if (password) {
+            setStatus(statusEl, 'Signed in. Redirecting...', false);
+            window.location.href = '/';
+          } else {
+            setStatus(statusEl, 'If that email has an account, a sign-in link has been sent.', false);
+          }
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var joinForm = document.querySelector('form[data-js-form="pq-join"]');
+    if (joinForm) {
+      joinForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var statusEl = joinForm.querySelector('.form-status');
+        var emailEl = joinForm.querySelector('input[name="email"]');
+        var nameEl = joinForm.querySelector('input[name="display_name"]');
+        var passEl = joinForm.querySelector('input[name="password"]');
+        var payload = {
+          email: emailEl ? emailEl.value.trim() : '',
+          display_name: nameEl ? nameEl.value.trim() : ''
+        };
+        if (passEl && passEl.value) payload.password = passEl.value;
+        setStatus(statusEl, 'Creating standalone Guild account...', false);
+        try {
+          await apiRequest('/api/auth/join', 'POST', payload);
+          setStatus(statusEl, 'Check your email to verify your new standalone Guild account.', false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var pkLoginBtn = document.querySelector('button[data-js-action="pq-passkey-login"]');
+    if (pkLoginBtn) {
+      pkLoginBtn.addEventListener('click', async function () {
+        var statusEl = document.getElementById('pq-passkey-status');
+        if (!window.PublicKeyCredential || !navigator.credentials) {
+          setStatus(statusEl, 'Passkeys are not supported in this browser.', true);
+          return;
+        }
+        setStatus(statusEl, 'Requesting passkey challenge...', false);
+        try {
+          var opts = await apiRequest('/api/auth/passkey/authenticate/options', 'POST', {});
+          var reqOpts = opts.options || opts;
+          reqOpts.challenge = b64urlToBuf(reqOpts.challenge);
+          if (Array.isArray(reqOpts.allowCredentials)) {
+            reqOpts.allowCredentials = reqOpts.allowCredentials.map(function (c) {
+              return { type: c.type, id: b64urlToBuf(c.id), transports: c.transports };
+            });
+          }
+          var cred = await navigator.credentials.get({ publicKey: reqOpts });
+          if (!cred) {
+            setStatus(statusEl, 'Passkey sign-in cancelled.', true);
+            return;
+          }
+          var assertion = {
+            id: cred.id,
+            rawId: bufToB64url(cred.rawId),
+            type: cred.type,
+            response: {
+              authenticatorData: bufToB64url(cred.response.authenticatorData),
+              clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+              signature: bufToB64url(cred.response.signature),
+              userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null
+            }
+          };
+          await apiRequest('/api/auth/passkey/authenticate/verify', 'POST', { response: assertion });
+          setStatus(statusEl, 'Passkey verified. Redirecting...', false);
+          window.location.href = '/';
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var pkRegBtn = document.querySelector('button[data-js-action="pq-passkey-register"]');
+    if (pkRegBtn) {
+      pkRegBtn.addEventListener('click', async function () {
+        var statusEl = document.getElementById('sec-passkey-status');
+        if (!window.PublicKeyCredential || !navigator.credentials) {
+          setStatus(statusEl, 'Passkeys are not supported in this browser.', true);
+          return;
+        }
+        setStatus(statusEl, 'Starting passkey registration...', false);
+        try {
+          var opts = await apiRequest('/api/auth/passkey/register/options', 'POST', {});
+          var createOpts = opts.options || opts;
+          createOpts.challenge = b64urlToBuf(createOpts.challenge);
+          if (createOpts.user && createOpts.user.id) {
+            createOpts.user.id = b64urlToBuf(createOpts.user.id);
+          }
+          if (Array.isArray(createOpts.excludeCredentials)) {
+            createOpts.excludeCredentials = createOpts.excludeCredentials.map(function (c) {
+              return { type: c.type, id: b64urlToBuf(c.id), transports: c.transports };
+            });
+          }
+          var cred = await navigator.credentials.create({ publicKey: createOpts });
+          if (!cred) {
+            setStatus(statusEl, 'Passkey registration cancelled.', true);
+            return;
+          }
+          var attestation = {
+            id: cred.id,
+            rawId: bufToB64url(cred.rawId),
+            type: cred.type,
+            response: {
+              attestationObject: bufToB64url(cred.response.attestationObject),
+              clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+              transports: cred.response.getTransports ? cred.response.getTransports() : []
+            }
+          };
+          await apiRequest('/api/auth/passkey/register/verify', 'POST', { response: attestation });
+          setStatus(statusEl, 'Passkey registered for this Guild host.', false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var pkListBtn = document.querySelector('button[data-js-action="pq-passkey-list"]');
+    if (pkListBtn) {
+      pkListBtn.addEventListener('click', async function () {
+        var statusEl = document.getElementById('sec-passkey-status');
+        try {
+          var data = await apiRequest('/api/auth/passkey/list', 'GET');
+          var count = data && Array.isArray(data.passkeys) ? data.passkeys.length : 0;
+          setStatus(statusEl, 'Registered passkeys: ' + count + '.', false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var totpBtn = document.querySelector('button[data-js-action="pq-totp-enroll"]');
+    if (totpBtn) {
+      totpBtn.addEventListener('click', async function () {
+        var statusEl = document.getElementById('sec-totp-status');
+        try {
+          await apiRequest('/api/auth/totp/enroll', 'POST', {});
+          setStatus(statusEl, 'TOTP enrollment initialized using ML-KEM-768 encryption.', false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var bridgeBtn = document.querySelector('button[data-js-action="bridge-badges-sync"]');
+    if (bridgeBtn) {
+      bridgeBtn.addEventListener('click', async function () {
+        var statusEl = document.getElementById('sec-bridge-status');
+        bridgeBtn.disabled = true;
+        setStatus(statusEl, 'Syncing PII-free tier crest and badges...', false);
+        try {
+          var res = await apiRequest('/api/bridge/badges/sync', 'POST', {});
+          setStatus(statusEl, 'Bridge sync status: ' + (res && res.status ? res.status : 'ok') + '.', false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        } finally {
+          bridgeBtn.disabled = false;
+        }
+      });
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     bindAuthActions();
     bindHallTabs();
@@ -1008,6 +1205,7 @@ export const APP_JS = `'use strict';
     bindSearch();
     bindProfileForm();
     bindMcpHelper();
+    bindPqAuthAndBridge();
   });
 })();
 `;

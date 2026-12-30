@@ -48,15 +48,27 @@ import {
   renderHallsIndexPage,
   renderHomePage,
   renderLeaderboardPage,
+  renderLoginPage,
   renderMcpPage,
   renderNotFoundPage,
   renderQuestsPage,
   renderSearchPage,
+  renderSecurityPage,
   renderTiersPage,
   renderTopicPage,
   renderTrophiesPage,
   type ViewerContext,
 } from './html.ts';
+import {
+  handlePqAuthRequest,
+  inspectGuildPqTls,
+  isPqAuthRoute,
+  pruneGuildPqAuthRecords,
+} from './pq-auth.ts';
+import {
+  emitQuestBadgeBridgeEvent,
+  handleBadgeBridgeSync,
+} from './badge-bridge.ts';
 import { APP_JS } from './static-app.ts';
 import { FAVICON_SVG, getFaviconIcoBytes, getKeeperPngBytes } from './keeper-asset.ts';
 import { buildMcpCard, handleMcpPost } from './mcp.ts';
@@ -80,6 +92,8 @@ import { handleInboundEmail, type ForwardableEmailMessageLike } from './email.ts
 export * from './domain.ts';
 export * from './db.ts';
 export * from './auth.ts';
+export * from './pq-auth.ts';
+export * from './badge-bridge.ts';
 export * from './mcp.ts';
 export * from './gamification.ts';
 export * from './discourse-bridge.ts';
@@ -254,6 +268,13 @@ async function loadViewerContext(
       demoModeEnabled: env.DEMO_MODE === 'true' && !env.GITHUB_CLIENT_ID,
       siteUrl,
       communityName,
+      pqAuthEnabled: true,
+      webseidonSsoEnabled: Boolean(env.WEBSEIDON_SSO_ISSUER?.trim()),
+      webseidonIssuer: env.WEBSEIDON_SSO_ISSUER?.trim() || null,
+      totpConfigured: Boolean(env.PQ_KEM_PRIVATE_SEED_V1?.trim()),
+      passwordAuthEnabled: Boolean(env.PASSWORD_PEPPER?.trim()),
+      badgeBridgeConfigured: Boolean(env.QUEST_BADGE_BRIDGE_WEBHOOK_URL?.trim()),
+      pqTlsStatus: inspectGuildPqTls(request, env).headerValue,
     },
     hudHidden,
     isPrivate: Boolean(member) || hasCookie,
@@ -380,10 +401,30 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
   });
 }
 
-export async function routeRequest(request: Request, env: WorkerEnv): Promise<Response> {
+export async function routeRequest(
+  request: Request,
+  env: WorkerEnv,
+  ctx?: { waitUntil(promise: Promise<unknown>): void }
+): Promise<Response> {
   const url = new URL(request.url);
   const mainSiteUrl = (env.MAIN_SITE_URL || 'https://coloradostartups.org').replace(/\/+$/, '');
   const isRead = request.method === 'GET' || request.method === 'HEAD';
+
+  const emitBridgeBestEffort = (
+    payload: Parameters<typeof emitQuestBadgeBridgeEvent>[1]
+  ) => {
+    const promise = emitQuestBadgeBridgeEvent(env, payload).catch((err) => {
+      console.error(
+        JSON.stringify({
+          message: 'badge_bridge_emit_failed',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(promise);
+    }
+  };
 
   try {
     if (url.pathname === '/app.js') {
@@ -507,6 +548,15 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       );
     }
 
+    if (isPqAuthRoute(url.pathname)) {
+      return await handlePqAuthRequest(request, env, ctx);
+    }
+
+    if (url.pathname === '/api/bridge/badges/sync') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
+      return await handleBadgeBridgeSync(request, env);
+    }
+
     if (url.pathname === '/auth/github') {
       if (!isRead) return jsonResponse({ error: 'method_not_allowed' }, 405);
       return handleGitHubLoginStart(request, env);
@@ -542,6 +592,14 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         if (!validated.ok) return jsonResponse({ error: validated.error }, 400);
         const updated = await updateMemberProfile(env, auth.member.handle, validated.input);
         if (!updated) return jsonResponse({ error: 'member_not_found' }, 404);
+        if (validated.input.annualRevenueUsd !== undefined) {
+          emitBridgeBestEffort({
+            memberHandle: auth.member.handle,
+            event: 'tier_updated',
+            tierCode: updated.tierCode,
+            track: updated.track,
+          });
+        }
         return jsonResponse({ member: updated, privacy: { public_financial_figures: false } });
       }
       return jsonResponse({ error: 'method_not_allowed' }, 405);
@@ -615,6 +673,15 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (!replyId) return jsonResponse({ error: 'invalid_reply_id' }, 400);
       const accepted = await acceptReply(env, { replyId, actorHandle: auth.member.handle });
       if (!accepted.ok) return jsonResponse({ error: accepted.error }, accepted.status);
+      if (accepted.unlockedBadges.length > 0) {
+        const badgeSlug = accepted.unlockedBadges[0];
+        emitBridgeBestEffort({
+          memberHandle: accepted.replyAuthorHandle,
+          event: 'badge_unlocked',
+          badgeSlug,
+          badgeName: null,
+        });
+      }
       return jsonResponse({
         ok: true,
         topic_id: accepted.topicId,
@@ -802,6 +869,17 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (!auth.ok) return auth.response;
       const streak = await syncMemberStreak(env, auth.member.handle);
       const evaluated = await evaluateMemberTrophies(env, auth.member.handle);
+      if (evaluated.newlyUnlocked.length > 0) {
+        const badge = evaluated.newlyUnlocked[0];
+        emitBridgeBestEffort({
+          memberHandle: auth.member.handle,
+          event: 'badge_unlocked',
+          badgeSlug: badge.slug,
+          badgeName: badge.name,
+          tierCode: auth.member.tierCode,
+          track: auth.member.track,
+        });
+      }
       return jsonResponse({
         ok: true,
         handle: evaluated.handle,
@@ -825,6 +903,17 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (!auth.ok) return auth.response;
       const streak = await syncMemberStreak(env, auth.member.handle);
       const evaluated = await evaluateMemberTrophies(env, auth.member.handle);
+      if (evaluated.newlyUnlocked.length > 0) {
+        const badge = evaluated.newlyUnlocked[0];
+        emitBridgeBestEffort({
+          memberHandle: auth.member.handle,
+          event: 'badge_unlocked',
+          badgeSlug: badge.slug,
+          badgeName: badge.name,
+          tierCode: auth.member.tierCode,
+          track: auth.member.track,
+        });
+      }
       return jsonResponse({
         ok: true,
         handle: auth.member.handle,
@@ -903,6 +992,24 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
         note,
       });
       if (!result.ok) return jsonResponse({ error: result.error }, result.status);
+      if (result.unlockedBadges.length > 0) {
+        const badge = result.unlockedBadges[0];
+        emitBridgeBestEffort({
+          memberHandle: auth.member.handle,
+          event: 'badge_unlocked',
+          badgeSlug: badge.slug,
+          badgeName: badge.name,
+          tierCode: auth.member.tierCode,
+          track: auth.member.track,
+        });
+      } else if (result.completedNow) {
+        emitBridgeBestEffort({
+          memberHandle: auth.member.handle,
+          event: 'quest_completed',
+          tierCode: auth.member.tierCode,
+          track: auth.member.track,
+        });
+      }
       return jsonResponse({
         ok: true,
         adventure: result.adventure,
@@ -1062,6 +1169,14 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
       if (!validated.ok) return jsonResponse({ error: validated.error }, 400);
       const updated = await updateMemberProfile(env, auth.member.handle, validated.input);
       if (!updated) return jsonResponse({ error: 'member_not_found' }, 404);
+      if (validated.input.annualRevenueUsd !== undefined) {
+        emitBridgeBestEffort({
+          memberHandle: auth.member.handle,
+          event: 'tier_updated',
+          tierCode: updated.tierCode,
+          track: updated.track,
+        });
+      }
       return new Response(null, {
         status: 303,
         headers: {
@@ -1073,6 +1188,42 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
 
     if (isRead) {
       const pathWithQuery = `${url.pathname}${url.search}`;
+      if (url.pathname === '/login') {
+        const ctxView = await loadViewerContext(request, env, url);
+        const res = htmlResponse(
+          renderLoginPage({
+            hudHidden: ctxView.hudHidden,
+            mainSiteUrl,
+            viewer: ctxView.viewer,
+            pathWithQuery,
+          }),
+          200,
+          true
+        );
+        if (ctxView.viewer.pqTlsStatus) {
+          res.headers.set('X-PQ-TLS-Status', ctxView.viewer.pqTlsStatus);
+        }
+        return res;
+      }
+
+      if (url.pathname === '/security') {
+        const ctxView = await loadViewerContext(request, env, url);
+        const res = htmlResponse(
+          renderSecurityPage({
+            hudHidden: ctxView.hudHidden,
+            mainSiteUrl,
+            viewer: ctxView.viewer,
+            pathWithQuery,
+          }),
+          200,
+          true
+        );
+        if (ctxView.viewer.pqTlsStatus) {
+          res.headers.set('X-PQ-TLS-Status', ctxView.viewer.pqTlsStatus);
+        }
+        return res;
+      }
+
       if (url.pathname === '/' || url.pathname === '') {
         const [ctx, stats, halls, topics] = await Promise.all([
           loadViewerContext(request, env, url),
@@ -1282,8 +1433,12 @@ export async function routeRequest(request: Request, env: WorkerEnv): Promise<Re
   }
 }
 
-export async function handleRequest(request: Request, env: WorkerEnv): Promise<Response> {
-  const response = await routeRequest(request, env);
+export async function handleRequest(
+  request: Request,
+  env: WorkerEnv,
+  ctx?: { waitUntil(promise: Promise<unknown>): void }
+): Promise<Response> {
+  const response = await routeRequest(request, env, ctx);
   if (request.method === 'HEAD') {
     return new Response(null, {
       status: response.status,
@@ -1295,8 +1450,12 @@ export async function handleRequest(request: Request, env: WorkerEnv): Promise<R
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
-    return handleRequest(request, env);
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx?: { waitUntil(promise: Promise<unknown>): void }
+  ): Promise<Response> {
+    return handleRequest(request, env, ctx);
   },
   async email(
     message: ForwardableEmailMessageLike,
@@ -1304,5 +1463,17 @@ export default {
     _ctx?: unknown
   ): Promise<void> {
     await handleInboundEmail(message, env);
+  },
+  async scheduled(
+    _controller: unknown,
+    env: WorkerEnv,
+    ctx?: { waitUntil(promise: Promise<unknown>): void }
+  ): Promise<void> {
+    const task = pruneGuildPqAuthRecords(env);
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(task);
+    } else {
+      await task;
+    }
   },
 };

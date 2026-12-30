@@ -67,9 +67,14 @@ export interface R2BucketLike {
   get(key: string): Promise<R2ObjectLike | null>;
 }
 
+export interface RateLimitBindingLike {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface WorkerEnv {
   DB?: D1DatabaseLike;
   MEDIA?: R2BucketLike;
+  AUTH_RATE_LIMIT?: RateLimitBindingLike;
   COMMUNITY_NAME?: string;
   SITE_URL?: string;
   MAIN_SITE_URL?: string;
@@ -82,6 +87,53 @@ export interface WorkerEnv {
   GITHUB_CLIENT_SECRET?: string;
   SESSION_SECRET?: string;
   DEMO_MODE?: string;
+  PQ_SIGNING_SEED_V2?: string;
+  PQ_SIGNING_KID?: string;
+  PQ_KEM_PRIVATE_SEED_V1?: string;
+  PQ_KEM_KID?: string;
+  PASSWORD_PEPPER?: string;
+  PQ_TLS_MODE?: 'observe' | 'enforce';
+  RESEND_API_KEY?: string;
+  AUTH_EMAIL_FROM?: string;
+  OAUTH_STATE_SECRET?: string;
+  WEBSEIDON_SSO_ISSUER?: string;
+  WEBSEIDON_SSO_JWKS_URL?: string;
+  WEBSEIDON_SSO_PUBLIC_JWKS_JSON?: string;
+  WEBSEIDON_SSO_AUDIENCE?: string;
+  QUEST_BADGE_BRIDGE_WEBHOOK_URL?: string;
+  QUEST_BADGE_BRIDGE_SECRET?: string;
+  HUGGINGFACE_CLIENT_ID?: string;
+  HUGGINGFACE_CLIENT_SECRET?: string;
+  APPLE_CLIENT_ID?: string;
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_PRIVATE_KEY?: string;
+  GITHUB_OAUTH_CLIENT_ID?: string;
+  GITHUB_OAUTH_CLIENT_SECRET?: string;
+  CLAUDE_CLIENT_ID?: string;
+  CLAUDE_CLIENT_SECRET?: string;
+  OPENAI_CLIENT_ID?: string;
+  OPENAI_CLIENT_SECRET?: string;
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  MICROSOFT_OAUTH_CLIENT_ID?: string;
+  MICROSOFT_OAUTH_CLIENT_SECRET?: string;
+  X_OAUTH_CLIENT_ID?: string;
+  X_OAUTH_CLIENT_SECRET?: string;
+  CIVITAI_CLIENT_ID?: string;
+  CIVITAI_CLIENT_SECRET?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  GITLAB_CLIENT_ID?: string;
+  GITLAB_CLIENT_SECRET?: string;
+  KAGGLE_CLIENT_ID?: string;
+  KAGGLE_CLIENT_SECRET?: string;
+  LINKEDIN_OAUTH_CLIENT_ID?: string;
+  LINKEDIN_OAUTH_CLIENT_SECRET?: string;
+  SLACK_OAUTH_CLIENT_ID?: string;
+  SLACK_OAUTH_CLIENT_SECRET?: string;
+  ORCID_CLIENT_ID?: string;
+  ORCID_CLIENT_SECRET?: string;
 }
 
 export interface AuthenticatedMember extends PublicMemberProfile {
