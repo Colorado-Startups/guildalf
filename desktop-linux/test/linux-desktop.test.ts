@@ -171,6 +171,19 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
   assert.ok(boodleSetup.includes('https://community.coloradostartups.org/mcp'));
   assert.equal(boodleSetup.includes('MicrosoftTeams.schema.json'), false);
 
+  const escapedUrl = 'https://community.coloradostartups.org/mcp?tenant=ACME\\north';
+  const escapedZip = parseZipEntries(
+    buildMcpBundleZip({
+      communityName: 'Colorado Founders',
+      mcpUrl: escapedUrl,
+      forumMode: 'cloudflare',
+    })
+  );
+  const escapedKilo = JSON.parse(new TextDecoder().decode(escapedZip.get('kilo/kilo.json')!.data));
+  assert.equal(escapedKilo.mcp.guildalf.url, escapedUrl);
+  const escapedHermes = new TextDecoder().decode(escapedZip.get('hermes/config.yaml')!.data);
+  assert.ok(escapedHermes.includes(`url: ${JSON.stringify(escapedUrl)}`));
+
   const m365Manifest = JSON.parse(
     new TextDecoder().decode(parsed.get('m365-copilot/m365-copilot-manifest.json')!.data)
   );

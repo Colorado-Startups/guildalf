@@ -250,14 +250,18 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
 });
 
 test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings across all 13 surfaces', () => {
-  for (const testUrl of ['http://127.0.0.1:8787/mcp', 'https://guild.example.org/mcp?tenant=demo']) {
+  for (const testUrl of [
+    'http://127.0.0.1:8787/mcp',
+    'https://guild.example.org/mcp?tenant=demo',
+    'https://guild.example.org/mcp?tenant=ACME\\sales',
+  ]) {
     withTempDir((outDir) => {
       const result = packagePlugins({ outDir, mcpUrl: testUrl, repoRoot: REPO_ROOT });
       assert.equal(result.surfaces.length, 25);
       assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
 
       const codexToml = readFileSync(join(outDir, 'openai/.codex/config.toml'), 'utf8');
-      assert.ok(codexToml.includes(`url = "${testUrl}"`));
+      assert.ok(codexToml.includes(`url = ${JSON.stringify(testUrl)}`));
       const zedSettings = JSON.parse(readFileSync(join(outDir, 'zed/settings.json'), 'utf8')) as {
         context_servers: { guildalf: { url: string } };
       };
@@ -266,6 +270,13 @@ test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings ac
         mcpServers: { guildalf: { url: string } };
       };
       assert.equal(lmMcp.mcpServers.guildalf.url, testUrl);
+      const kiloCfg = JSON.parse(readFileSync(join(outDir, 'kilo/kilo.json'), 'utf8')) as {
+        mcp: { guildalf: { type: string; url: string } };
+      };
+      assert.equal(kiloCfg.mcp.guildalf.type, 'remote');
+      assert.equal(kiloCfg.mcp.guildalf.url, testUrl);
+      const hermesYaml = readFileSync(join(outDir, 'hermes/config.yaml'), 'utf8');
+      assert.ok(hermesYaml.includes(`url: ${JSON.stringify(testUrl)}`));
     });
   }
 });

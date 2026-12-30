@@ -144,6 +144,15 @@ function resolveKitClientForSurface(surfaceId: SurfaceId): AiClientEntry | null 
   return getClient(surfaceId);
 }
 
+function isMicrosoftDocHost(docUrl: string): boolean {
+  try {
+    const host = new URL(docUrl).hostname.toLowerCase();
+    return host === 'microsoft.com' || host.endsWith('.microsoft.com');
+  } catch {
+    return false;
+  }
+}
+
 function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   if (surfaceId === 'mcp-registry') {
     return ['server.json', 'OAUTH-SPEC.md'];
@@ -159,7 +168,7 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
     return ['.claude-plugin/plugin.json', '.mcp.json', 'skills/guildalf/SKILL.md'];
   }
   if (kitClient.configFormat === 'portal') {
-    if (kitClient.docUrl.includes('microsoft.com')) {
+    if (isMicrosoftDocHost(kitClient.docUrl)) {
       return [`${surfaceId}-manifest.json`, 'color.png', 'outline.png', 'OAUTH-PKCE.md'];
     }
     return ['SETUP.md'];
@@ -586,7 +595,8 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       name: 'Guildalf',
       mcpUrl: RECIPE_URL_PLACEHOLDER,
     });
-    const renderRemoteConfig = () => recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => mcpUrl);
+    const renderRemoteConfig = () =>
+      recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => JSON.stringify(mcpUrl).slice(1, -1));
 
     if (kitClient.id === OPENAI_CLIENT_ID) {
       queueFile(
@@ -703,7 +713,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     }
 
     if (kitClient.configFormat === 'portal') {
-      if (!kitClient.docUrl.includes('microsoft.com')) {
+      if (!isMicrosoftDocHost(kitClient.docUrl)) {
         queueFile(planned, `${surface}/SETUP.md`, buildPortalSetupMarkdown(kitClient, recipe.steps, mcpUrl));
         continue;
       }

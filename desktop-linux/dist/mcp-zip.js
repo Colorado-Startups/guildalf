@@ -30,11 +30,20 @@ function resolveKitClientForSurface(surfaceId           )                       
   return getClient(surfaceId);
 }
 
+function isMicrosoftDocHost(docUrl        )          {
+  try {
+    const host = new URL(docUrl).hostname.toLowerCase();
+    return host === 'microsoft.com' || host.endsWith('.microsoft.com');
+  } catch {
+    return false;
+  }
+}
+
 function defaultConfigFileForSurface(surfaceId           , kitClient                      )         {
   if (surfaceId === 'mcp-registry') return 'server.json';
   if (!kitClient) return 'mcp.json';
   if (kitClient.configFormat === 'portal') {
-    return kitClient.docUrl.includes('microsoft.com') ? `${surfaceId}-manifest.json` : 'SETUP.md';
+    return isMicrosoftDocHost(kitClient.docUrl) ? `${surfaceId}-manifest.json` : 'SETUP.md';
   }
   if (kitClient.remoteConfigKind === 'vscodeServers') return 'mcp-config.json';
   if (kitClient.id === OPENAI_CLIENT_ID) return 'mcp.json';
@@ -340,10 +349,11 @@ export function buildMcpBundleEntries(input                  )                  
       name: communityName,
       mcpUrl: RECIPE_URL_PLACEHOLDER,
     });
-    const renderRemoteConfig = () => recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => mcpUrl);
+    const renderRemoteConfig = () =>
+      recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => JSON.stringify(mcpUrl).slice(1, -1));
 
     if (kitClient.configFormat === 'portal') {
-      if (!kitClient.docUrl.includes('microsoft.com')) {
+      if (!isMicrosoftDocHost(kitClient.docUrl)) {
         entries[`${surfaceId}/SETUP.md`] = [
           `# ${communityName} ${kitClient.name} Setup`,
           '',
