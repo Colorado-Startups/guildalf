@@ -275,6 +275,24 @@ test('GET/HEAD/OPTIONS/POST/304 on /mcp/server-card and /mcp/guildalf/server-car
   assert.equal(localServerCard.remotes[0].url, 'https://guild.example.org/mcp');
 });
 
+test('GET /mcp aligns agent_card_url and server_card_url with HTTPS request origin when SITE_URL is unset', async () => {
+  const previewOrigin = 'https://guild-preview.example.org';
+  const mcpRes = await handleRequest(new Request(`${previewOrigin}/mcp`), {});
+  assert.equal(mcpRes.status, 200);
+  const mcpCard = (await mcpRes.json()) as {
+    agent_card_url: string;
+    server_card_url: string;
+  };
+  assert.equal(mcpCard.agent_card_url, `${previewOrigin}${AGENT_CARD_PATH}`);
+  assert.equal(mcpCard.server_card_url, `${previewOrigin}/mcp/server-card`);
+
+  const serverCardRes = await handleRequest(new Request(mcpCard.server_card_url), {});
+  assert.equal(serverCardRes.status, 200);
+  const serverCard = (await serverCardRes.json()) as { agentCardUrl: string; remotes: Array<{ url: string }> };
+  assert.equal(serverCard.agentCardUrl, mcpCard.agent_card_url);
+  assert.equal(serverCard.remotes[0].url, `${previewOrigin}/mcp`);
+});
+
 test('GET and HEAD on removed bare protected resource paths return 404', async () => {
   const env = {
     SITE_URL: 'https://guild.example.org',

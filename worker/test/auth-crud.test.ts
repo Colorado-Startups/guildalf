@@ -1788,6 +1788,62 @@ test('signHmacSha256Hex, normalized base64url session cookie signing, legacy hex
   } finally {
     sqlite.close();
   }
+
+  // 5. Short SESSION_SECRET (<16 chars) fails cleanly with 503 before creating any session row.
+  const shortSecretHarness = createD1Harness({ demoMode: 'true', sessionSecret: 'short-15-chars!' });
+  try {
+    const shortRes = await handleRequest(
+      new Request(`${ORIGIN}/auth/demo`, { method: 'POST', headers: { origin: ORIGIN } }),
+      shortSecretHarness.env
+    );
+    assert.equal(shortRes.status, 503);
+    const count = shortSecretHarness.sqlite.prepare('SELECT COUNT(*) AS c FROM sessions').get() as { c: number };
+    assert.equal(count.c, 0);
+  } finally {
+    shortSecretHarness.sqlite.close();
+  }
+
+  // 6. Optional cookie rotation failure (expiry lookup throws) must not mask a successful 201 write.
+  const flakyHarness = createD1Harness();
+  try {
+    const legacyCookie = await createMemberWithSession(flakyHarness.sqlite, flakyHarness.env, 'flaky-user', 'Flaky User');
+    const origPrepare = flakyHarness.env.DB.prepare.bind(flakyHarness.env.DB);
+    flakyHarness.env.DB.prepare = (query: string) => {
+      if (query.includes('SELECT expires_at') && query.includes('FROM sessions')) {
+        return {
+          bind() {
+            return this;
+          },
+          async all() {
+            throw new Error('simulated_expiry_lookup_failure');
+          },
+          async first() {
+            throw new Error('simulated_expiry_lookup_failure');
+          },
+          async run() {
+            throw new Error('simulated_expiry_lookup_failure');
+          },
+        };
+      }
+      return origPrepare(query);
+    };
+
+    const topicRes = await handleRequest(
+      new Request(`${ORIGIN}/api/topics`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: legacyCookie },
+        body: JSON.stringify({ hall_slug: 'tavern', title: 'Rotation Safety', body: 'Write survives flaky rotation.' }),
+      }),
+      flakyHarness.env
+    );
+    assert.equal(topicRes.status, 201);
+    const topicCount = flakyHarness.sqlite
+      .prepare('SELECT COUNT(*) AS c FROM topics WHERE title = ?')
+      .get('Rotation Safety') as { c: number };
+    assert.equal(topicCount.c, 1);
+  } finally {
+    flakyHarness.sqlite.close();
+  }
 });
 
 test('acceptReply transactional batch rolls back cleanly on base, mentor boost, and reply marker failures (#51)', async () => {

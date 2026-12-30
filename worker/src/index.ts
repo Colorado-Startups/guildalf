@@ -567,7 +567,7 @@ export async function routeRequest(
           res.headers.set('vary', 'Cookie, Accept');
           return res;
         }
-        const res = jsonResponse(buildMcpCard(env));
+        const res = jsonResponse(buildMcpCard(env, request.url));
         res.headers.set('vary', 'Accept');
         return res;
       }

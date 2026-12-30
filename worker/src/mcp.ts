@@ -341,8 +341,9 @@ export async function handleServerCardRequest(
   return await handler(request, {});
 }
 
-export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
+export function buildMcpCard(env: WorkerEnv, requestUrl?: string): Record<string, unknown> {
   const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
+  const cardOrigin = resolveCardSiteOrigin(env, requestUrl);
   return {
     service: 'guildalf',
     version: SERVICE_VERSION,
@@ -352,8 +353,8 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
       : LATEST_PROTOCOL_VERSION,
     supported_protocol_versions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
     mcp_endpoint: `${siteUrl}/mcp`,
-    agent_card_url: `${siteUrl}${AGENT_CARD_PATH}`,
-    server_card_url: `${siteUrl}/mcp/server-card`,
+    agent_card_url: `${cardOrigin}${AGENT_CARD_PATH}`,
+    server_card_url: `${cardOrigin}/mcp/server-card`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
       public_financial_figures: false,

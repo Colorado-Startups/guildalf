@@ -214,7 +214,7 @@ export async function maybeRotateLegacySessionCookie(
   env: WorkerEnv,
   response: Response
 ): Promise<Response> {
-  if (!env.DB || !env.SESSION_SECRET || env.SESSION_SECRET.length < 16) {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET)) {
     return response;
   }
   if (response.status < 200 || response.status >= 400) {
@@ -228,40 +228,54 @@ export async function maybeRotateLegacySessionCookie(
     return response;
   }
 
-  const rawCookie = parseCookies(request).get(SESSION_COOKIE_NAME);
-  if (!rawCookie) return response;
+  try {
+    const rawCookie = parseCookies(request).get(SESSION_COOKIE_NAME);
+    if (!rawCookie) return response;
 
-  const verified = await verifySignedSessionCookieWithFormat(env.SESSION_SECRET, rawCookie);
-  if (!verified || verified.format !== 'legacy_hex') {
+    const verified = await verifySignedSessionCookieWithFormat(env.SESSION_SECRET, rawCookie);
+    if (!verified || verified.format !== 'legacy_hex') {
+      return response;
+    }
+
+    const expiresAt = await readSessionExpiry(env, await sha256Hex(verified.rawToken));
+    if (!expiresAt) return response;
+
+    const parsedExpiryMs = Date.parse(expiresAt);
+    const remainingSeconds = Number.isNaN(parsedExpiryMs)
+      ? SESSION_TTL_SECONDS
+      : Math.max(1, Math.min(SESSION_TTL_SECONDS, Math.floor((parsedExpiryMs - Date.now()) / 1000)));
+
+    const upgradedValue = await signSessionToken(env.SESSION_SECRET, verified.rawToken);
+    const headers = new Headers(response.headers);
+    headers.append('set-cookie', formatSessionCookie(upgradedValue, remainingSeconds));
+    if (!cacheControl) {
+      headers.set('cache-control', 'private, no-store');
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        message: 'legacy_session_rotation_skipped',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
     return response;
   }
+}
 
-  const expiresAt = await readSessionExpiry(env, await sha256Hex(verified.rawToken));
-  if (!expiresAt) return response;
-
-  const parsedExpiryMs = Date.parse(expiresAt);
-  const remainingSeconds = Number.isNaN(parsedExpiryMs)
-    ? SESSION_TTL_SECONDS
-    : Math.max(1, Math.min(SESSION_TTL_SECONDS, Math.floor((parsedExpiryMs - Date.now()) / 1000)));
-
-  const upgradedValue = await signSessionToken(env.SESSION_SECRET, verified.rawToken);
-  const headers = new Headers(response.headers);
-  headers.append('set-cookie', formatSessionCookie(upgradedValue, remainingSeconds));
-  if (!cacheControl) {
-    headers.set('cache-control', 'private, no-store');
-  }
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
+export function isSessionSecretValid(secret: string | undefined): secret is string {
+  return typeof secret === 'string' && secret.length >= 16;
 }
 
 export async function issueMemberSessionCookie(
   env: WorkerEnv,
   memberHandle: string
 ): Promise<string> {
-  if (!env.SESSION_SECRET) {
+  if (!isSessionSecretValid(env.SESSION_SECRET)) {
     throw new Error('session_secret_unconfigured');
   }
   const rawToken = randomHexBytes(32);
@@ -314,7 +328,7 @@ export function handleGitHubLoginStart(request: Request, env: WorkerEnv): Respon
   if (!env.GITHUB_CLIENT_ID) {
     return jsonNoStore({ error: 'github_oauth_unconfigured' }, 503);
   }
-  if (!env.SESSION_SECRET) {
+  if (!isSessionSecretValid(env.SESSION_SECRET)) {
     return jsonNoStore({ error: 'session_secret_unconfigured' }, 503);
   }
 
@@ -340,7 +354,7 @@ export async function handleGitHubCallback(
   fetchFn: typeof fetch = fetch
 ): Promise<Response> {
   const clearStateCookie = formatOAuthStateCookie('', 0);
-  if (!env.DB || !env.SESSION_SECRET || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET) || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
     return jsonNoStore({ error: 'github_oauth_unconfigured' }, 503, [clearStateCookie]);
   }
 
@@ -477,7 +491,7 @@ export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise
   if (env.DEMO_MODE !== 'true' || Boolean(env.GITHUB_CLIENT_ID)) {
     return jsonNoStore({ error: 'demo_mode_disabled' }, 403);
   }
-  if (!env.DB || !env.SESSION_SECRET) {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET)) {
     return jsonNoStore({ error: 'auth_storage_unconfigured' }, 503);
   }
 
