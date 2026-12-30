@@ -1440,6 +1440,18 @@ export function renderLoginPage(input: {
       ${altButtons ? `<div class="btn-row">${altButtons}</div>` : ''}
     </section>
 
+    <section id="pq-token-panel" class="callout" hidden>
+      <h2>Complete Email Link Verification</h2>
+      <p id="pq-token-status" class="form-status" role="status" aria-live="polite"></p>
+      <form id="pq-reset-form" data-js-form="pq-reset-confirm" hidden>
+        <div class="field">
+          <label for="pq-reset-password">New Password (min 10 chars)</label>
+          <input id="pq-reset-password" name="new_password" type="password" autocomplete="new-password" minlength="10" required />
+        </div>
+        <button type="submit" class="btn">Update Password</button>
+      </form>
+    </section>
+
     <h2 class="section-head">Passkey and Email Sign-In</h2>
     <div class="grid">
       <article class="card">
@@ -1561,6 +1573,18 @@ export function renderSecurityPage(input: {
         <p>${esc(totpNote)}</p>
         <div class="btn-row">
           <button type="button" class="btn btn--sm" data-js-action="pq-totp-enroll"${viewer.totpConfigured ? '' : ' disabled'}>Enroll TOTP</button>
+        </div>
+        <div id="sec-totp-details" hidden>
+          <p class="card__meta">Secret: <code id="sec-totp-secret"></code></p>
+          <p class="card__meta">URI: <code id="sec-totp-uri"></code></p>
+          <form data-js-form="pq-totp-confirm">
+            <div class="field">
+              <label for="sec-totp-code">6-digit authenticator code</label>
+              <input id="sec-totp-code" name="code" type="text" inputmode="numeric" maxlength="8" required />
+            </div>
+            <button type="submit" class="btn btn--sm">Confirm TOTP</button>
+          </form>
+          <div id="sec-totp-recovery" hidden></div>
         </div>
         <p id="sec-totp-status" class="form-status" role="status" aria-live="polite"></p>
       </article>

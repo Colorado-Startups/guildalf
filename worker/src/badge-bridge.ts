@@ -242,8 +242,11 @@ export async function signQuestBadgeBridgePayload(
   const payloadSha256 = await sha256Hex(canonicalBody);
 
   let pqSignature: string | null = null;
-  const dsaEntry = await loadGuildMlDsaKeyEntry(env).catch(() => null);
-  if (dsaEntry) {
+  if (env.PQ_SIGNING_SEED_V2?.trim()) {
+    const dsaEntry = await loadGuildMlDsaKeyEntry(env);
+    if (!dsaEntry) {
+      throw new Error('pq_signing_key_unavailable');
+    }
     pqSignature = await signTokenV2(
       {
         iss: payload.guild_issuer,
@@ -288,7 +291,10 @@ export async function verifyQuestBadgeBridgeWebhook(input: {
   const verifiedWith: ('ml-dsa-65' | 'hmac-sha256')[] = [];
   const bodySha = await sha256Hex(input.rawBody);
 
-  if (input.pqSignature && input.mlDsa65Keys && input.mlDsa65Keys.length > 0) {
+  if (input.mlDsa65Keys && input.mlDsa65Keys.length > 0) {
+    if (!input.pqSignature) {
+      return { ok: false, error: 'pq_signature_required' };
+    }
     const pqRes = await verifyTokenDual<Record<string, unknown>>(
       input.pqSignature,
       { mlDsa65Keys: input.mlDsa65Keys },
@@ -360,12 +366,29 @@ export async function emitQuestBadgeBridgeEvent(
   }
 
   const canonicalBody = JSON.stringify(payload);
-  const signed = await signQuestBadgeBridgePayload(
-    env,
-    payload,
-    canonicalBody,
-    Math.floor(nowDate.getTime() / 1000)
-  );
+  let signed: Awaited<ReturnType<typeof signQuestBadgeBridgePayload>>;
+  try {
+    signed = await signQuestBadgeBridgePayload(
+      env,
+      payload,
+      canonicalBody,
+      Math.floor(nowDate.getTime() / 1000)
+    );
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'badge_bridge_signing_error',
+        delivery_id: payload.delivery_id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return {
+      ok: false,
+      status: 'unconfigured_signing_key',
+      delivery_id: payload.delivery_id,
+      payload,
+    };
+  }
   if (!signed.pqSignature && !signed.hmacSignature) {
     return {
       ok: false,

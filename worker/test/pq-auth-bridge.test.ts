@@ -767,6 +767,44 @@ test('Signed one-way Quest & Tier Badge Bridge emits verified ML-DSA-65 + HMAC p
     assert.equal(auditRow.http_status, 200);
     assert.equal(auditRow.tier_code, 'L3');
 
+    // Stripping PQ signature header when ML-DSA-65 verification keys are expected must fail closed.
+    const downgrade = await verifyQuestBadgeBridgeWebhook({
+      rawBody: call.body,
+      expectedIssuer: GUILD_ORIGIN,
+      pqSignature: null,
+      hmacSignature: call.headers.get(BADGE_BRIDGE_HMAC_HEADER),
+      mlDsa65Keys: [{ kid: 'guild-bridge-dsa-1', publicKey: guildSeeds.dsaPair.publicKey }],
+      hmacSecret: TEST_BRIDGE_SECRET,
+    });
+    assert.equal(downgrade.ok, false);
+    assert.equal(downgrade.error, 'pq_signature_required');
+
+    // Corrupt PQ_SIGNING_SEED_V2 must fail closed (503) instead of silently falling back to HMAC-only.
+    const corruptSeedRes = await handleBadgeBridgeSync(
+      new Request(`${GUILD_ORIGIN}/api/bridge/badges/sync`, {
+        method: 'POST',
+        headers: { origin: GUILD_ORIGIN, cookie },
+      }),
+      { ...env, PQ_SIGNING_SEED_V2: 'not-a-valid-seed' },
+      { fetchImpl: async () => { throw new Error('should_not_deliver_with_corrupt_pq_seed'); } }
+    );
+    assert.equal(corruptSeedRes.status, 503);
+    assert.equal(((await corruptSeedRes.json()) as { status: string }).status, 'unconfigured_signing_key');
+
+    // Rejected CSRF on /api/auth/logout must NOT clear legacy guildalf_session.
+    const badLogout = await handleRequest(
+      new Request(`${GUILD_ORIGIN}/api/auth/logout`, {
+        method: 'POST',
+        headers: { origin: 'https://evil.example.org', cookie },
+      }),
+      env
+    );
+    assert.equal(badLogout.status, 403);
+    assert.equal(
+      badLogout.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)),
+      false
+    );
+
     // Metadata/private IP webhook URLs must be rejected (SSRF protection).
     const ssrfRes = await handleBadgeBridgeSync(
       new Request(`${GUILD_ORIGIN}/api/bridge/badges/sync`, {

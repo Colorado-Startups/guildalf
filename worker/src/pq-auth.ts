@@ -486,7 +486,7 @@ function buildRouterEnv(env: WorkerEnv): PqAuthRouterEnv {
 function configuredOAuthProviders(env: WorkerEnv): string[] {
   const oauthEnv = {
     ...env,
-    OAUTH_STATE_SECRET: env.OAUTH_STATE_SECRET?.trim() || env.SESSION_SECRET?.trim() || env.PASSWORD_PEPPER?.trim(),
+    OAUTH_STATE_SECRET: env.OAUTH_STATE_SECRET?.trim() || env.SESSION_SECRET?.trim(),
   } as unknown as OAuthEnv;
   const map = listConfiguredProviders(oauthEnv);
   return Object.keys(map).filter((id) => map[id as keyof typeof map]);
@@ -522,6 +522,7 @@ async function verifyWebseidonAssertion(
   env: WorkerEnv,
   expectedIss: string,
   expectedAud: string,
+  rpIsHttps: boolean,
   options: PqAuthHandlerOptions
 ): Promise<VerifyAssertionResult> {
   const verifyOpts = {
@@ -554,7 +555,9 @@ async function verifyWebseidonAssertion(
   try {
     const parsedJwks = new URL(jwksUrl);
     allowHttpLoopback =
-      parsedJwks.protocol === 'http:' && LOOPBACK_HOSTS.has(normalizeHost(parsedJwks.hostname));
+      !rpIsHttps &&
+      parsedJwks.protocol === 'http:' &&
+      LOOPBACK_HOSTS.has(normalizeHost(parsedJwks.hostname));
   } catch {
     return { ok: false, code: 'UNKNOWN_KID', message: 'WEBSEIDON_SSO_JWKS_URL is invalid' };
   }
@@ -653,6 +656,7 @@ export async function handleWebseidonSso(
       env,
       parsedIssuer.origin,
       expectedAud,
+      rp.isHttps,
       options
     );
   } catch (err) {
@@ -918,8 +922,9 @@ export async function handlePqAuthRequest(
   const routerEnv = buildRouterEnv(env);
   const res = await router.fetch(request, routerEnv, ctx);
 
-  // When signing out via /api/auth/logout, also revoke any legacy guildalf_session cookie.
-  if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+  // When signing out via /api/auth/logout succeeds, also revoke any legacy guildalf_session cookie.
+  const normalizedLogoutPath = url.pathname.replace(/\/+$/, '');
+  if (res.ok && normalizedLogoutPath === '/api/auth/logout' && request.method === 'POST') {
     const clearedLegacy = await revokeLegacySessionIfPresent(request, env);
     if (clearedLegacy) {
       const headers = new Headers(res.headers);

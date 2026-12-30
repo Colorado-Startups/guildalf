@@ -1163,13 +1163,85 @@ export const APP_JS = `'use strict';
       });
     }
 
+    var tokenPanel = document.getElementById('pq-token-panel');
+    if (tokenPanel && window.location.search) {
+      var params = new URLSearchParams(window.location.search);
+      var linkToken = params.get('token');
+      var linkPurpose = params.get('purpose') || 'verify_email';
+      if (linkToken) {
+        tokenPanel.hidden = false;
+        var tokenStatus = document.getElementById('pq-token-status');
+        var resetForm = document.getElementById('pq-reset-form');
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        if (linkPurpose === 'password_reset' && resetForm) {
+          resetForm.hidden = false;
+          setStatus(tokenStatus, 'Enter a new password to complete your reset.', false);
+          resetForm.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            var pwEl = resetForm.querySelector('input[name="new_password"]');
+            var newPassword = pwEl ? pwEl.value : '';
+            setStatus(tokenStatus, 'Updating password...', false);
+            try {
+              await apiRequest('/api/auth/reset', 'POST', { token: linkToken, password: newPassword });
+              resetForm.hidden = true;
+              setStatus(tokenStatus, 'Password updated. You can now sign in with your new password.', false);
+            } catch (err) {
+              setStatus(tokenStatus, err.message, true);
+            }
+          });
+        } else {
+          setStatus(tokenStatus, 'Verifying your email link...', false);
+          apiRequest('/api/auth/verify', 'POST', { token: linkToken, purpose: linkPurpose === 'magic_login' ? 'magic_login' : 'verify_email' })
+            .then(function () {
+              setStatus(tokenStatus, 'Email verified and signed in. Redirecting...', false);
+              window.location.href = '/';
+            })
+            .catch(function (err) {
+              setStatus(tokenStatus, err.message, true);
+            });
+        }
+      }
+    }
+
     var totpBtn = document.querySelector('button[data-js-action="pq-totp-enroll"]');
     if (totpBtn) {
       totpBtn.addEventListener('click', async function () {
         var statusEl = document.getElementById('sec-totp-status');
+        var detailsEl = document.getElementById('sec-totp-details');
+        var secretEl = document.getElementById('sec-totp-secret');
+        var uriEl = document.getElementById('sec-totp-uri');
         try {
-          await apiRequest('/api/auth/totp/enroll', 'POST', {});
-          setStatus(statusEl, 'TOTP enrollment initialized using ML-KEM-768 encryption.', false);
+          var data = await apiRequest('/api/auth/totp/enroll', 'POST', {});
+          if (secretEl) secretEl.textContent = data && data.secret ? String(data.secret) : '';
+          if (uriEl) uriEl.textContent = data && data.otpauth_uri ? String(data.otpauth_uri) : '';
+          if (detailsEl) detailsEl.hidden = false;
+          setStatus(statusEl, 'Add the secret to your authenticator app, then confirm a 6-digit code.', false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+    }
+
+    var totpConfirmForm = document.querySelector('form[data-js-form="pq-totp-confirm"]');
+    if (totpConfirmForm) {
+      totpConfirmForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var statusEl = document.getElementById('sec-totp-status');
+        var codeEl = totpConfirmForm.querySelector('input[name="code"]');
+        var recoveryEl = document.getElementById('sec-totp-recovery');
+        var code = codeEl ? codeEl.value.trim() : '';
+        try {
+          var data = await apiRequest('/api/auth/totp/confirm', 'POST', { code: code });
+          if (recoveryEl && data && Array.isArray(data.recovery_codes)) {
+            clearEl(recoveryEl);
+            recoveryEl.appendChild(makeEl('p', 'card__meta', 'Save these single-use recovery codes now:'));
+            var pre = makeEl('pre', 'code-block', data.recovery_codes.join('\\n'));
+            recoveryEl.appendChild(pre);
+            recoveryEl.hidden = false;
+          }
+          setStatus(statusEl, 'TOTP MFA confirmed and recovery codes generated.', false);
         } catch (err) {
           setStatus(statusEl, err.message, true);
         }
