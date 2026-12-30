@@ -476,7 +476,7 @@ function renderLayout(options: {
       <a class="brand" href="/">Guildalf <span>${esc(viewer.communityName)}</span></a>
       <nav class="nav__links" aria-label="Community navigation">
         <a href="/" ${options.activeNav === 'home' ? 'aria-current="page"' : ''}>Guild Halls</a>
-        <a href="/tiers" ${options.activeNav === 'tiers' ? 'aria-current="page"' : ''}>Levels (Level 0 to Level 5)</a>
+        <a href="/tiers" ${options.activeNav === 'tiers' ? 'aria-current="page"' : ''}>Levels 0 to 5</a>
         <a href="/leaderboard" ${options.activeNav === 'leaderboard' ? 'aria-current="page"' : ''}>Leaderboard</a>
         <a href="/trophies" ${options.activeNav === 'trophies' ? 'aria-current="page"' : ''}>Trophies</a>
         <a href="/quests" ${options.activeNav === 'quests' ? 'aria-current="page"' : ''}>Quests</a>

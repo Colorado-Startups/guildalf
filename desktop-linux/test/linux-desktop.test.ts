@@ -158,6 +158,8 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
 
   assert.equal(parsed.has('kilo/kilo.json'), true);
   assert.equal(parsed.has('kilo/opencode.json'), false);
+  const registryServer = JSON.parse(new TextDecoder().decode(parsed.get('mcp-registry/server.json')!.data));
+  assert.ok(registryServer.description.length > 0 && registryServer.description.length <= 100);
   const kiloCfg = JSON.parse(new TextDecoder().decode(parsed.get('kilo/kilo.json')!.data));
   assert.equal(kiloCfg.mcp.guildalf.type, 'remote');
   assert.equal(kiloCfg.mcp.guildalf.url, 'https://community.coloradostartups.org/mcp');

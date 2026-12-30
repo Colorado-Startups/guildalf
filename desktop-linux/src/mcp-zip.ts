@@ -333,7 +333,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
         name: 'io.github.Colorado-Startups/guildalf',
         title: 'Guildalf',
-        description: 'Open-source (Apache-2.0) founder halls, Level 0 to Level 5 tiers, and 30-day Sparks via Streamable HTTP MCP.',
+        description: 'Guildalf (Hero Agent): founder halls, Level 0 to Level 5 tiers, and 30-day Sparks over MCP.',
         repository: { url: EXPECTED_REPO_URL, source: 'github' },
         version: PLUGIN_VERSION,
         websiteUrl: origin,
