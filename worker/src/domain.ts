@@ -271,6 +271,27 @@ export function getTierByCode(code: string | undefined): TierSpec {
   return CANONICAL_TIERS.find((t) => t.code === upper) || CANONICAL_TIERS[0];
 }
 
+export function parseReferralLevelParam(raw: string | null | undefined): TierSpec | null {
+  const trimmed = (raw || '').trim();
+  if (!/^L[0-5]$/i.test(trimmed)) return null;
+  return getTierByCode(trimmed);
+}
+
+export function normalizeTrackParam(
+  raw: string | null | undefined,
+  fallback: FounderTrack = 'exploring'
+): FounderTrack {
+  const norm = (raw || '').trim().toLowerCase();
+  if (norm === 'capital' || norm === 'capital_led' || norm === 'capital-led') return 'capital_led';
+  if (norm === 'revenue' || norm === 'revenue_led' || norm === 'revenue-led') return 'revenue_led';
+  if (norm === 'exploring') return 'exploring';
+  return fallback;
+}
+
+export function toWaitlistTrackParam(track: FounderTrack): 'revenue' | 'capital' {
+  return track === 'capital_led' ? 'capital' : 'revenue';
+}
+
 export function computeProgressionTier(
   annualRevenueUsd: number,
   totalCapitalUsd: number

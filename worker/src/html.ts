@@ -8,10 +8,13 @@ import {
   CO_BRAND_LINE,
   KARMA_WEIGHTS,
   REGION_SPECS,
+  type FounderTrack,
   type PublicMemberProfile,
   formatLevelLabel,
   formatTrackLabel,
   getTierByCode,
+  normalizeTrackParam,
+  toWaitlistTrackParam,
 } from './domain.ts';
 import type {
   AuthenticatedMember,
@@ -514,6 +517,8 @@ function renderLayout(options: {
 
 export function renderHomePage(input: {
   tab: string;
+  referralTier?: string;
+  referralTrack?: FounderTrack;
   hudHidden: boolean;
   mainSiteUrl: string;
   stats: CommunityOverviewStats;
@@ -523,6 +528,19 @@ export function renderHomePage(input: {
   pathWithQuery?: string;
 }): string {
   const activeTab = ['all', 'level', 'region', 'guild'].includes(input.tab) ? input.tab : 'all';
+  const refTier = input.referralTier ? getTierByCode(input.referralTier) : null;
+  const refTrack = refTier ? normalizeTrackParam(input.referralTrack, 'revenue_led') : undefined;
+  const referralBanner =
+    refTier && refTrack
+      ? `<section class="callout" data-referral-handoff="true" aria-label="Selected stage referral">
+      <p><strong>Selected stage preview:</strong> ${esc(refTier.label)} ${esc(refTier.name)} (${esc(formatTrackLabel(refTrack))} Track). Dollar figures stay private.</p>
+      <div class="btn-row">
+        <a class="btn" href="/halls/${esc(refTier.hallSlug)}">Visit ${esc(refTier.label)} Hall</a>
+        <a class="tab" href="/tiers?level=${esc(refTier.code)}&track=${esc(refTrack)}">Compare Tiers</a>
+        <a class="tab" href="${esc(input.mainSiteUrl)}/founders/?level=${esc(refTier.code)}&track=${esc(toWaitlistTrackParam(refTrack))}#waitlist">Apply on Waitlist</a>
+      </div>
+    </section>`
+      : '';
 
   const hallCards = input.halls
     .map((h) => {
@@ -581,6 +599,8 @@ export function renderHomePage(input: {
       </form>
     </section>
 
+    ${referralBanner}
+
     <h2 class="section-head">Guild Halls</h2>
     <div class="tabs" role="navigation" aria-label="Filter halls" data-js-hall-tabs="true">
       <a class="tab" href="/?tab=all" data-hall-tab="all" aria-current="${activeTab === 'all'}">All Halls (${input.halls.length})</a>
@@ -606,6 +626,9 @@ export function renderHomePage(input: {
       'Join Colorado founders across Level 0 to Level 5 stages and seven Colorado regions with private financial metrics, 30-day Sparks Karma, and Streamable HTTP MCP.',
     activeNav: 'home',
     pathWithQuery: input.pathWithQuery || (activeTab === 'all' ? '/' : `/?tab=${encodeURIComponent(activeTab)}`),
+    previewTier: refTier?.code,
+    previewTrack: refTrack,
+    overrideHudPreview: Boolean(refTier),
     hudHidden: input.hudHidden,
     mainSiteUrl: input.mainSiteUrl,
     viewer: input.viewer,
@@ -866,12 +889,7 @@ export function renderTiersPage(input: {
 }): string {
   const viewer = input.viewer ?? defaultViewer(input.mainSiteUrl);
   const tier = getTierByCode(input.selectedTier);
-  const track =
-    input.selectedTrack === 'capital_led'
-      ? 'capital_led'
-      : input.selectedTrack === 'revenue_led'
-        ? 'revenue_led'
-        : 'exploring';
+  const track = normalizeTrackParam(input.selectedTrack, 'exploring');
 
   const rows = CANONICAL_TIERS.map(
     (t) => `<tr>
@@ -932,7 +950,7 @@ export function renderTiersPage(input: {
         <a class="tab" href="/tiers?level=${esc(tier.code)}&track=exploring" aria-current="${track === 'exploring'}">Exploring Track</a>
       </div>
       <div class="btn-row">
-        <a class="btn" href="${esc(input.mainSiteUrl)}/founders/?level=${esc(tier.code)}&track=${esc(track)}#waitlist">Join Waitlist as ${esc(tier.label)} ${esc(tier.name)}</a>
+        <a class="btn" href="${esc(input.mainSiteUrl)}/founders/?level=${esc(tier.code)}&track=${esc(toWaitlistTrackParam(track))}#waitlist">Join Waitlist as ${esc(tier.label)} ${esc(tier.name)}</a>
       </div>
     </section>
 
