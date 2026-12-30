@@ -475,6 +475,16 @@ test('worker/src/discourse-bridge.ts exports version and pure parser helpers', (
     extractDiscourseRegionId({ post: { tags: ['guildalf', 'fluxon-ridge'] } }),
     'fluxon-ridge'
   );
+  assert.equal(
+    extractDiscourseRegionId({ topic: { category_slug: 'fusion-canyon' } }),
+    'plasma-prairie'
+  );
+  assert.equal(
+    extractDiscourseRegionId({ post: { tags: ['guildalf', 'space-peak'] } }),
+    'fluxon-ridge'
+  );
+  assert.equal(mapBadgeToKarmaEventType('helios-mesa'), 'region_event');
+  assert.equal(mapBadgeToKarmaEventType('therma-caldera'), 'region_event');
 
   assert.equal(mapBadgeToKarmaEventType('Great Answer'), 'accepted_solution');
   assert.equal(mapBadgeToKarmaEventType('Newcomer Welcome'), 'welcome_newcomer');

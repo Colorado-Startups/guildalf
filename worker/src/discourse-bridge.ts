@@ -7,6 +7,7 @@ import {
   CANONICAL_REGIONS,
   KARMA_WEIGHTS,
   evaluatePeerKudosAward,
+  normalizeRegionId,
   readBoundedText,
   scoreWelcomeNewcomer,
   verifyHmacSha256Hex,
@@ -187,7 +188,7 @@ export function extractDiscourseRegionId(payload: Record<string, unknown>): stri
   ];
 
   for (const candidate of candidates) {
-    const normalized = candidate.toLowerCase();
+    const normalized = normalizeRegionId(candidate);
     if (CANONICAL_REGIONS.includes(normalized)) {
       return normalized;
     }
@@ -196,7 +197,7 @@ export function extractDiscourseRegionId(payload: Record<string, unknown>): stri
   for (const tagList of [topic?.tags, post?.tags, payload.tags]) {
     if (!Array.isArray(tagList)) continue;
     for (const tag of tagList) {
-      const normalized = typeof tag === 'string' ? tag.trim().toLowerCase() : '';
+      const normalized = typeof tag === 'string' ? normalizeRegionId(tag) : '';
       if (CANONICAL_REGIONS.includes(normalized)) {
         return normalized;
       }
@@ -214,11 +215,13 @@ export function mapBadgeToKarmaEventType(
   if (explicitEventType && VALID_KARMA_EVENT_TYPES.has(explicitEventType)) {
     return explicitEventType as KarmaEventType;
   }
-  const normalized = badgeSlugOrName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  const normalized = normalizeRegionId(
+    badgeSlugOrName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+  );
 
   if (!normalized) return null;
   if (CANONICAL_REGIONS.includes(normalized)) {

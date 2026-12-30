@@ -550,7 +550,7 @@ export function renderHomePage(input: {
         <img class="hero__keeper" src="/assets/keeper.png" alt="Communitas Keeper" width="96" height="96" decoding="async" />
         <div class="hero__copy">
           <h1>Colorado Startups Guild Hall</h1>
-          <p>Connect with founders at your exact stage (L0 Trailhead to L5 14er) and across six Colorado regions. Financial dollar metrics stay private; only stage crests and opt-in 30-day Sparks appear publicly.</p>
+          <p>Connect with founders at your exact stage (L0 Trailhead to L5 14er) and across seven Colorado regions. Financial dollar metrics stay private; only stage crests and opt-in 30-day Sparks appear publicly.</p>
         </div>
       </div>
       <div class="kpis">
@@ -1064,7 +1064,7 @@ export function renderLeaderboardPage(input: {
   return renderLayout({
     title: 'Sparks Leaderboard',
     description:
-      'View segmented 30-day and 90-day Sparks Karma standings across newcomers, mentors, OSS builders, and six Colorado regions.',
+      'View segmented 30-day and 90-day Sparks Karma standings across newcomers, mentors, OSS builders, and seven Colorado regions.',
     activeNav: 'leaderboard',
     pathWithQuery: input.pathWithQuery || `/leaderboard?segment=${encodeURIComponent(segment)}&window=${windowDays}`,
     hudHidden: input.hudHidden,

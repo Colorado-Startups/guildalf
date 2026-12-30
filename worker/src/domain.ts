@@ -157,6 +157,22 @@ export const REGION_SPECS: readonly RegionSpec[] = [
 
 export const CANONICAL_REGIONS = REGION_SPECS.map((r) => r.id);
 
+export const LEGACY_REGION_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  'space-peak': 'fluxon-ridge',
+  'fusion-canyon': 'plasma-prairie',
+  'genome-basin': 'neuron-basin',
+  'aero-plateau': 'graviton-upland',
+  'therma-caldera': 'therma-mesa',
+  'helios-mesa': 'zeolite-plateau',
+});
+
+export function normalizeRegionId(regionId: string): string {
+  const normalized = regionId.trim().toLowerCase();
+  return Object.hasOwn(LEGACY_REGION_ALIASES, normalized)
+    ? LEGACY_REGION_ALIASES[normalized]
+    : normalized;
+}
+
 export const CO_BRAND_LINE = 'Built jointly by Colorado Startups and Colorado Compute.';
 
 export const KARMA_WEIGHTS: Readonly<Record<KarmaEventType, number>> = {
