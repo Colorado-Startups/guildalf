@@ -44,20 +44,51 @@ export function compileTsToJs(tsSource) {
 
 export function buildBrowserRegistryModule() {
   const indexMjsPath = join(CHARACTER_KIT_REGISTRY_DIR, 'index.mjs');
-  const jsonPath = join(CHARACTER_KIT_REGISTRY_DIR, 'ai-clients.json');
-  if (!existsSync(indexMjsPath) || !existsSync(jsonPath)) {
+  const ossJsonPath = join(CHARACTER_KIT_REGISTRY_DIR, 'oss-stack.json');
+  const aacRegDir = resolve(
+    CHARACTER_KIT_REGISTRY_DIR,
+    '..',
+    '..',
+    'ai-application-connectors',
+    'registry'
+  );
+  const aacIndexPath = join(aacRegDir, 'index.mjs');
+  const aacClientsPath = join(aacRegDir, 'ai-clients.json');
+  const aacOAuthPath = join(aacRegDir, 'oauth-providers.json');
+  if (
+    !existsSync(indexMjsPath) ||
+    !existsSync(ossJsonPath) ||
+    !existsSync(aacIndexPath) ||
+    !existsSync(aacClientsPath) ||
+    !existsSync(aacOAuthPath)
+  ) {
     throw new Error(
-      `Missing @colorado-startups/character-kit registry at ${CHARACTER_KIT_REGISTRY_DIR}. Run npm ci --prefix worker first.`
+      `Missing @colorado-startups/character-kit or ai-application-connectors registry at ${CHARACTER_KIT_REGISTRY_DIR}. Run npm ci --prefix worker first.`
     );
   }
-  const jsonText = readFileSync(jsonPath, 'utf8').trim();
-  const mjsText = readFileSync(indexMjsPath, 'utf8');
-  const importRe =
-    /^import\s+registryData\s+from\s+['"]\.\/ai-clients\.json['"]\s+with\s+\{\s*type:\s*['"]json['"]\s*\};/m;
-  if (!importRe.test(mjsText)) {
-    throw new Error('Unexpected registry/index.mjs header format; cannot inline ai-clients.json for browser bundle.');
-  }
-  return mjsText.replace(importRe, () => `const registryData = ${jsonText};`);
+  const aacClientsJson = readFileSync(aacClientsPath, 'utf8').replace(/\r\n/g, '\n').trim();
+  const aacOAuthJson = readFileSync(aacOAuthPath, 'utf8').replace(/\r\n/g, '\n').trim();
+  const aacRaw = readFileSync(aacIndexPath, 'utf8').replace(/\r\n/g, '\n');
+  const aacExports = [...aacRaw.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z0-9_$]+)/gm)].map((m) => m[1]);
+  const aacBody = aacRaw
+    .replace(/import\s+aiClientsData\s+from\s+['"]\.\/ai-clients\.json['"][^;\n]*;?/, () => `const aiClientsData = ${aacClientsJson};`)
+    .replace(/import\s+oauthProvidersData\s+from\s+['"]\.\/oauth-providers\.json['"][^;\n]*;?/, () => `const oauthProvidersData = ${aacOAuthJson};`)
+    .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\s)/gm, '');
+  const ossJson = readFileSync(ossJsonPath, 'utf8').replace(/\r\n/g, '\n').trim();
+  const kitRaw = readFileSync(indexMjsPath, 'utf8').replace(/\r\n/g, '\n');
+  const kitBody = kitRaw
+    .replace(/import\s*\{[\s\S]*?\}\s*from\s*['"]@colorado-startups\/ai-application-connectors\/registry['"];?/, '')
+    .replace(/export\s*\*\s*from\s*['"]@colorado-startups\/ai-application-connectors\/registry['"];?/, '')
+    .replace(/export\s*\{[\s\S]*?\}\s*from\s*['"]\.\/workers-ai\.mjs['"];?/g, '')
+    .replace(/import\s+ossStackData\s+from\s+['"]\.\/oss-stack\.json['"][^;\n]*;?/, () => `const ossStackData = ${ossJson};`)
+    .replace(/\bstructuredClone\s*\(\s*ossStackData\s*\)/g, () => 'ossStackData');
+  return [
+    '// GENERATED FROM @colorado-startups/character-kit/registry -- DO NOT EDIT BY HAND',
+    `const __aac = (() => {\n${aacBody}\nreturn { ${aacExports.join(', ')} };\n})();`,
+    `export const { ${aacExports.join(', ')} } = __aac;`,
+    kitBody.trim(),
+    '',
+  ].join('\n');
 }
 
 export function auditDistHygiene(distDir) {
@@ -81,7 +112,7 @@ export function auditDistHygiene(distDir) {
       }
     }
 
-    if (/\/Users\/|\/home\/|sourceURL=\//i.test(text)) {
+    if (/(?:^|["'\s(=`:,])\/(?:Users|home)\/|file:\/\/\/(?:Users|home)\/|sourceURL=\//i.test(text)) {
       errors.push(`${name}: contains workstation path leak or absolute sourceURL`);
     }
 

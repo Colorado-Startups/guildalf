@@ -13,7 +13,7 @@ const EXCLUDED_KIT_CLIENTS = new Set(['ollama', 'cursor', 'windsurf']);
 
 function toSurfaceIds(client                             )           {
   if (client.id === 'grok') {
-    return [client.aliases[0]];
+    return [client.aliases.includes('grok-build') ? 'grok-build' : client.id];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
     return ['copilot'];

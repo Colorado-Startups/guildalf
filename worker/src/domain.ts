@@ -198,10 +198,10 @@ const EXCLUDED_KIT_CLIENTS = new Set(['ollama', 'cursor', 'windsurf']);
 
 function toGuildalfClientSlugs(client: (typeof AI_CLIENTS)[number]): string[] {
   if (client.id === 'openai') {
-    return [client.aliases.join('_').replaceAll('-', '_')];
+    return ['chatgpt_codex'];
   }
   if (client.id === 'grok') {
-    return [client.aliases[0].replaceAll('-', '_')];
+    return ['grok_build'];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
     return ['copilot_cli'];

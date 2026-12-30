@@ -55,7 +55,7 @@ function isGuildalfPackagedClient(client: AiClientEntry): boolean {
 
 function toSurfaceIds(client: AiClientEntry): string[] {
   if (client.remoteConfigKind === 'tomlMcpServers' && client.id !== OPENAI_CLIENT_ID) {
-    return [client.aliases[0]];
+    return [client.aliases.includes('grok-build') ? 'grok-build' : client.id];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
     return ['copilot'];
@@ -169,6 +169,9 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
   }
   if (kitClient.configFormat === 'yaml') {
     return ['config.yaml'];
+  }
+  if (kitClient.configFormat === 'toml') {
+    return ['config.toml'];
   }
   if (kitClient.remoteConfigKind === 'zedContextServers') {
     return ['extension.toml', 'settings.json'];
@@ -870,7 +873,8 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       continue;
     }
 
-    queueFile(planned, `${surface}/mcp.json`, `${renderRemoteConfig()}\n`);
+    const outName = kitClient.configFormat === 'toml' ? 'config.toml' : 'mcp.json';
+    queueFile(planned, `${surface}/${outName}`, `${renderRemoteConfig()}\n`);
   }
 
   mkdirSync(outDir, { recursive: true });
