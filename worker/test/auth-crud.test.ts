@@ -9,14 +9,17 @@ import {
   DEMO_GUEST_HANDLE,
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  SESSION_SIGNATURE_BASE64URL_RE,
   SHA256_HEX_SIGNATURE_RE,
   handleRequest,
   readAuthenticatedMember,
   signHmacSha256Hex,
   signSessionToken,
   verifyCsrfOrigin,
+  verifyCsrfRequest,
   verifyHmacSha256Hex,
   verifySignedSessionCookie,
+  verifySignedSessionCookieWithFormat,
   type AuthenticatedMember,
   type D1DatabaseLike,
   type D1PreparedLike,
@@ -457,30 +460,51 @@ test('CSRF origin checks and unauthenticated 401 guards protect every write endp
   try {
     const cookie = await createMemberWithSession(sqlite, env, 'csrf-user', 'CSRF User');
 
-    // verifyCsrfOrigin unit assertions
-    assert.equal(
-      verifyCsrfOrigin(new Request(`${ORIGIN}/api/topics`, { method: 'POST', headers: { origin: ORIGIN } }), env),
-      true
-    );
-    assert.equal(
-      verifyCsrfOrigin(
-        new Request(`${ORIGIN}/api/topics`, { method: 'PATCH', headers: { referer: `${ORIGIN}/halls/tavern` } }),
-        env
-      ),
-      true
-    );
-    assert.equal(
-      verifyCsrfOrigin(
-        new Request(`${ORIGIN}/api/topics`, { method: 'DELETE', headers: { origin: 'https://evil.example' } }),
-        env
-      ),
-      false
-    );
-    assert.equal(
-      verifyCsrfOrigin(new Request(`${ORIGIN}/api/topics`, { method: 'POST', headers: { origin: 'null' } }), env),
-      false
-    );
-    assert.equal(verifyCsrfOrigin(new Request(`${ORIGIN}/api/topics`, { method: 'POST' }), env), false);
+    // verifyCsrfOrigin and verifyCsrfRequest unit matrix (aligned with character-kit: Sec-Fetch-Site + Origin, no Referer fallback)
+    const csrfMatrix: Array<{
+      label: string;
+      method: string;
+      headers?: Record<string, string>;
+      expected: boolean;
+    }> = [
+      { label: 'Origin + same-origin SFS', method: 'POST', headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin' }, expected: true },
+      { label: 'Origin only (non-browser)', method: 'POST', headers: { origin: ORIGIN }, expected: true },
+      { label: 'Origin + cross-site SFS', method: 'POST', headers: { origin: ORIGIN, 'sec-fetch-site': 'cross-site' }, expected: false },
+      { label: 'Origin + same-site SFS', method: 'POST', headers: { origin: ORIGIN, 'sec-fetch-site': 'same-site' }, expected: false },
+      { label: 'Origin + none SFS', method: 'POST', headers: { origin: ORIGIN, 'sec-fetch-site': 'none' }, expected: false },
+      { label: 'evil Origin + same-origin SFS', method: 'DELETE', headers: { origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' }, expected: false },
+      { label: 'Origin null', method: 'POST', headers: { origin: 'null' }, expected: false },
+      { label: 'missing Origin with Referer + same-origin SFS', method: 'PATCH', headers: { referer: `${ORIGIN}/halls/tavern`, 'sec-fetch-site': 'same-origin' }, expected: false },
+      { label: 'missing Origin and SFS', method: 'POST', expected: false },
+      { label: 'GET with cross-site SFS allowed', method: 'GET', headers: { 'sec-fetch-site': 'cross-site' }, expected: true },
+      { label: 'HEAD with cross-site SFS allowed', method: 'HEAD', headers: { 'sec-fetch-site': 'cross-site' }, expected: true },
+      { label: 'OPTIONS with cross-site SFS allowed', method: 'OPTIONS', headers: { 'sec-fetch-site': 'cross-site' }, expected: true },
+    ];
+    for (const c of csrfMatrix) {
+      const req = new Request(`${ORIGIN}/api/topics`, { method: c.method, headers: c.headers });
+      assert.equal(verifyCsrfOrigin(req, env), c.expected, `verifyCsrfOrigin: ${c.label}`);
+      const asyncRes = await verifyCsrfRequest(req, env);
+      assert.equal(asyncRes.ok, c.expected, `verifyCsrfRequest: ${c.label}`);
+    }
+
+    // Sec-Fetch-Site: cross-site with matching Origin is rejected (403) across mutation & auth routes.
+    const csrfTestEnv = { ...env, WEBSEIDON_SSO_ISSUER: 'https://coloradostartups.org' };
+    for (const path of ['/api/me', '/api/topics', '/auth/logout', '/auth/demo', '/api/bridge/badges/sync', '/auth/webseidon/sso']) {
+      const sfsRes = await handleRequest(
+        new Request(`${ORIGIN}${path}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            cookie,
+            origin: ORIGIN,
+            'sec-fetch-site': 'cross-site',
+          },
+          body: JSON.stringify({}),
+        }),
+        csrfTestEnv
+      );
+      assert.equal(sfsRes.status, 403, `Expected 403 on Sec-Fetch-Site: cross-site for ${path}`);
+    }
 
     // Every authenticated write returns 401 when unauthenticated and 403 when CSRF fails.
     const writeEndpoints = [
@@ -1452,7 +1476,7 @@ test('Fresh 0001_init.sql boot supports auth sessions and moderation_flags witho
     const setCookie = findSetCookie(loginRes, SESSION_COOKIE_NAME);
     const sessionCookie = cookiePair(setCookie);
     const rawCookieValue = sessionCookie.slice(`${SESSION_COOKIE_NAME}=`.length);
-    assert.match(rawCookieValue, /^[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    assert.match(rawCookieValue, /^[0-9a-f]{64}\.[A-Za-z0-9_-]{43}$/);
 
     const sessionRows = sqlite.prepare('SELECT COUNT(*) AS c FROM sessions').get() as { c: number };
     assert.equal(sessionRows.c, 1);
@@ -1601,12 +1625,13 @@ test('Ordered migration chain (0001..0007) boots cleanly and 0003 remains upgrad
   }
 });
 
-test('signHmacSha256Hex, verifyHmacSha256Hex, and session cookie format guard reject non-hex signatures', async () => {
+test('signHmacSha256Hex, normalized base64url session cookie signing, legacy hex acceptance, and transparent rotation', async () => {
   const secret = TEST_SESSION_SECRET;
   const payload = 'a'.repeat(64);
   const expectedHex = createHmac('sha256', secret).update(payload).digest('hex');
   const expectedBase64Url = createHmac('sha256', secret).update(payload).digest('base64url');
 
+  // Webhook HMAC helper remains sha256=<64-hex>.
   const signedHeader = await signHmacSha256Hex(secret, payload);
   assert.match(signedHeader, SHA256_HEX_SIGNATURE_RE);
   assert.equal(signedHeader, `sha256=${expectedHex}`);
@@ -1618,13 +1643,27 @@ test('signHmacSha256Hex, verifyHmacSha256Hex, and session cookie format guard re
   assert.equal(await verifyHmacSha256Hex(secret, payload, `sha256=${expectedHex.toUpperCase()}`), false);
   assert.equal(await verifyHmacSha256Hex(secret, payload, `sha256=${'f'.repeat(64)}`), false);
 
+  // Normalized session cookie signing uses character-kit base64url (43 chars).
   const signedCookieValue = await signSessionToken(secret, payload);
-  assert.match(signedCookieValue, /^[0-9a-f]{64}\.[0-9a-f]{64}$/);
-  assert.equal(signedCookieValue, `${payload}.${expectedHex}`);
+  assert.match(signedCookieValue, /^[0-9a-f]{64}\.[A-Za-z0-9_-]{43}$/);
+  assert.match(signedCookieValue.split('.')[1], SESSION_SIGNATURE_BASE64URL_RE);
+  assert.equal(signedCookieValue, `${payload}.${expectedBase64Url}`);
+  assert.deepEqual(await verifySignedSessionCookieWithFormat(secret, signedCookieValue), {
+    rawToken: payload,
+    format: 'base64url',
+  });
   assert.equal(await verifySignedSessionCookie(secret, signedCookieValue), payload);
 
+  // Dual-verify accepts live legacy hex session cookies while flagging format for rotation.
+  assert.deepEqual(await verifySignedSessionCookieWithFormat(secret, `${payload}.${expectedHex}`), {
+    rawToken: payload,
+    format: 'legacy_hex',
+  });
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${expectedHex}`), payload);
+
+  // Reject wrong signer formats, invalid tokens, tampered/padded/uppercase sigs, and short secrets.
   await assert.rejects(
-    () => signSessionToken(secret, payload, async () => expectedBase64Url),
+    () => signSessionToken(secret, payload, async () => `sha256=${expectedHex}`),
     /session_signature_format_mismatch/
   );
   await assert.rejects(
@@ -1635,10 +1674,16 @@ test('signHmacSha256Hex, verifyHmacSha256Hex, and session cookie format guard re
     () => signSessionToken(secret, 'not-64-hex'),
     /invalid_session_token_format/
   );
-  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${expectedBase64Url}`), null);
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${expectedBase64Url}=`), null);
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${expectedHex.toUpperCase()}`), null);
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.sha256=${expectedHex}`), null);
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${'A'.repeat(43)}`), null);
+  assert.equal(await verifySignedSessionCookie(secret, `${payload}.${'0'.repeat(64)}`), null);
+  assert.equal(await verifySignedSessionCookie('short-secret', signedCookieValue), null);
 
   const { sqlite, env } = createD1Harness({ demoMode: 'true' });
   try {
+    // 1. Newly issued cookie uses normalized base64url format and emits no redundant Set-Cookie on GET /api/me.
     const res = await handleRequest(
       new Request(`${ORIGIN}/auth/demo`, { method: 'POST', headers: { origin: ORIGIN } }),
       env
@@ -1646,13 +1691,100 @@ test('signHmacSha256Hex, verifyHmacSha256Hex, and session cookie format guard re
     assert.equal(res.status, 200);
     const cookie = cookiePair(findSetCookie(res, SESSION_COOKIE_NAME));
     const value = cookie.slice(`${SESSION_COOKIE_NAME}=`.length);
-    assert.match(value, /^[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    assert.match(value, /^[0-9a-f]{64}\.[A-Za-z0-9_-]{43}$/);
 
     const meRes = await handleRequest(
       new Request(`${ORIGIN}/api/me`, { headers: { cookie } }),
       env
     );
     assert.equal(meRes.status, 200);
+    assert.equal(
+      meRes.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)),
+      false
+    );
+
+    // 2. Existing live legacy hex cookie authenticates and transparently rotates to base64url without breaking concurrent tabs.
+    const legacyCookie = await createMemberWithSession(sqlite, env, 'legacy-migrator', 'Legacy Migrator');
+    const legacyValue = legacyCookie.slice(`${SESSION_COOKIE_NAME}=`.length);
+    const [legacyRawToken, legacySig] = legacyValue.split('.');
+    assert.match(legacySig, /^[0-9a-f]{64}$/);
+
+    const migratedRes = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, { headers: { cookie: legacyCookie } }),
+      env
+    );
+    assert.equal(migratedRes.status, 200);
+    const rotatedSetCookie = findSetCookie(migratedRes, SESSION_COOKIE_NAME);
+    assert.match(rotatedSetCookie, /HttpOnly/i);
+    assert.match(rotatedSetCookie, /Secure/i);
+    assert.match(rotatedSetCookie, /SameSite=Lax/i);
+    assert.match(rotatedSetCookie, /Path=\//i);
+    assert.match(rotatedSetCookie, /Max-Age=\d+/i);
+    const rotatedPair = cookiePair(rotatedSetCookie);
+    const [rotatedRawToken, rotatedSig] = rotatedPair.slice(`${SESSION_COOKIE_NAME}=`.length).split('.');
+    assert.equal(rotatedRawToken, legacyRawToken);
+    assert.match(rotatedSig, SESSION_SIGNATURE_BASE64URL_RE);
+
+    // Both rotated base64url cookie and concurrent legacy hex cookie still authenticate.
+    const rotatedMe = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, { headers: { cookie: rotatedPair } }),
+      env
+    );
+    assert.equal(rotatedMe.status, 200);
+    assert.equal(
+      rotatedMe.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)),
+      false
+    );
+    const concurrentLegacyMe = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, { headers: { cookie: legacyCookie } }),
+      env
+    );
+    assert.equal(concurrentLegacyMe.status, 200);
+
+    // 3. Publicly cacheable responses NEVER emit Set-Cookie even when legacy cookie is sent.
+    for (const publicPath of ['/styles.css', '/.well-known/agent-card.json', '/mcp/server-card']) {
+      const publicRes = await handleRequest(
+        new Request(`${ORIGIN}${publicPath}`, { headers: { cookie: legacyCookie } }),
+        env
+      );
+      assert.equal(publicRes.status, 200, `Expected 200 on ${publicPath}`);
+      assert.equal(
+        publicRes.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)),
+        false,
+        `Must not attach Set-Cookie to public response ${publicPath}`
+      );
+    }
+
+    // 4. Logout cleanly deletes session and clears cookie for BOTH legacy hex and base64url cookies.
+    const legacyLogoutRes = await handleRequest(
+      new Request(`${ORIGIN}/auth/logout`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie: legacyCookie },
+      }),
+      env
+    );
+    assert.equal(legacyLogoutRes.status, 200);
+    const legacySessionCookies = legacyLogoutRes.headers
+      .getSetCookie()
+      .filter((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    assert.equal(legacySessionCookies.length, 1);
+    assert.match(legacySessionCookies[0], /Max-Age=0/i);
+
+    const afterLegacyLogout = await handleRequest(
+      new Request(`${ORIGIN}/api/me`, { headers: { cookie: rotatedPair } }),
+      env
+    );
+    assert.equal(afterLegacyLogout.status, 401);
+
+    const modernLogoutRes = await handleRequest(
+      new Request(`${ORIGIN}/auth/logout`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, cookie },
+      }),
+      env
+    );
+    assert.equal(modernLogoutRes.status, 200);
+    assert.match(findSetCookie(modernLogoutRes, SESSION_COOKIE_NAME), /Max-Age=0/i);
   } finally {
     sqlite.close();
   }

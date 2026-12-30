@@ -2,10 +2,23 @@
 // Guildalf Streamable HTTP MCP discovery (GET /mcp) and JSON-RPC 2.0 handler (POST /mcp).
 
 import {
+  AGENT_CARD_MEDIA_TYPE,
+  AGENT_CARD_PATH,
   DEFAULT_PROTOCOL_VERSION,
   DUAL_SPEC_PROTOCOL_VERSIONS,
   LATEST_PROTOCOL_VERSION,
+  SERVER_CARD_MEDIA_TYPE,
+  SERVER_CARD_SCHEMA,
   SUPPORTED_PROTOCOL_VERSIONS,
+  buildAgentCard,
+  buildServerCard,
+  createAgentCardHandler,
+  createServerCardHandler,
+  type AgentCardDocument,
+  type AgentCardInput,
+  type CardFederationInput,
+  type ServerCardDocument,
+  type ServerCardInput,
 } from '@colorado-startups/character-kit/worker';
 import {
   ALLOWED_AI_CLIENTS,
@@ -13,11 +26,19 @@ import {
   CANONICAL_REGIONS,
   CANONICAL_TIERS,
   CO_BRAND_LINE,
+  DEFAULT_SITE_URL,
   KARMA_WEIGHTS,
   REGION_SPECS,
   SERVICE_VERSION,
   readBoundedText,
 } from './domain.ts';
+
+export {
+  AGENT_CARD_MEDIA_TYPE,
+  AGENT_CARD_PATH,
+  SERVER_CARD_MEDIA_TYPE,
+  SERVER_CARD_SCHEMA,
+};
 import { listHalls, listSparksLeaderboard, listTopics, type WorkerEnv } from './db.ts';
 import {
   ADVENTURE_KINDS,
@@ -171,6 +192,155 @@ export const MCP_TOOLS = [
   },
 ] as const;
 
+const MAX_CARD_HANDLER_CACHE = 32;
+const agentCardHandlerCache = new Map<string, ReturnType<typeof createAgentCardHandler>>();
+const serverCardHandlerCache = new Map<string, ReturnType<typeof createServerCardHandler>>();
+
+function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V): void {
+  if (cache.size >= MAX_CARD_HANDLER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+function resolveCardSiteOrigin(env: WorkerEnv, requestUrl?: string): string {
+  const configured = env.SITE_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      const isLoopbackHttp =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (isLoopbackHttp) {
+        return DEFAULT_SITE_URL;
+      }
+      return configured.replace(/\/+$/, '');
+    } catch {
+      return configured.replace(/\/+$/, '');
+    }
+  }
+  if (requestUrl) {
+    try {
+      const parsed = new URL(requestUrl);
+      if (parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to DEFAULT_SITE_URL.
+    }
+  }
+  return DEFAULT_SITE_URL;
+}
+
+function buildOptionalFederationMetadata(env: WorkerEnv): CardFederationInput | undefined {
+  const rawIssuer = env.WEBSEIDON_SSO_ISSUER?.trim();
+  if (!rawIssuer) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawIssuer);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'https:') {
+    return undefined;
+  }
+  const jwksUrl = env.WEBSEIDON_SSO_JWKS_URL?.trim() || `${parsed.origin}/.well-known/jwks.json`;
+  const audience = env.WEBSEIDON_SSO_AUDIENCE?.trim() || 'guildalf';
+  return {
+    issuer: parsed.origin,
+    jwksUrl,
+    audience,
+    signingAlgorithms: ['ML-DSA-65'],
+  };
+}
+
+function buildGuildalfAgentCardInput(env: WorkerEnv, requestUrl?: string): AgentCardInput {
+  const siteOrigin = resolveCardSiteOrigin(env, requestUrl);
+  const federation = buildOptionalFederationMetadata(env);
+  return {
+    slug: 'guildalf',
+    name: 'Guildalf',
+    role: 'Community Hall Keeper (AI Hero Agent)',
+    description:
+      'Guildalf (Hero Agent): open-source community steward for founder halls, Level 0 to Level 5 progression tiers, quests, trophies, and 30-day Sparks.',
+    version: SERVICE_VERSION,
+    a2aUrl: `${siteOrigin}/mcp`,
+    mcpUrl: `${siteOrigin}/mcp`,
+    avatarUrl: `${siteOrigin}/assets/keeper.png`,
+    protocolBinding: 'JSONRPC',
+    serverCardUrl: `${siteOrigin}/mcp/server-card`,
+    authSchemes: ['oauth2'],
+    mcpApps: false,
+    skills: MCP_TOOLS.map((tool) => ({
+      id: tool.name,
+      name: tool.annotations.title,
+      description: tool.description,
+      tags: ['mcp', 'read-only', 'community'],
+    })),
+    ...(federation ? { federation } : {}),
+  };
+}
+
+function buildGuildalfServerCardInput(env: WorkerEnv, requestUrl?: string): ServerCardInput {
+  const siteOrigin = resolveCardSiteOrigin(env, requestUrl);
+  const federation = buildOptionalFederationMetadata(env);
+  return {
+    name: 'io.github.Colorado-Startups/guildalf',
+    title: 'Guildalf',
+    description:
+      'Guildalf (Hero Agent): founder halls, Level 0 to Level 5 tiers, quests, trophies, and 30-day Sparks over MCP.',
+    version: SERVICE_VERSION,
+    remoteUrl: `${siteOrigin}/mcp`,
+    agentCardUrl: `${siteOrigin}${AGENT_CARD_PATH}`,
+    ...(federation ? { federation } : {}),
+  };
+}
+
+function cardCacheKey(env: WorkerEnv, requestUrl?: string): string {
+  const siteOrigin = resolveCardSiteOrigin(env, requestUrl);
+  const fed = buildOptionalFederationMetadata(env);
+  return `${siteOrigin}|${fed ? `${fed.issuer}|${fed.jwksUrl}|${fed.audience}` : 'standalone'}`;
+}
+
+export function buildGuildalfAgentCard(env: WorkerEnv, requestUrl?: string): AgentCardDocument {
+  return buildAgentCard(buildGuildalfAgentCardInput(env, requestUrl));
+}
+
+export function buildGuildalfServerCard(env: WorkerEnv, requestUrl?: string): ServerCardDocument {
+  return buildServerCard(buildGuildalfServerCardInput(env, requestUrl));
+}
+
+export async function handleAgentCardRequest(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response | null> {
+  const key = cardCacheKey(env, request.url);
+  let handler = agentCardHandlerCache.get(key);
+  if (!handler) {
+    handler = createAgentCardHandler(buildGuildalfAgentCardInput(env, request.url));
+    setBoundedCache(agentCardHandlerCache, key, handler);
+  }
+  return await handler(request, {});
+}
+
+export async function handleServerCardRequest(
+  request: Request,
+  env: WorkerEnv
+): Promise<Response | null> {
+  const key = cardCacheKey(env, request.url);
+  let handler = serverCardHandlerCache.get(key);
+  if (!handler) {
+    const serverCardInput = buildGuildalfServerCardInput(env, request.url);
+    handler = createServerCardHandler({
+      default: serverCardInput,
+      guildalf: serverCardInput,
+    });
+    setBoundedCache(serverCardHandlerCache, key, handler);
+  }
+  return await handler(request, {});
+}
+
 export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
   const siteUrl = (env.SITE_URL || 'https://community.coloradostartups.org').replace(/\/+$/, '');
   return {
@@ -182,6 +352,8 @@ export function buildMcpCard(env: WorkerEnv): Record<string, unknown> {
       : LATEST_PROTOCOL_VERSION,
     supported_protocol_versions: [...DUAL_SPEC_PROTOCOL_VERSIONS],
     mcp_endpoint: `${siteUrl}/mcp`,
+    agent_card_url: `${siteUrl}${AGENT_CARD_PATH}`,
+    server_card_url: `${siteUrl}/mcp/server-card`,
     stack: ['GitHub', 'Cloudflare Workers + D1 + R2 + Email', 'AI Desktop MCP'],
     privacy: {
       public_financial_figures: false,

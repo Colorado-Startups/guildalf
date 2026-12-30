@@ -16,7 +16,7 @@ import {
   type FounderTrack,
   type TierCode,
 } from './domain.ts';
-import { readAuthenticatedMember, verifyCsrfOrigin } from './auth.ts';
+import { readAuthenticatedMember, verifyCsrfRequest } from './auth.ts';
 import { getMemberProfile, type WorkerEnv } from './db.ts';
 import { getMemberTrophies } from './gamification.ts';
 import { loadGuildMlDsaKeyEntry, resolveGuildRpAndIssuer } from './pq-auth.ts';
@@ -499,7 +499,8 @@ export async function handleBadgeBridgeSync(
     });
   }
 
-  if (!verifyCsrfOrigin(request, env)) {
+  const csrf = await verifyCsrfRequest(request, env);
+  if (!csrf.ok) {
     return new Response(JSON.stringify({ error: 'csrf_origin_mismatch' }), {
       status: 403,
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },

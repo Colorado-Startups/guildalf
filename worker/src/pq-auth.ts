@@ -46,7 +46,7 @@ import { createPqAuthRouter, type PqAuthRouterEnv } from '@colorado-startups/pos
 import {
   issueMemberSessionCookie,
   revokeLegacySessionIfPresent,
-  verifyCsrfOrigin,
+  verifyCsrfRequest,
 } from './auth.ts';
 import {
   getMemberProfile,
@@ -621,7 +621,8 @@ export async function handleWebseidonSso(
     return jsonNoStore({ error: 'forbidden_sso_issuer' }, 403);
   }
 
-  if (!verifyCsrfOrigin(request, env)) {
+  const csrf = await verifyCsrfRequest(request, env);
+  if (!csrf.ok) {
     return jsonNoStore({ error: 'csrf_origin_mismatch' }, 403);
   }
 

@@ -39,8 +39,9 @@ import {
   handleGitHubCallback,
   handleGitHubLoginStart,
   handleLogout,
+  maybeRotateLegacySessionCookie,
   readAuthenticatedMember,
-  verifyCsrfOrigin,
+  verifyCsrfRequest,
 } from './auth.ts';
 import {
   APP_CSS,
@@ -71,7 +72,13 @@ import {
 } from './badge-bridge.ts';
 import { APP_JS } from './static-app.ts';
 import { FAVICON_SVG, getFaviconIcoBytes, getKeeperPngBytes } from './keeper-asset.ts';
-import { buildMcpCard, handleMcpPost } from './mcp.ts';
+import {
+  AGENT_CARD_PATH,
+  buildMcpCard,
+  handleAgentCardRequest,
+  handleMcpPost,
+  handleServerCardRequest,
+} from './mcp.ts';
 import {
   ADVENTURE_KINDS,
   TROPHY_CATALOG,
@@ -146,7 +153,8 @@ async function requireAuthenticatedMutation(
   if (!member) {
     return { ok: false, response: jsonResponse({ error: 'unauthorized' }, 401) };
   }
-  if (!verifyCsrfOrigin(request, env)) {
+  const csrf = await verifyCsrfRequest(request, env);
+  if (!csrf.ok) {
     return { ok: false, response: jsonResponse({ error: 'csrf_origin_mismatch' }, 403) };
   }
   return { ok: true, member };
@@ -521,6 +529,16 @@ export async function routeRequest(
         storage: { d1: Boolean(env.DB), r2: Boolean(env.MEDIA) },
         timestamp: new Date().toISOString(),
       });
+    }
+
+    if (url.pathname === AGENT_CARD_PATH || url.pathname === `${AGENT_CARD_PATH}/`) {
+      const cardRes = await handleAgentCardRequest(request, env);
+      if (cardRes) return cardRes;
+    }
+
+    if (url.pathname === '/mcp/server-card' || (url.pathname.startsWith('/mcp/') && url.pathname.includes('server-card'))) {
+      const serverCardRes = await handleServerCardRequest(request, env);
+      if (serverCardRes) return serverCardRes;
     }
 
     if (url.pathname === '/mcp') {
@@ -1460,7 +1478,8 @@ export async function handleRequest(
   env: WorkerEnv,
   ctx?: { waitUntil(promise: Promise<unknown>): void }
 ): Promise<Response> {
-  const response = await routeRequest(request, env, ctx);
+  const routed = await routeRequest(request, env, ctx);
+  const response = await maybeRotateLegacySessionCookie(request, env, routed);
   if (request.method === 'HEAD') {
     return new Response(null, {
       status: response.status,
