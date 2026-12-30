@@ -112,7 +112,7 @@ export function auditDistHygiene(distDir) {
       }
     }
 
-    if (/(?:^|["'\s(=])\/(?:Users|home)\/|sourceURL=\//.test(text)) {
+    if (/(?:^|["'\s(=`:,])\/(?:Users|home)\/|file:\/\/\/(?:Users|home)\/|sourceURL=\//i.test(text)) {
       errors.push(`${name}: contains workstation path leak or absolute sourceURL`);
     }
 

@@ -83,7 +83,7 @@ test('prepare-bundle builds dist cleanly with Brand Navy #001970 and strict CSP 
         readFileSync(join(tmpDist, file), 'utf8'),
         `desktop-linux/dist/${file} is stale; re-run node desktop-linux/prepare-bundle.mjs`
       );
-      assert.ok(!/(?:^|["'\s(=])\/(?:Users|home)\/|sourceURL=\//.test(content), `Path leak in dist/${file}`);
+      assert.ok(!/(?:^|["'\s(=`:,])\/(?:Users|home)\/|file:\/\/\/(?:Users|home)\/|sourceURL=\//i.test(content), `Path leak in dist/${file}`);
     }
 
     const css = readText('dist/styles.css').toLowerCase();
