@@ -1016,10 +1016,16 @@ export const APP_JS = `'use strict';
   function getSafeNextPath() {
     var params = new URLSearchParams(window.location.search);
     var next = params.get('next');
-    if (!next || next.charAt(0) !== '/' || next.indexOf('//') === 0 || next.indexOf('\\\\') !== -1) {
+    if (!next || next.charAt(0) !== '/' || next.indexOf('//') === 0 || next.indexOf('\\\\') !== -1 || /[\\u0000-\\u001f\\u007f]/.test(next)) {
       return '/';
     }
-    return next;
+    try {
+      var parsed = new URL(next, window.location.origin);
+      if (parsed.origin !== window.location.origin) return '/';
+      return parsed.pathname + parsed.search + parsed.hash;
+    } catch (_err) {
+      return '/';
+    }
   }
 
   function bindPqAuthAndBridge() {

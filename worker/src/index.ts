@@ -282,7 +282,11 @@ async function loadViewerContext(
   };
 }
 
-async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Response> {
+async function handleGitHubWebhook(
+  request: Request,
+  env: WorkerEnv,
+  emitBridgeBestEffort: (payload: Parameters<typeof emitQuestBadgeBridgeEvent>[1]) => void
+): Promise<Response> {
   const bodyResult = await readBoundedText(request);
   if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
 
@@ -325,12 +329,12 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Re
     await syncMemberStreak(env, login);
     const evaluated = await evaluateMemberTrophies(env, login);
     for (const badge of evaluated.newlyUnlocked) {
-      void emitQuestBadgeBridgeEvent(env, {
+      emitBridgeBestEffort({
         memberHandle: login,
         event: 'badge_unlocked',
         badgeSlug: badge.slug,
         badgeName: badge.name,
-      }).catch(() => {});
+      });
     }
   }
 
@@ -354,7 +358,11 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Re
   });
 }
 
-async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Response> {
+async function handleEventsWebhook(
+  request: Request,
+  env: WorkerEnv,
+  emitBridgeBestEffort: (payload: Parameters<typeof emitQuestBadgeBridgeEvent>[1]) => void
+): Promise<Response> {
   const bodyResult = await readBoundedText(request);
   if (!bodyResult.ok) return jsonResponse({ error: bodyResult.error }, bodyResult.status);
 
@@ -399,12 +407,12 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
     await syncMemberStreak(env, handle);
     const evaluated = await evaluateMemberTrophies(env, handle);
     for (const badge of evaluated.newlyUnlocked) {
-      void emitQuestBadgeBridgeEvent(env, {
+      emitBridgeBestEffort({
         memberHandle: handle,
         event: 'badge_unlocked',
         badgeSlug: badge.slug,
         badgeName: badge.name,
-      }).catch(() => {});
+      });
     }
   }
 
@@ -1071,12 +1079,12 @@ export async function routeRequest(
 
     if (url.pathname === '/webhooks/github') {
       if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
-      return await handleGitHubWebhook(request, env);
+      return await handleGitHubWebhook(request, env, emitBridgeBestEffort);
     }
 
     if (url.pathname === '/webhooks/events') {
       if (request.method !== 'POST') return jsonResponse({ error: 'method_not_allowed' }, 405);
-      return await handleEventsWebhook(request, env);
+      return await handleEventsWebhook(request, env, emitBridgeBestEffort);
     }
 
     if (url.pathname === '/webhooks/discourse') {
