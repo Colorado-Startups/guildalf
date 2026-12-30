@@ -11,6 +11,8 @@ import {
   SERVICE_VERSION,
   clampInt,
   normalizeRegionId,
+  normalizeTrackParam,
+  parseReferralLevelParam,
   readBoundedText,
   verifyHmacSha256Hex,
 } from './domain.ts';
@@ -1272,9 +1274,18 @@ export async function routeRequest(
           listTopics(env, { limit: 12 }),
         ]);
         const tab = url.searchParams.get('tab') || 'all';
+        const referralTier = parseReferralLevelParam(url.searchParams.get('level'));
+        const rawTrack = url.searchParams.get('track');
+        const referralTrack = rawTrack
+          ? normalizeTrackParam(rawTrack, 'exploring')
+          : referralTier
+            ? 'revenue_led'
+            : undefined;
         return htmlResponse(
           renderHomePage({
             tab,
+            referralTier: referralTier?.code,
+            referralTrack,
             hudHidden: ctx.hudHidden,
             mainSiteUrl,
             stats,
@@ -1300,7 +1311,10 @@ export async function routeRequest(
       if (url.pathname === '/tiers') {
         const ctx = await loadViewerContext(request, env, url);
         const selectedTier = url.searchParams.get('level') || ctx.viewer.member?.tierCode || 'L0';
-        const selectedTrack = url.searchParams.get('track') || ctx.viewer.member?.track || 'revenue_led';
+        const rawTrack = url.searchParams.get('track');
+        const selectedTrack = rawTrack
+          ? normalizeTrackParam(rawTrack, 'exploring')
+          : ctx.viewer.member?.track || 'revenue_led';
         return htmlResponse(
           renderTiersPage({
             selectedTier,

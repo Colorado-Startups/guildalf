@@ -553,3 +553,73 @@ test('Review fixes: POST /tiers/profile security, step=any, HUD tier preview, gu
     sqlite.close();
   }
 });
+
+test('Referral handoff normalizes ?level=&track= across / and /tiers and preserves host-only cookie isolation', async () => {
+  const { sqlite, env } = createFullD1Harness({ DEMO_MODE: 'true' });
+  try {
+    // 1. /tiers normalizes short and canonical track params and emits waitlist short track param.
+    const capShort = await handleRequest(new Request(`${ORIGIN}/tiers?level=L3&track=capital`), env);
+    assert.equal(capShort.status, 200);
+    const capShortHtml = await capShort.text();
+    assertStrictHtmlSecurityAndSeo(capShortHtml, capShort, '/tiers?level=L3&track=capital');
+    assert.match(capShortHtml, /id="hud-tier">Level 3 Timberline</);
+    assert.match(capShortHtml, /id="hud-track">Capital-Led Track</);
+    assert.match(capShortHtml, /href="\/tiers\?level=L3&track=capital_led" aria-current="true">Capital-Led Track</);
+    assert.match(capShortHtml, /href="https:\/\/coloradostartups\.org\/founders\/\?level=L3&track=capital#waitlist"/);
+
+    const revLower = await handleRequest(new Request(`${ORIGIN}/tiers?level=l2&track=revenue`), env);
+    const revLowerHtml = await revLower.text();
+    assert.match(revLowerHtml, /id="hud-tier">Level 2 Basecamp</);
+    assert.match(revLowerHtml, /id="hud-track">Revenue-Led Track</);
+    assert.match(revLowerHtml, /href="https:\/\/coloradostartups\.org\/founders\/\?level=L2&track=revenue#waitlist"/);
+
+    const capFull = await handleRequest(new Request(`${ORIGIN}/tiers?level=L4&track=capital_led`), env);
+    const capFullHtml = await capFull.text();
+    assert.match(capFullHtml, /id="hud-track">Capital-Led Track</);
+    assert.match(capFullHtml, /href="https:\/\/coloradostartups\.org\/founders\/\?level=L4&track=capital#waitlist"/);
+
+    // 2. Invalid level/track safely falls back to Level 0 Trailhead + Exploring with no XSS.
+    const bogus = await handleRequest(new Request(`${ORIGIN}/tiers?level=bad&track=%3Cscript%3E`), env);
+    const bogusHtml = await bogus.text();
+    assert.equal(bogusHtml.includes('<script>'), false);
+    assert.match(bogusHtml, /id="hud-tier">Level 0 Trailhead</);
+    assert.match(bogusHtml, /id="hud-track">Exploring Track</);
+
+    // 3. Home route renders referral handoff callout only when valid ?level= is present.
+    const homePlainHtml = await (await handleRequest(new Request(`${ORIGIN}/`), env)).text();
+    assert.equal(homePlainHtml.includes('data-referral-handoff'), false);
+
+    const homeRef = await handleRequest(new Request(`${ORIGIN}/?level=L3&track=capital`), env);
+    assert.equal(homeRef.status, 200);
+    const homeRefHtml = await homeRef.text();
+    assertStrictHtmlSecurityAndSeo(homeRefHtml, homeRef, '/?level=L3&track=capital');
+    assert.match(homeRefHtml, /data-referral-handoff="true"/);
+    assert.match(homeRefHtml, /Level 3 Timberline \(Capital-Led Track\)/);
+    assert.match(homeRefHtml, /id="hud-tier">Level 3 Timberline</);
+    assert.match(homeRefHtml, /id="hud-track">Capital-Led Track</);
+    assert.match(homeRefHtml, /href="\/halls\/l3-timberline"/);
+    assert.match(homeRefHtml, /href="\/tiers\?level=L3&track=capital_led"/);
+    assert.match(homeRefHtml, /href="https:\/\/coloradostartups\.org\/founders\/\?level=L3&track=capital#waitlist"/);
+
+    // 4. Demo auth Set-Cookie headers stay strictly host-only (zero Domain= attribute).
+    const demoRes = await handleRequest(
+      new Request(`${ORIGIN}/auth/demo`, {
+        method: 'POST',
+        headers: { origin: ORIGIN },
+      }),
+      env
+    );
+    const setCookies = demoRes.headers.getSetCookie();
+    assert.ok(setCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`)), 'Expected session Set-Cookie header');
+    for (const cookie of setCookies) {
+      assert.equal(/;\s*domain=/i.test(cookie), false, `Cookie must be host-only: ${cookie}`);
+      assert.match(cookie, /;\s*secure/i);
+      assert.match(cookie, /;\s*samesite=lax/i);
+      if (cookie.startsWith(`${SESSION_COOKIE_NAME}=`) || cookie.startsWith('guildalf_pq_session=')) {
+        assert.match(cookie, /;\s*httponly/i);
+      }
+    }
+  } finally {
+    sqlite.close();
+  }
+});
