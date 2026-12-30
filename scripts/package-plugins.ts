@@ -38,7 +38,7 @@ export const EXPECTED_SERVER_NAME = 'io.github.Colorado-Startups/guildalf';
 export const EXPECTED_REPO_URL = 'https://github.com/Colorado-Startups/guildalf';
 export const PLUGIN_VERSION = '0.3.0';
 
-const OPENAI_CLIENT_ID = resolveClientId('chatgpt');
+const OPENAI_CLIENT_ID = 'openai';
 const LOCAL_LLM_CLIENT_ID = resolveClientId('ollmcp');
 const RECIPE_URL_PLACEHOLDER = 'https://mcp.invalid/mcp-placeholder';
 const EXCLUDED_KIT_CLIENTS = new Set(['cursor']);
@@ -55,16 +55,22 @@ function isGuildalfPackagedClient(client: AiClientEntry): boolean {
 
 function toSurfaceIds(client: AiClientEntry): string[] {
   if (client.remoteConfigKind === 'tomlMcpServers' && client.id !== OPENAI_CLIENT_ID) {
-    return [client.aliases.includes('grok-build') ? 'grok-build' : client.id];
+    return [client.aliases.find((a) => a.endsWith('-build')) ?? client.id];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
-    return ['copilot'];
+    const cliAlias = client.aliases.find((a) => a.endsWith('-cli'));
+    return [cliAlias ? cliAlias.replace(/-cli$/, '') : client.id];
   }
   if (client.configFormat === 'json' && client.remoteConfigKind === 'mcpServers' && client.remoteCliTemplate === null) {
     return [client.id, ...client.aliases];
   }
   return [client.id];
 }
+
+const VSCODE_SURFACE_ID = (() => {
+  const client = AI_CLIENTS.find((entry) => entry.remoteConfigKind === 'vscodeServers');
+  return client ? toSurfaceIds(client)[0] : '';
+})();
 
 const derivedKitSurfaces = AI_CLIENTS.filter(isGuildalfPackagedClient);
 const leadKitSurface = derivedKitSurfaces.find((client) => client.id === OPENAI_CLIENT_ID);
@@ -132,7 +138,7 @@ const SECRET_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
 
 function resolveKitClientForSurface(surfaceId: SurfaceId): AiClientEntry | null {
   if (surfaceId === 'mcp-registry') return null;
-  if (surfaceId === 'copilot') {
+  if (surfaceId === VSCODE_SURFACE_ID) {
     return AI_CLIENTS.find((c) => c.remoteConfigKind === 'vscodeServers') || null;
   }
   return getClient(surfaceId);
@@ -153,12 +159,19 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
     return ['.claude-plugin/plugin.json', '.mcp.json', 'skills/guildalf/SKILL.md'];
   }
   if (kitClient.configFormat === 'portal') {
-    return [`${surfaceId}-manifest.json`, 'color.png', 'outline.png', 'OAUTH-PKCE.md'];
+    if (kitClient.docUrl.includes('microsoft.com')) {
+      return [`${surfaceId}-manifest.json`, 'color.png', 'outline.png', 'OAUTH-PKCE.md'];
+    }
+    return ['SETUP.md'];
   }
   if (kitClient.aliases.includes('agy')) {
     return ['plugin.json', 'mcp_config.json', 'assets/logo.svg', 'rules/guildalf.md', 'skills/guildalf/SKILL.md'];
   }
   if (kitClient.remoteConfigKind === 'opencodeMcp') {
+    const configFile = kitClient.configPath.split('/').pop() || 'mcp.json';
+    if (configFile !== 'opencode.json') {
+      return [configFile, 'skills/guildalf/SKILL.md'];
+    }
     return ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'];
   }
   if (kitClient.remoteConfigKind === 'tomlMcpServers') {
@@ -371,13 +384,13 @@ export function validateSkillMarkdown(markdown: string): string[] {
   return errors;
 }
 
-function buildAntigravityRulesMarkdown(mcpUrl: string): string {
+function buildAgyRulesMarkdown(mcpUrl: string, clientName: string): string {
   return [
     '---',
     'trigger: always_on',
     '---',
     '',
-    '# Guildalf (Antigravity Rules)',
+    `# Guildalf (${clientName} Rules)`,
     '',
     'Target MCP config path: `~/.gemini/config/mcp_config.json` (`mcpServers.guildalf.serverUrl`).',
     `Remote endpoint: \`${mcpUrl}\` (Streamable HTTP).`,
@@ -392,7 +405,7 @@ function buildAntigravityRulesMarkdown(mcpUrl: string): string {
   ].join('\n');
 }
 
-function buildAntigravityLogoSvg(): string {
+function buildAgyLogoSvg(): string {
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Guildalf">',
     '  <rect x="12" y="12" width="104" height="104" rx="22" fill="#001970"/>',
@@ -459,9 +472,9 @@ function buildSolidPng(width: number, height: number, rgba: readonly [number, nu
   return out;
 }
 
-function buildM365OAuthNotes(mcpUrl: string): string {
+function buildM365OAuthNotes(mcpUrl: string, clientName: string): string {
   return [
-    '# Guildalf Microsoft 365 Copilot OAuth 2.1 PKCE Setup',
+    `# Guildalf ${clientName} OAuth 2.1 PKCE Setup`,
     '',
     `- **Remote MCP Endpoint**: \`${mcpUrl}\``,
     '- **Auth Type**: `OAuthPluginVault` (`PKCE` S256, zero client secrets stored in `m365-copilot-manifest.json`)',
@@ -470,7 +483,26 @@ function buildM365OAuthNotes(mcpUrl: string): string {
     '',
     '1. Register the OAuth 2.1 PKCE client in Microsoft Teams Developer Portal.',
     '2. Store the returned vault reference ID as `referenceId` (`guildalf-oauth-pkce`) in the Teams app manifest.',
-    '3. Keep `private_metric_usd` server-only; never request or cache financial metrics in Copilot extensions.',
+    `3. Keep \`private_metric_usd\` server-only; never request or cache financial metrics in ${clientName} extensions.`,
+    '',
+  ].join('\n');
+}
+
+function buildPortalSetupMarkdown(
+  kitClient: AiClientEntry,
+  steps: readonly string[],
+  mcpUrl: string
+): string {
+  return [
+    `# Guildalf ${kitClient.name} Setup`,
+    '',
+    `- **Remote MCP Endpoint**: \`${mcpUrl}\``,
+    `- **Portal Path**: \`${kitClient.configPath}\``,
+    `- **Documentation**: ${kitClient.docUrl}`,
+    '',
+    '## Setup Steps',
+    '',
+    ...steps.map((step, index) => `${index + 1}. ${step}`),
     '',
   ].join('\n');
 }
@@ -671,6 +703,10 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     }
 
     if (kitClient.configFormat === 'portal') {
+      if (!kitClient.docUrl.includes('microsoft.com')) {
+        queueFile(planned, `${surface}/SETUP.md`, buildPortalSetupMarkdown(kitClient, recipe.steps, mcpUrl));
+        continue;
+      }
       queueJson(planned, `${surface}/${surface}-manifest.json`, {
         $schema: 'https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json',
         manifestVersion: '1.30',
@@ -714,13 +750,13 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       });
       queueFile(planned, `${surface}/color.png`, buildSolidPng(192, 192, [0, 25, 112, 255]));
       queueFile(planned, `${surface}/outline.png`, buildSolidPng(32, 32, [255, 255, 255, 255]));
-      queueFile(planned, `${surface}/OAUTH-PKCE.md`, buildM365OAuthNotes(mcpUrl));
+      queueFile(planned, `${surface}/OAUTH-PKCE.md`, buildM365OAuthNotes(mcpUrl, kitClient.name));
       continue;
     }
 
     if (kitClient.aliases.includes('agy')) {
       queueJson(planned, `${surface}/plugin.json`, {
-        $schema: 'https://antigravity.google/schemas/v1/plugin.json',
+        $schema: `https://${kitClient.id}.google/schemas/v1/plugin.json`,
         name: 'guildalf',
         displayName: 'Guildalf',
         version: PLUGIN_VERSION,
@@ -747,13 +783,19 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
           },
         },
       });
-      queueFile(planned, `${surface}/assets/logo.svg`, buildAntigravityLogoSvg());
-      queueFile(planned, `${surface}/rules/guildalf.md`, buildAntigravityRulesMarkdown(mcpUrl));
+      queueFile(planned, `${surface}/assets/logo.svg`, buildAgyLogoSvg());
+      queueFile(planned, `${surface}/rules/guildalf.md`, buildAgyRulesMarkdown(mcpUrl, kitClient.name));
       queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
       continue;
     }
 
     if (kitClient.remoteConfigKind === 'opencodeMcp') {
+      const configFile = kitClient.configPath.split('/').pop() || 'mcp.json';
+      if (configFile !== 'opencode.json') {
+        queueFile(planned, `${surface}/${configFile}`, `${renderRemoteConfig()}\n`);
+        queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+        continue;
+      }
       queueJson(planned, `${surface}/package.json`, {
         name: `guildalf-${surface}-plugin`,
         version: PLUGIN_VERSION,
@@ -807,6 +849,10 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
     }
 
     if (kitClient.configFormat === 'yaml') {
+      if (kitClient.remoteConfigKind === 'hermesYaml') {
+        queueFile(planned, `${surface}/config.yaml`, `${renderRemoteConfig()}\n`);
+        continue;
+      }
       queueFile(
         planned,
         `${surface}/config.yaml`,

@@ -198,6 +198,34 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     assert.match(gooseYaml, /type:\s*streamable_http/);
     assert.ok(gooseYaml.includes(customMcpUrl));
 
+    // Hermes Agent (mcp_servers YAML, not Goose extensions YAML)
+    const hermesYaml = readFileSync(join(outDir, 'hermes/config.yaml'), 'utf8');
+    assert.match(hermesYaml, /^mcp_servers:/m);
+    assert.equal(hermesYaml.includes('extensions:'), false);
+    assert.ok(hermesYaml.includes(`url: "${customMcpUrl}"`));
+    assert.match(hermesYaml, /auth:\s*oauth/);
+
+    // Kilo Code (kilo.json with Kilo mcp.<slug> schema, not opencode.json)
+    assert.equal(existsSync(join(outDir, 'kilo/kilo.json')), true);
+    assert.equal(existsSync(join(outDir, 'kilo/opencode.json')), false);
+    const kiloCfg = JSON.parse(readFileSync(join(outDir, 'kilo/kilo.json'), 'utf8')) as {
+      mcp: { guildalf: { type: string; url: string }; servers?: unknown };
+    };
+    assert.equal(kiloCfg.mcp.guildalf.type, 'remote');
+    assert.equal(kiloCfg.mcp.guildalf.url, customMcpUrl);
+    assert.equal(Object.hasOwn(kiloCfg.mcp, 'servers'), false);
+
+    // BoodleBox (SETUP.md portal guide, not Teams manifest)
+    assert.equal(existsSync(join(outDir, 'boodlebox/SETUP.md')), true);
+    assert.equal(existsSync(join(outDir, 'boodlebox/boodlebox-manifest.json')), false);
+    assert.equal(existsSync(join(outDir, 'boodlebox/OAUTH-PKCE.md')), false);
+    const boodleSetup = readFileSync(join(outDir, 'boodlebox/SETUP.md'), 'utf8');
+    assert.ok(boodleSetup.includes('BoodleBox'));
+    assert.ok(boodleSetup.includes('Banks > Connectors'));
+    assert.ok(boodleSetup.includes(customMcpUrl));
+    assert.equal(boodleSetup.includes('MicrosoftTeams.schema.json'), false);
+    assert.equal(boodleSetup.includes('OAuthPluginVault'), false);
+
     // 11) Zed Desktop
     const zedToml = readFileSync(join(outDir, 'zed/extension.toml'), 'utf8');
     assert.match(zedToml, /\[context_servers\.guildalf\]/);

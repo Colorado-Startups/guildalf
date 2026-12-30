@@ -151,6 +151,26 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
   const chatgptApp = JSON.parse(new TextDecoder().decode(parsed.get('openai/chatgpt-app.json')!.data));
   assert.equal(Object.hasOwn(chatgptApp.mcp, 'oauth_protected_resource'), false);
 
+  const hermesYaml = new TextDecoder().decode(parsed.get('hermes/config.yaml')!.data);
+  assert.match(hermesYaml, /^mcp_servers:/m);
+  assert.equal(hermesYaml.includes('extensions:'), false);
+  assert.ok(hermesYaml.includes('https://community.coloradostartups.org/mcp'));
+
+  assert.equal(parsed.has('kilo/kilo.json'), true);
+  assert.equal(parsed.has('kilo/opencode.json'), false);
+  const kiloCfg = JSON.parse(new TextDecoder().decode(parsed.get('kilo/kilo.json')!.data));
+  assert.equal(kiloCfg.mcp.guildalf.type, 'remote');
+  assert.equal(kiloCfg.mcp.guildalf.url, 'https://community.coloradostartups.org/mcp');
+  assert.equal(Object.hasOwn(kiloCfg.mcp, 'servers'), false);
+
+  assert.equal(parsed.has('boodlebox/SETUP.md'), true);
+  assert.equal(parsed.has('boodlebox/boodlebox-manifest.json'), false);
+  const boodleSetup = new TextDecoder().decode(parsed.get('boodlebox/SETUP.md')!.data);
+  assert.ok(boodleSetup.includes('BoodleBox'));
+  assert.ok(boodleSetup.includes('Banks > Connectors'));
+  assert.ok(boodleSetup.includes('https://community.coloradostartups.org/mcp'));
+  assert.equal(boodleSetup.includes('MicrosoftTeams.schema.json'), false);
+
   const m365Manifest = JSON.parse(
     new TextDecoder().decode(parsed.get('m365-copilot/m365-copilot-manifest.json')!.data)
   );

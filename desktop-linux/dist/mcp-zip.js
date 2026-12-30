@@ -33,7 +33,9 @@ function resolveKitClientForSurface(surfaceId           )                       
 function defaultConfigFileForSurface(surfaceId           , kitClient                      )         {
   if (surfaceId === 'mcp-registry') return 'server.json';
   if (!kitClient) return 'mcp.json';
-  if (kitClient.configFormat === 'portal') return `${surfaceId}-manifest.json`;
+  if (kitClient.configFormat === 'portal') {
+    return kitClient.docUrl.includes('microsoft.com') ? `${surfaceId}-manifest.json` : 'SETUP.md';
+  }
   if (kitClient.remoteConfigKind === 'vscodeServers') return 'mcp-config.json';
   if (kitClient.id === OPENAI_CLIENT_ID) return 'mcp.json';
   if (kitClient.remoteConfigKind === 'tomlMcpServers') return 'mcp.json';
@@ -341,6 +343,21 @@ export function buildMcpBundleEntries(input                  )                  
     const renderRemoteConfig = () => recipe.remoteConfig.replaceAll(RECIPE_URL_PLACEHOLDER, () => mcpUrl);
 
     if (kitClient.configFormat === 'portal') {
+      if (!kitClient.docUrl.includes('microsoft.com')) {
+        entries[`${surfaceId}/SETUP.md`] = [
+          `# ${communityName} ${kitClient.name} Setup`,
+          '',
+          `- Remote MCP Endpoint: \`${mcpUrl}\``,
+          `- Portal Path: \`${kitClient.configPath}\``,
+          `- Documentation: ${kitClient.docUrl}`,
+          '',
+          '## Setup Steps',
+          '',
+          ...recipe.steps.map((step, index) => `${index + 1}. ${step}`),
+          '',
+        ].join('\n');
+        continue;
+      }
       entries[`${surfaceId}/${surfaceId}-manifest.json`] = json({
         $schema: 'https://developer.microsoft.com/en-us/json-schemas/teams/v1.30/MicrosoftTeams.schema.json',
         manifestVersion: '1.30',
@@ -410,6 +427,10 @@ export function buildMcpBundleEntries(input                  )                  
     }
 
     if (kitClient.configFormat === 'yaml') {
+      if (kitClient.remoteConfigKind === 'hermesYaml') {
+        entries[`${surfaceId}/config.yaml`] = `${renderRemoteConfig()}\n`;
+        continue;
+      }
       entries[`${surfaceId}/config.yaml`] = [
         'extensions:',
         '  guildalf:',
@@ -441,6 +462,12 @@ export function buildMcpBundleEntries(input                  )                  
     }
 
     if (kitClient.remoteConfigKind === 'opencodeMcp') {
+      const configFile = kitClient.configPath.split('/').pop() || 'mcp.json';
+      if (configFile !== 'opencode.json') {
+        entries[`${surfaceId}/${configFile}`] = `${renderRemoteConfig()}\n`;
+        entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+        continue;
+      }
       entries[`${surfaceId}/package.json`] = json({
         name: `guildalf-${surfaceId}-plugin`,
         version: PLUGIN_VERSION,
