@@ -76,7 +76,7 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     const customMcpUrl = 'https://guildalf-demo.coloradostartups.workers.dev/mcp';
     const result = packagePlugins({ outDir, mcpUrl: customMcpUrl, repoRoot: REPO_ROOT });
 
-    assert.equal(result.surfaces.length, 13);
+    assert.equal(result.surfaces.length, 25);
     assert.deepEqual(result.surfaces, SURFACE_IDS);
     assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
 
@@ -187,7 +187,7 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     assert.equal(lmMcp.mcpServers.guildalf.url, customMcpUrl);
 
     // 9) AnythingLLM
-    const anythingMcp = JSON.parse(readFileSync(join(outDir, 'anythingllm/anythingllm_mcp_servers.json'), 'utf8')) as {
+    const anythingMcp = JSON.parse(readFileSync(join(outDir, 'anythingllm/mcp.json'), 'utf8')) as {
       mcpServers: { guildalf: { type: string; url: string } };
     };
     assert.equal(anythingMcp.mcpServers.guildalf.type, 'streamable');
@@ -225,7 +225,7 @@ test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings ac
   for (const testUrl of ['http://127.0.0.1:8787/mcp', 'https://guild.example.org/mcp?tenant=demo']) {
     withTempDir((outDir) => {
       const result = packagePlugins({ outDir, mcpUrl: testUrl, repoRoot: REPO_ROOT });
-      assert.equal(result.surfaces.length, 13);
+      assert.equal(result.surfaces.length, 25);
       assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
 
       const codexToml = readFileSync(join(outDir, 'openai/.codex/config.toml'), 'utf8');
@@ -278,7 +278,7 @@ test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere'
     'guild.coloradostartups.org',
     'community.coloradostartups.org',
     'guildalf-demo.coloradostartups.workers.dev',
-    'deepseek.com.example.org',
+    'safe-host.example.org',
     'localhost',
   ]) {
     assert.equal(isBlockedPrcHost(allowedHost), false);
@@ -287,7 +287,7 @@ test('PRC domain guardrail blocks .cn, apex, and subdomain PRC hosts everywhere'
   assert.equal(DEFAULT_MCP_URL, 'https://guild.coloradostartups.org/mcp');
   assert.doesNotThrow(() => validateMcpUrl('https://guild.coloradostartups.org/mcp'));
   assert.doesNotThrow(() => validateMcpUrl('https://community.coloradostartups.org/mcp'));
-  assert.doesNotThrow(() => validateMcpUrl('https://deepseek.com.example.org/mcp'));
+  assert.doesNotThrow(() => validateMcpUrl('https://safe-host.example.org/mcp'));
 });
 
 test('packager excludes discourse/ and repo AGENTS.md/CLAUDE.md and --check catches leaks', () => {
@@ -355,7 +355,7 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
   });
   const parsedCheck = JSON.parse(stdoutCheck) as { status: string; surfaces: number };
   assert.equal(parsedCheck.status, 'ok');
-  assert.equal(parsedCheck.surfaces, 13);
+  assert.equal(parsedCheck.surfaces, 25);
 
   withTempDir((cliOut) => {
     const stdoutEmit = execFileSync(
@@ -371,7 +371,7 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
     );
     const parsedEmit = JSON.parse(stdoutEmit) as { status: string; surfaces: number; mcpUrl: string };
     assert.equal(parsedEmit.status, 'ok');
-    assert.equal(parsedEmit.surfaces, 13);
+    assert.equal(parsedEmit.surfaces, 25);
     assert.equal(parsedEmit.mcpUrl, 'https://guild.example.org/mcp');
     assert.deepEqual(validateEmittedArtifacts(cliOut, { repoRoot: REPO_ROOT }), []);
 

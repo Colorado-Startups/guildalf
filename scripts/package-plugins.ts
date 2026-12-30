@@ -55,7 +55,7 @@ function isGuildalfPackagedClient(client: AiClientEntry): boolean {
 
 function toSurfaceIds(client: AiClientEntry): string[] {
   if (client.remoteConfigKind === 'tomlMcpServers' && client.id !== OPENAI_CLIENT_ID) {
-    return [client.aliases[0]];
+    return [client.aliases.includes('grok-build') ? 'grok-build' : client.id];
   }
   if (client.remoteConfigKind === 'vscodeServers') {
     return ['copilot'];
