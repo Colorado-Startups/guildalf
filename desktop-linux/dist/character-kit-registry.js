@@ -1957,7 +1957,6 @@ function validateRegistry(registry = FROZEN_AI_CLIENTS_DATA, oauthRegistry = FRO
 return { REGISTRY_VERSION, CHECKED_AT, AI_CLIENTS, AI_CLIENT_IDS, OAUTH_PROVIDERS_VERSION, OAUTH_PROVIDERS_CHECKED_AT, OAUTH_PROVIDERS, OAUTH_PROVIDER_IDS, CLIENT_TIERS, FEATURED_GROUPS, AI_CLIENT_AUTH_MODES, DEFAULT_AI_CONNECTOR_SCOPES, OAUTH_PROVIDER_TIERS, PRC_EXCLUDED_TOKENS, PRC_BLOCKED_DOMAINS, isBlockedPrcHost, isAllowedAiClient, FEATURED_OPEN_CLIENT_IDS, FEATURED_CLOSED_CLIENT_IDS, FEATURED_CLIENT_IDS, FEATURED_OPEN_CLIENTS, FEATURED_CLOSED_CLIENTS, resolveClientId, getClient, isOAuthProviderId, getOAuthProvider, filterClientsForApp, validateOAuthProvidersRegistry, groupOAuthProvidersByTier, renderClientRecipe, groupClientsByTier, getFeaturedClients, validateRegistry };
 })();
 export const { REGISTRY_VERSION, CHECKED_AT, AI_CLIENTS, AI_CLIENT_IDS, OAUTH_PROVIDERS_VERSION, OAUTH_PROVIDERS_CHECKED_AT, OAUTH_PROVIDERS, OAUTH_PROVIDER_IDS, CLIENT_TIERS, FEATURED_GROUPS, AI_CLIENT_AUTH_MODES, DEFAULT_AI_CONNECTOR_SCOPES, OAUTH_PROVIDER_TIERS, PRC_EXCLUDED_TOKENS, PRC_BLOCKED_DOMAINS, isBlockedPrcHost, isAllowedAiClient, FEATURED_OPEN_CLIENT_IDS, FEATURED_CLOSED_CLIENT_IDS, FEATURED_CLIENT_IDS, FEATURED_OPEN_CLIENTS, FEATURED_CLOSED_CLIENTS, resolveClientId, getClient, isOAuthProviderId, getOAuthProvider, filterClientsForApp, validateOAuthProvidersRegistry, groupOAuthProvidersByTier, renderClientRecipe, groupClientsByTier, getFeaturedClients, validateRegistry } = __aac;
-const { isAllowedAiClient, isBlockedPrcHost } = __aac;
 // SPDX-License-Identifier: Apache-2.0
 // Pure portable ESM facade re-exporting @colorado-startups/ai-application-connectors/registry
 // alongside Hero Agent registry/oss-stack.json (Cloudflare Workers, webviews, and Node >=24).
@@ -2878,11 +2877,3 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
     checkedAt: stack.checkedAt,
   };
 }
-
-export {
-  WORKERS_AI_REGISTRY,
-  WORKERS_AI_MODELS,
-  getWorkersAiModel,
-  validateWorkersAiModelId,
-  validateWorkersAiRegistry,
-} from './workers-ai.mjs';

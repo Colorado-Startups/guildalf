@@ -79,13 +79,13 @@ export function buildBrowserRegistryModule() {
   const kitBody = kitRaw
     .replace(/import\s*\{[\s\S]*?\}\s*from\s*['"]@colorado-startups\/ai-application-connectors\/registry['"];?/, '')
     .replace(/export\s*\*\s*from\s*['"]@colorado-startups\/ai-application-connectors\/registry['"];?/, '')
+    .replace(/export\s*\{[\s\S]*?\}\s*from\s*['"]\.\/workers-ai\.mjs['"];?/g, '')
     .replace(/import\s+ossStackData\s+from\s+['"]\.\/oss-stack\.json['"][^;\n]*;?/, () => `const ossStackData = ${ossJson};`)
     .replace(/\bstructuredClone\s*\(\s*ossStackData\s*\)/g, () => 'ossStackData');
   return [
     '// GENERATED FROM @colorado-startups/character-kit/registry -- DO NOT EDIT BY HAND',
     `const __aac = (() => {\n${aacBody}\nreturn { ${aacExports.join(', ')} };\n})();`,
     `export const { ${aacExports.join(', ')} } = __aac;`,
-    'const { isAllowedAiClient, isBlockedPrcHost } = __aac;',
     kitBody.trim(),
     '',
   ].join('\n');

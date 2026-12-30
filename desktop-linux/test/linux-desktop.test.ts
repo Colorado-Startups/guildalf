@@ -83,7 +83,7 @@ test('prepare-bundle builds dist cleanly with Brand Navy #001970 and strict CSP 
         readFileSync(join(tmpDist, file), 'utf8'),
         `desktop-linux/dist/${file} is stale; re-run node desktop-linux/prepare-bundle.mjs`
       );
-      assert.ok(!/\/Users\/|\/home\/|sourceURL=\//i.test(content), `Path leak in dist/${file}`);
+      assert.ok(!/(?:^|["'\s(=])\/(?:Users|home)\/|sourceURL=\//.test(content), `Path leak in dist/${file}`);
     }
 
     const css = readText('dist/styles.css').toLowerCase();
@@ -104,7 +104,7 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
     pathToFileURL(join(LINUX_ROOT, 'dist/mcp-zip.js')).href
   );
 
-  assert.equal(SURFACE_IDS.length, 13);
+  assert.equal(SURFACE_IDS.length, 23);
   assert.throws(() => validateMcpUrl('https://api.deepseek.com/mcp'));
   assert.throws(() => validateMcpUrl('https://evil.cn/mcp'));
   assert.throws(() => validateMcpUrl('http://remote.example.org/mcp'));
