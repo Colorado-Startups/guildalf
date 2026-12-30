@@ -2,8 +2,14 @@
 // GitHub OAuth, explicit Demo Guest auth, HMAC-SHA256 session cookies, and CSRF/Origin verification.
 
 import {
-  SHA256_HEX_SIGNATURE_RE,
-  signHmacSha256Hex,
+  checkOriginAndCsrf,
+  formatSessionCookie as formatKitSessionCookie,
+  parseCookies,
+  signHmacSha256,
+  timingSafeEqual,
+  verifyHmacSha256,
+} from '@colorado-startups/character-kit/worker';
+import {
   verifyHmacSha256Hex,
 } from './domain.ts';
 import {
@@ -13,6 +19,7 @@ import {
   deleteSessionRecord,
   getMemberProfile,
   isAiAgentMemberHandle,
+  readSessionExpiry,
   readSessionMember,
   upsertMemberFromOAuth,
 } from './db.ts';
@@ -21,12 +28,16 @@ import {
   revokePqSessionIfPresent,
 } from './pq-auth.ts';
 
+export { parseCookies };
+
 export const SESSION_COOKIE_NAME = 'guildalf_session';
 export const OAUTH_STATE_COOKIE_NAME = 'guildalf_oauth_state';
 export const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60; // 1209600 seconds (14 days)
 export const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 export const DEMO_GUEST_HANDLE = 'demo-founder';
 export const DEMO_GUEST_DISPLAY_NAME = 'Demo Founder';
+export const SESSION_SIGNATURE_BASE64URL_RE = /^[A-Za-z0-9_-]{43}$/;
+export type SessionCookieFormat = 'base64url' | 'legacy_hex';
 
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const GITHUB_HANDLE_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/;
@@ -47,46 +58,20 @@ async function sha256Hex(value: string): Promise<string> {
   return bytesToHex(new Uint8Array(digest));
 }
 
-async function constantTimeEqual(aValue: string, bValue: string): Promise<boolean> {
-  if (!aValue || !bValue) return false;
-  const encoder = new TextEncoder();
-  const [aDigest, bDigest] = await Promise.all([
-    crypto.subtle.digest('SHA-256', encoder.encode(aValue)),
-    crypto.subtle.digest('SHA-256', encoder.encode(bValue)),
-  ]);
-  const a = new Uint8Array(aDigest);
-  const b = new Uint8Array(bDigest);
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
-}
-
-export function parseCookies(request: Request): Map<string, string> {
-  const cookies = new Map<string, string>();
-  const rawHeader = request.headers.get('cookie');
-  if (!rawHeader) return cookies;
-
-  for (const part of rawHeader.split(';')) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    const eqIndex = trimmed.indexOf('=');
-    if (eqIndex <= 0) continue;
-    const name = trimmed.slice(0, eqIndex).trim();
-    const val = trimmed.slice(eqIndex + 1).trim();
-    if (name) cookies.set(name, val);
-  }
-  return cookies;
-}
-
 function formatSessionCookie(value: string, maxAgeSeconds: number): string {
-  return `${SESSION_COOKIE_NAME}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+  return formatKitSessionCookie(SESSION_COOKIE_NAME, value, maxAgeSeconds, {
+    sameSite: 'Lax',
+    path: '/',
+    secure: true,
+  });
 }
 
 function formatOAuthStateCookie(value: string, maxAgeSeconds: number): string {
-  return `${OAUTH_STATE_COOKIE_NAME}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAgeSeconds}`;
+  return formatKitSessionCookie(OAUTH_STATE_COOKIE_NAME, value, maxAgeSeconds, {
+    sameSite: 'Lax',
+    path: '/',
+    secure: true,
+  });
 }
 
 function jsonNoStore(payload: unknown, status = 200, setCookies: string[] = []): Response {
@@ -111,17 +96,12 @@ function resolveAppOrigin(request: Request, env: WorkerEnv): string {
   return new URL(request.url).origin;
 }
 
-export function verifyCsrfOrigin(request: Request, env: WorkerEnv): boolean {
-  const method = request.method.toUpperCase();
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
-    return true;
-  }
-
+function resolveAllowedOrigins(request: Request, env: WorkerEnv): string[] {
   const allowedOrigins = new Set<string>();
   try {
     allowedOrigins.add(new URL(request.url).origin);
   } catch {
-    return false;
+    return [];
   }
   if (env.SITE_URL) {
     try {
@@ -130,63 +110,172 @@ export function verifyCsrfOrigin(request: Request, env: WorkerEnv): boolean {
       // Ignore malformed SITE_URL and rely on request URL origin.
     }
   }
+  return [...allowedOrigins];
+}
 
-  const originHeader = request.headers.get('origin');
-  if (originHeader !== null) {
-    if (!originHeader || originHeader === 'null') return false;
-    try {
-      return allowedOrigins.has(new URL(originHeader).origin);
-    } catch {
-      return false;
+export async function verifyCsrfRequest(
+  request: Request,
+  env: WorkerEnv
+): Promise<{ ok: true } | { ok: false; status: 403; error: string }> {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return { ok: true };
+  }
+
+  const allowedOrigins = resolveAllowedOrigins(request, env);
+  if (allowedOrigins.length === 0) {
+    return { ok: false, status: 403, error: 'invalid_origin' };
+  }
+
+  for (const allowedOrigin of allowedOrigins) {
+    const result = await checkOriginAndCsrf(request, allowedOrigin);
+    if (result.ok) {
+      return { ok: true };
+    }
+    if (result.error === 'forbidden_fetch_site' || result.error === 'missing_origin') {
+      return { ok: false, status: 403, error: result.error };
     }
   }
+  return { ok: false, status: 403, error: 'invalid_origin' };
+}
 
-  const refererHeader = request.headers.get('referer');
-  if (!refererHeader) return false;
-  try {
-    return allowedOrigins.has(new URL(refererHeader).origin);
-  } catch {
+export function verifyCsrfOrigin(request: Request, env: WorkerEnv): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+
+  const allowedOrigins = resolveAllowedOrigins(request, env);
+  if (allowedOrigins.length === 0) {
     return false;
   }
+
+  const sfs = request.headers.get('sec-fetch-site');
+  if (sfs !== null && sfs !== 'same-origin') {
+    return false;
+  }
+
+  const originHeader = request.headers.get('origin');
+  if (!originHeader || originHeader === 'null') {
+    return false;
+  }
+  return allowedOrigins.includes(originHeader);
 }
 
 export async function signSessionToken(
   secret: string,
   rawToken: string,
-  signer: (secret: string, body: string) => Promise<string> = signHmacSha256Hex
+  signer: (secret: string, body: string) => Promise<string> = signHmacSha256
 ): Promise<string> {
   if (!HEX_64_RE.test(rawToken)) {
     throw new Error('invalid_session_token_format');
   }
   const signature = await signer(secret, rawToken);
-  if (!SHA256_HEX_SIGNATURE_RE.test(signature)) {
+  if (!SESSION_SIGNATURE_BASE64URL_RE.test(signature)) {
     throw new Error('session_signature_format_mismatch');
   }
-  const sigHex = signature.slice('sha256='.length);
-  return `${rawToken}.${sigHex}`;
+  return `${rawToken}.${signature}`;
+}
+
+export async function verifySignedSessionCookieWithFormat(
+  secret: string | undefined,
+  cookieValue: string | undefined
+): Promise<{ rawToken: string; format: SessionCookieFormat } | null> {
+  if (!secret || !cookieValue) return null;
+  const parts = cookieValue.split('.');
+  if (parts.length !== 2) return null;
+  const [rawToken, sig] = parts;
+  if (!HEX_64_RE.test(rawToken)) return null;
+
+  if (SESSION_SIGNATURE_BASE64URL_RE.test(sig)) {
+    if (secret.length < 16) return null;
+    const valid = await verifyHmacSha256(secret, rawToken, sig);
+    return valid ? { rawToken, format: 'base64url' } : null;
+  }
+
+  if (HEX_64_RE.test(sig)) {
+    const valid = await verifyHmacSha256Hex(secret, rawToken, `sha256=${sig}`);
+    return valid ? { rawToken, format: 'legacy_hex' } : null;
+  }
+
+  return null;
 }
 
 export async function verifySignedSessionCookie(
   secret: string | undefined,
   cookieValue: string | undefined
 ): Promise<string | null> {
-  if (!secret || !cookieValue) return null;
-  const dotIndex = cookieValue.indexOf('.');
-  if (dotIndex <= 0) return null;
-  const rawToken = cookieValue.slice(0, dotIndex);
-  const sigHex = cookieValue.slice(dotIndex + 1);
-  if (!HEX_64_RE.test(rawToken) || !HEX_64_RE.test(sigHex)) {
-    return null;
+  const verified = await verifySignedSessionCookieWithFormat(secret, cookieValue);
+  return verified?.rawToken ?? null;
+}
+
+export async function maybeRotateLegacySessionCookie(
+  request: Request,
+  env: WorkerEnv,
+  response: Response
+): Promise<Response> {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET)) {
+    return response;
   }
-  const valid = await verifyHmacSha256Hex(secret, rawToken, `sha256=${sigHex}`);
-  return valid ? rawToken : null;
+  if (response.status < 200 || response.status >= 400) {
+    return response;
+  }
+  const cacheControl = (response.headers.get('cache-control') || '').toLowerCase();
+  if (cacheControl.includes('public')) {
+    return response;
+  }
+  if (response.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`))) {
+    return response;
+  }
+
+  try {
+    const rawCookie = parseCookies(request).get(SESSION_COOKIE_NAME);
+    if (!rawCookie) return response;
+
+    const verified = await verifySignedSessionCookieWithFormat(env.SESSION_SECRET, rawCookie);
+    if (!verified || verified.format !== 'legacy_hex') {
+      return response;
+    }
+
+    const expiresAt = await readSessionExpiry(env, await sha256Hex(verified.rawToken));
+    if (!expiresAt) return response;
+
+    const parsedExpiryMs = Date.parse(expiresAt);
+    const remainingSeconds = Number.isNaN(parsedExpiryMs)
+      ? SESSION_TTL_SECONDS
+      : Math.max(1, Math.min(SESSION_TTL_SECONDS, Math.floor((parsedExpiryMs - Date.now()) / 1000)));
+
+    const upgradedValue = await signSessionToken(env.SESSION_SECRET, verified.rawToken);
+    const headers = new Headers(response.headers);
+    headers.append('set-cookie', formatSessionCookie(upgradedValue, remainingSeconds));
+    if (!cacheControl) {
+      headers.set('cache-control', 'private, no-store');
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        message: 'legacy_session_rotation_skipped',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return response;
+  }
+}
+
+export function isSessionSecretValid(secret: string | undefined): secret is string {
+  return typeof secret === 'string' && secret.length >= 16;
 }
 
 export async function issueMemberSessionCookie(
   env: WorkerEnv,
   memberHandle: string
 ): Promise<string> {
-  if (!env.SESSION_SECRET) {
+  if (!isSessionSecretValid(env.SESSION_SECRET)) {
     throw new Error('session_secret_unconfigured');
   }
   const rawToken = randomHexBytes(32);
@@ -239,7 +328,7 @@ export function handleGitHubLoginStart(request: Request, env: WorkerEnv): Respon
   if (!env.GITHUB_CLIENT_ID) {
     return jsonNoStore({ error: 'github_oauth_unconfigured' }, 503);
   }
-  if (!env.SESSION_SECRET) {
+  if (!isSessionSecretValid(env.SESSION_SECRET)) {
     return jsonNoStore({ error: 'session_secret_unconfigured' }, 503);
   }
 
@@ -265,7 +354,7 @@ export async function handleGitHubCallback(
   fetchFn: typeof fetch = fetch
 ): Promise<Response> {
   const clearStateCookie = formatOAuthStateCookie('', 0);
-  if (!env.DB || !env.SESSION_SECRET || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET) || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
     return jsonNoStore({ error: 'github_oauth_unconfigured' }, 503, [clearStateCookie]);
   }
 
@@ -274,7 +363,7 @@ export async function handleGitHubCallback(
   const code = url.searchParams.get('code') || '';
   const cookieState = parseCookies(request).get(OAUTH_STATE_COOKIE_NAME) || '';
 
-  const stateMatches = await constantTimeEqual(queryState, cookieState);
+  const stateMatches = queryState.length > 0 && cookieState.length > 0 && (await timingSafeEqual(queryState, cookieState));
   if (!stateMatches) {
     return jsonNoStore({ error: 'invalid_oauth_state' }, 403, [clearStateCookie]);
   }
@@ -364,7 +453,8 @@ function wantsHtmlRedirect(request: Request): boolean {
 }
 
 export async function handleLogout(request: Request, env: WorkerEnv): Promise<Response> {
-  if (!verifyCsrfOrigin(request, env)) {
+  const csrf = await verifyCsrfRequest(request, env);
+  if (!csrf.ok) {
     return jsonNoStore({ error: 'csrf_origin_mismatch' }, 403);
   }
 
@@ -394,13 +484,14 @@ export async function handleLogout(request: Request, env: WorkerEnv): Promise<Re
 }
 
 export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise<Response> {
-  if (!verifyCsrfOrigin(request, env)) {
+  const csrf = await verifyCsrfRequest(request, env);
+  if (!csrf.ok) {
     return jsonNoStore({ error: 'csrf_origin_mismatch' }, 403);
   }
   if (env.DEMO_MODE !== 'true' || Boolean(env.GITHUB_CLIENT_ID)) {
     return jsonNoStore({ error: 'demo_mode_disabled' }, 403);
   }
-  if (!env.DB || !env.SESSION_SECRET) {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET)) {
     return jsonNoStore({ error: 'auth_storage_unconfigured' }, 503);
   }
 

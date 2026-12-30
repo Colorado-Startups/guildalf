@@ -661,6 +661,22 @@ export async function readSessionMember(
   return row ? mapAuthenticatedMemberRow(row) : null;
 }
 
+export async function readSessionExpiry(
+  env: WorkerEnv,
+  tokenHash: string
+): Promise<string | null> {
+  if (!env.DB) return null;
+  const row = await env.DB.prepare(
+    `SELECT expires_at
+     FROM sessions
+     WHERE token_hash = ?1
+       AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`
+  )
+    .bind(tokenHash)
+    .first<{ expires_at?: unknown }>();
+  return typeof row?.expires_at === 'string' && row.expires_at ? row.expires_at : null;
+}
+
 export async function getMemberProfile(
   env: WorkerEnv,
   handle: string

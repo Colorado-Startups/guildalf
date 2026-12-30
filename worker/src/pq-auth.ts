@@ -44,9 +44,10 @@ import {
 import { listConfiguredProviders, type OAuthEnv } from '@colorado-startups/post-quantum-encrypted-logins/oauth';
 import { createPqAuthRouter, type PqAuthRouterEnv } from '@colorado-startups/post-quantum-encrypted-logins/router';
 import {
+  isSessionSecretValid,
   issueMemberSessionCookie,
   revokeLegacySessionIfPresent,
-  verifyCsrfOrigin,
+  verifyCsrfRequest,
 } from './auth.ts';
 import {
   getMemberProfile,
@@ -621,11 +622,12 @@ export async function handleWebseidonSso(
     return jsonNoStore({ error: 'forbidden_sso_issuer' }, 403);
   }
 
-  if (!verifyCsrfOrigin(request, env)) {
+  const csrf = await verifyCsrfRequest(request, env);
+  if (!csrf.ok) {
     return jsonNoStore({ error: 'csrf_origin_mismatch' }, 403);
   }
 
-  if (!env.DB || !env.SESSION_SECRET) {
+  if (!env.DB || !isSessionSecretValid(env.SESSION_SECRET)) {
     return jsonNoStore({ error: 'auth_storage_unconfigured' }, 503);
   }
 
