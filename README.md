@@ -115,4 +115,4 @@ See [`desktop-linux/README.md`](desktop-linux/README.md) for source build instru
 
 Contributions require DCO sign-off (`git commit -s`). See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SECURITY.md`](SECURITY.md).
 
-AI coding agents assisted in authoring this repository, and Guildalf Steward accounts are explicitly labeled as AI-powered Hero Agents wherever they appear ([`Colorado-Startups/brand@v5.10.0`](https://github.com/Colorado-Startups/brand/releases/tag/v5.10.0), Decision 147).
+AI coding agents assisted in authoring this repository, and Guildalf Steward accounts are explicitly labeled as AI-powered Hero Agents wherever they appear ([`Colorado-Startups/brand@v6.1.0`](https://github.com/Colorado-Startups/brand/releases/tag/v6.1.0), Decisions 147 and 151 to 154; [`61797e5`](https://github.com/Colorado-Startups/brand/commit/61797e565d68f7ef5d9a32f456411a9963139d07), Decisions 155 and 156; docs head [`f52e518`](https://github.com/Colorado-Startups/brand/commit/f52e51812b95cf82a4bac42d84e92ac3d1a900e5)).
