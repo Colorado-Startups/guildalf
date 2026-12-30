@@ -345,6 +345,7 @@ export async function handleGitHubCallback(
   const displayName = (rawName || login).slice(0, 80);
 
   await upsertMemberFromOAuth(env, { handle: login, displayName });
+  const clearedPqCookies = await revokePqSessionIfPresent(request, env);
   const sessionCookie = await issueMemberSessionCookie(env, login);
 
   const headers = new Headers({
@@ -352,6 +353,7 @@ export async function handleGitHubCallback(
     'cache-control': 'no-store',
   });
   headers.append('set-cookie', clearStateCookie);
+  for (const c of clearedPqCookies) headers.append('set-cookie', c);
   headers.append('set-cookie', sessionCookie);
   return new Response(null, { status: 302, headers });
 }
@@ -406,16 +408,18 @@ export async function handleDemoLogin(request: Request, env: WorkerEnv): Promise
     handle: DEMO_GUEST_HANDLE,
     displayName: DEMO_GUEST_DISPLAY_NAME,
   });
+  const clearedPqCookies = await revokePqSessionIfPresent(request, env);
   const sessionCookie = await issueMemberSessionCookie(env, DEMO_GUEST_HANDLE);
   if (wantsHtmlRedirect(request)) {
     const headers = new Headers({
       location: '/',
       'cache-control': 'no-store',
     });
+    for (const c of clearedPqCookies) headers.append('set-cookie', c);
     headers.append('set-cookie', sessionCookie);
     return new Response(null, { status: 303, headers });
   }
   const member = await getMemberProfile(env, DEMO_GUEST_HANDLE);
 
-  return jsonNoStore({ ok: true, member }, 200, [sessionCookie]);
+  return jsonNoStore({ ok: true, member }, 200, [...clearedPqCookies, sessionCookie]);
 }

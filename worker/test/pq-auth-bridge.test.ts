@@ -506,7 +506,9 @@ test('Optional Webseidon ML-DSA-65 PQ SSO enforces remote JWKS rotation, replay 
     assert.equal(ssoRes.status, 200);
     assert.equal(jwksFetchCount, 1);
     const ssoCookie = ssoRes.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const clearedPqCookie = ssoRes.headers.getSetCookie().find((c) => c.startsWith(`${PQ_SESSION_COOKIE_NAME}=`));
     assert.ok(ssoCookie);
+    assert.ok(clearedPqCookie && /Max-Age=0/i.test(clearedPqCookie), 'SSO sign-in must clear prior PQ session cookie');
     assertHostOnlyCookie(ssoCookie, SESSION_COOKIE_NAME);
     const ssoBody = (await ssoRes.json()) as {
       ok: boolean;
@@ -865,6 +867,11 @@ test('SSR /login and /security pages render with strict CSP, sequential headings
         assert.ok(levels[i] <= levels[i - 1] + 1, `Heading skip on ${path}: h${levels[i - 1]} -> h${levels[i]}`);
       }
     }
+    const appJs = await (await handleRequest(new Request(`${GUILD_ORIGIN}/app.js`), env)).text();
+    assert.match(appJs, /challenge:\s*authChallenge/);
+    assert.match(appJs, /challenge:\s*regChallenge/);
+    assert.match(appJs, /window\.location\.hash/);
+    assert.match(appJs, /getSafeNextPath/);
   } finally {
     sqlite.close();
   }

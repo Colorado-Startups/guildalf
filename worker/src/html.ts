@@ -44,6 +44,7 @@ export interface ViewerContext {
   webseidonIssuer?: string | null;
   totpConfigured?: boolean;
   passwordAuthEnabled?: boolean;
+  emailDeliveryEnabled?: boolean;
   badgeBridgeConfigured?: boolean;
   pqTlsStatus?: string | null;
 }
@@ -1484,6 +1485,7 @@ export function renderLoginPage(input: {
       <article class="card">
         <div class="card__meta"><span class="pill pill--light">New Member</span></div>
         <h3>Create Standalone Guild Account</h3>
+        ${viewer.emailDeliveryEnabled === false ? '<p class="card__meta">Outbound verification email is not configured on this deployment (set <code>RESEND_API_KEY</code> to send inbox links).</p>' : ''}
         <form data-js-form="pq-join" method="post" action="/api/auth/join">
           <div class="field">
             <label for="pq-join-email">Email</label>

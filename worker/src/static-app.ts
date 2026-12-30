@@ -1013,7 +1013,17 @@ export const APP_JS = `'use strict';
     return window.btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   }
 
+  function getSafeNextPath() {
+    var params = new URLSearchParams(window.location.search);
+    var next = params.get('next');
+    if (!next || next.charAt(0) !== '/' || next.indexOf('//') === 0 || next.indexOf('\\\\') !== -1) {
+      return '/';
+    }
+    return next;
+  }
+
   function bindPqAuthAndBridge() {
+    var nextPath = getSafeNextPath();
     var loginForm = document.querySelector('form[data-js-form="pq-login"]');
     if (loginForm) {
       loginForm.addEventListener('submit', async function (e) {
@@ -1029,7 +1039,7 @@ export const APP_JS = `'use strict';
           await apiRequest('/api/auth/login', 'POST', body);
           if (password) {
             setStatus(statusEl, 'Signed in. Redirecting...', false);
-            window.location.href = '/';
+            window.location.href = nextPath;
           } else {
             setStatus(statusEl, 'If that email has an account, a sign-in link has been sent.', false);
           }
@@ -1074,7 +1084,8 @@ export const APP_JS = `'use strict';
         try {
           var opts = await apiRequest('/api/auth/passkey/authenticate/options', 'POST', {});
           var reqOpts = opts.options || opts;
-          reqOpts.challenge = b64urlToBuf(reqOpts.challenge);
+          var authChallenge = String(reqOpts.challenge || '');
+          reqOpts.challenge = b64urlToBuf(authChallenge);
           if (Array.isArray(reqOpts.allowCredentials)) {
             reqOpts.allowCredentials = reqOpts.allowCredentials.map(function (c) {
               return { type: c.type, id: b64urlToBuf(c.id), transports: c.transports };
@@ -1096,9 +1107,9 @@ export const APP_JS = `'use strict';
               userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null
             }
           };
-          await apiRequest('/api/auth/passkey/authenticate/verify', 'POST', { response: assertion });
+          await apiRequest('/api/auth/passkey/authenticate/verify', 'POST', { challenge: authChallenge, response: assertion });
           setStatus(statusEl, 'Passkey verified. Redirecting...', false);
-          window.location.href = '/';
+          window.location.href = nextPath;
         } catch (err) {
           setStatus(statusEl, err.message, true);
         }
@@ -1117,7 +1128,8 @@ export const APP_JS = `'use strict';
         try {
           var opts = await apiRequest('/api/auth/passkey/register/options', 'POST', {});
           var createOpts = opts.options || opts;
-          createOpts.challenge = b64urlToBuf(createOpts.challenge);
+          var regChallenge = String(createOpts.challenge || '');
+          createOpts.challenge = b64urlToBuf(regChallenge);
           if (createOpts.user && createOpts.user.id) {
             createOpts.user.id = b64urlToBuf(createOpts.user.id);
           }
@@ -1141,7 +1153,7 @@ export const APP_JS = `'use strict';
               transports: cred.response.getTransports ? cred.response.getTransports() : []
             }
           };
-          await apiRequest('/api/auth/passkey/register/verify', 'POST', { response: attestation });
+          await apiRequest('/api/auth/passkey/register/verify', 'POST', { challenge: regChallenge, response: attestation });
           setStatus(statusEl, 'Passkey registered for this Guild host.', false);
         } catch (err) {
           setStatus(statusEl, err.message, true);
@@ -1164,10 +1176,12 @@ export const APP_JS = `'use strict';
     }
 
     var tokenPanel = document.getElementById('pq-token-panel');
-    if (tokenPanel && window.location.search) {
-      var params = new URLSearchParams(window.location.search);
-      var linkToken = params.get('token');
-      var linkPurpose = params.get('purpose') || 'verify_email';
+    if (tokenPanel && (window.location.hash || window.location.search)) {
+      var hashStr = window.location.hash && window.location.hash.length > 1 ? window.location.hash.slice(1) : '';
+      var hashParams = new URLSearchParams(hashStr);
+      var queryParams = new URLSearchParams(window.location.search);
+      var linkToken = hashParams.get('token') || queryParams.get('token');
+      var linkPurpose = hashParams.get('purpose') || queryParams.get('purpose') || 'verify_email';
       if (linkToken) {
         tokenPanel.hidden = false;
         var tokenStatus = document.getElementById('pq-token-status');
@@ -1196,7 +1210,7 @@ export const APP_JS = `'use strict';
           apiRequest('/api/auth/verify', 'POST', { token: linkToken, purpose: linkPurpose === 'magic_login' ? 'magic_login' : 'verify_email' })
             .then(function () {
               setStatus(tokenStatus, 'Email verified and signed in. Redirecting...', false);
-              window.location.href = '/';
+              window.location.href = nextPath;
             })
             .catch(function (err) {
               setStatus(tokenStatus, err.message, true);

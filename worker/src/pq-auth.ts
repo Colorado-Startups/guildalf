@@ -436,10 +436,14 @@ async function sendAuthEmailViaResend(
   dispatch: AuthEmailDispatch
 ): Promise<void> {
   const apiKey = env.RESEND_API_KEY?.trim();
-  if (!apiKey) return;
+  if (!apiKey) {
+    console.warn(JSON.stringify({ message: 'pq_auth_email_unconfigured', purpose: dispatch.purpose }));
+    return;
+  }
   const from = env.AUTH_EMAIL_FROM?.trim() || `no-reply@${rp.rpId}`;
   const community = env.COMMUNITY_NAME || 'Guildalf';
-  const actionUrl = `${rp.expectedOrigin}/login?token=${encodeURIComponent(dispatch.token)}&purpose=${encodeURIComponent(dispatch.purpose)}`;
+  // Pass tokens via URL fragment so browsers never send them in HTTP request logs.
+  const actionUrl = `${rp.expectedOrigin}/login#token=${encodeURIComponent(dispatch.token)}&purpose=${encodeURIComponent(dispatch.purpose)}`;
   const subjectMap: Record<AuthEmailDispatch['purpose'], string> = {
     verify_email: `${community}: verify your email`,
     magic_login: `${community}: your sign-in link`,
@@ -694,6 +698,7 @@ export async function handleWebseidonSso(
   });
 
   const sessionCookie = await issueMemberSessionCookie(env, memberHandle);
+  const clearedPqCookies = await revokePqSessionIfPresent(request, env);
   const member = await getMemberProfile(env, memberHandle);
 
   const headers = new Headers({
@@ -701,6 +706,7 @@ export async function handleWebseidonSso(
     'cache-control': 'no-store',
     pragma: 'no-cache',
   });
+  for (const c of clearedPqCookies) headers.append('set-cookie', c);
   headers.append('set-cookie', sessionCookie);
 
   return new Response(
@@ -805,6 +811,7 @@ export async function handlePqAuthRequest(
           passkeys_enabled: Boolean(env.DB),
           totp_enabled: Boolean(env.DB && hasKem),
           password_auth_enabled: Boolean(env.DB && hasPepper),
+          email_delivery_enabled: Boolean(env.RESEND_API_KEY?.trim()),
           signing_jwks_enabled: hasDsa,
           ai_connectors_enabled: Boolean(env.DB),
           oauth_providers: configuredOAuthProviders(env),
@@ -922,44 +929,49 @@ export async function handlePqAuthRequest(
   const routerEnv = buildRouterEnv(env);
   const res = await router.fetch(request, routerEnv, ctx);
 
-  // When signing out via /api/auth/logout succeeds, also revoke any legacy guildalf_session cookie.
-  const normalizedLogoutPath = url.pathname.replace(/\/+$/, '');
-  if (res.ok && normalizedLogoutPath === '/api/auth/logout' && request.method === 'POST') {
-    const clearedLegacy = await revokeLegacySessionIfPresent(request, env);
-    if (clearedLegacy) {
-      const headers = new Headers(res.headers);
-      headers.append('set-cookie', clearedLegacy);
-      return wrap(
-        new Response(res.body, {
-          status: res.status,
-          statusText: res.statusText,
-          headers,
-        })
-      );
-    }
-  }
-
-  // Eagerly link verified PQ accounts into Guildalf's PII-free `members` table after login/verify.
-  if (
-    res.ok &&
-    (url.pathname === '/api/auth/verify' ||
-      url.pathname === '/api/auth/login' ||
-      url.pathname === '/api/auth/passkey/authenticate/verify')
-  ) {
-    try {
-      const cloned = (await res.clone().json()) as {
-        member?: { id?: string; display_name?: string | null; email_verified?: boolean; email_verified_at?: string | null };
-      };
-      const m = cloned?.member;
-      if (m && typeof m.id === 'string' && (m.email_verified === true || m.email_verified_at)) {
-        await ensureGuildMemberForPqSession(env, {
-          id: m.id,
-          display_name: m.display_name ?? null,
-          email_verified_at: m.email_verified_at ?? new Date().toISOString(),
-        });
+  // When standalone PQ auth issues a new session or logs out, revoke any legacy guildalf_session cookie.
+  const normalizedPath = url.pathname.replace(/\/+$/, '');
+  const isPqSessionTransition =
+    normalizedPath === '/api/auth/logout' ||
+    normalizedPath === '/api/auth/verify' ||
+    normalizedPath === '/api/auth/login' ||
+    normalizedPath === '/api/auth/passkey/authenticate/verify';
+  if (res.ok && isPqSessionTransition && request.method === 'POST') {
+    let shouldClearLegacy = normalizedPath === '/api/auth/logout';
+    let pqMemberPayload: { id?: string; display_name?: string | null; email_verified?: boolean; email_verified_at?: string | null } | undefined;
+    if (normalizedPath !== '/api/auth/logout') {
+      try {
+        const cloned = (await res.clone().json()) as {
+          member?: { id?: string; display_name?: string | null; email_verified?: boolean; email_verified_at?: string | null };
+        };
+        pqMemberPayload = cloned?.member;
+        if (pqMemberPayload && typeof pqMemberPayload.id === 'string') {
+          shouldClearLegacy = true;
+          if (pqMemberPayload.email_verified === true || pqMemberPayload.email_verified_at) {
+            await ensureGuildMemberForPqSession(env, {
+              id: pqMemberPayload.id,
+              display_name: pqMemberPayload.display_name ?? null,
+              email_verified_at: pqMemberPayload.email_verified_at ?? new Date().toISOString(),
+            });
+          }
+        }
+      } catch {
+        // Non-blocking best-effort link; readPqAuthenticatedMember also links lazily.
       }
-    } catch {
-      // Non-blocking best-effort link; readPqAuthenticatedMember also links lazily.
+    }
+    if (shouldClearLegacy) {
+      const clearedLegacy = await revokeLegacySessionIfPresent(request, env);
+      if (clearedLegacy) {
+        const headers = new Headers(res.headers);
+        headers.append('set-cookie', clearedLegacy);
+        return wrap(
+          new Response(res.body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers,
+          })
+        );
+      }
     }
   }
 

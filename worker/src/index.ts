@@ -273,6 +273,7 @@ async function loadViewerContext(
       webseidonIssuer: env.WEBSEIDON_SSO_ISSUER?.trim() || null,
       totpConfigured: Boolean(env.PQ_KEM_PRIVATE_SEED_V1?.trim()),
       passwordAuthEnabled: Boolean(env.PASSWORD_PEPPER?.trim()),
+      emailDeliveryEnabled: Boolean(env.RESEND_API_KEY?.trim()),
       badgeBridgeConfigured: Boolean(env.QUEST_BADGE_BRIDGE_WEBHOOK_URL?.trim()),
       pqTlsStatus: inspectGuildPqTls(request, env).headerValue,
     },
@@ -322,7 +323,15 @@ async function handleGitHubWebhook(request: Request, env: WorkerEnv): Promise<Re
 
   if (recorded.status === 'awarded') {
     await syncMemberStreak(env, login);
-    await evaluateMemberTrophies(env, login);
+    const evaluated = await evaluateMemberTrophies(env, login);
+    for (const badge of evaluated.newlyUnlocked) {
+      void emitQuestBadgeBridgeEvent(env, {
+        memberHandle: login,
+        event: 'badge_unlocked',
+        badgeSlug: badge.slug,
+        badgeName: badge.name,
+      }).catch(() => {});
+    }
   }
 
   console.log(
@@ -388,7 +397,15 @@ async function handleEventsWebhook(request: Request, env: WorkerEnv): Promise<Re
 
   if (recorded.status === 'awarded') {
     await syncMemberStreak(env, handle);
-    await evaluateMemberTrophies(env, handle);
+    const evaluated = await evaluateMemberTrophies(env, handle);
+    for (const badge of evaluated.newlyUnlocked) {
+      void emitQuestBadgeBridgeEvent(env, {
+        memberHandle: handle,
+        event: 'badge_unlocked',
+        badgeSlug: badge.slug,
+        badgeName: badge.name,
+      }).catch(() => {});
+    }
   }
 
   return jsonResponse({
@@ -673,8 +690,7 @@ export async function routeRequest(
       if (!replyId) return jsonResponse({ error: 'invalid_reply_id' }, 400);
       const accepted = await acceptReply(env, { replyId, actorHandle: auth.member.handle });
       if (!accepted.ok) return jsonResponse({ error: accepted.error }, accepted.status);
-      if (accepted.unlockedBadges.length > 0) {
-        const badgeSlug = accepted.unlockedBadges[0];
+      for (const badgeSlug of accepted.unlockedBadges) {
         emitBridgeBestEffort({
           memberHandle: accepted.replyAuthorHandle,
           event: 'badge_unlocked',
@@ -869,8 +885,7 @@ export async function routeRequest(
       if (!auth.ok) return auth.response;
       const streak = await syncMemberStreak(env, auth.member.handle);
       const evaluated = await evaluateMemberTrophies(env, auth.member.handle);
-      if (evaluated.newlyUnlocked.length > 0) {
-        const badge = evaluated.newlyUnlocked[0];
+      for (const badge of evaluated.newlyUnlocked) {
         emitBridgeBestEffort({
           memberHandle: auth.member.handle,
           event: 'badge_unlocked',
@@ -903,8 +918,7 @@ export async function routeRequest(
       if (!auth.ok) return auth.response;
       const streak = await syncMemberStreak(env, auth.member.handle);
       const evaluated = await evaluateMemberTrophies(env, auth.member.handle);
-      if (evaluated.newlyUnlocked.length > 0) {
-        const badge = evaluated.newlyUnlocked[0];
+      for (const badge of evaluated.newlyUnlocked) {
         emitBridgeBestEffort({
           memberHandle: auth.member.handle,
           event: 'badge_unlocked',
@@ -992,8 +1006,7 @@ export async function routeRequest(
         note,
       });
       if (!result.ok) return jsonResponse({ error: result.error }, result.status);
-      if (result.unlockedBadges.length > 0) {
-        const badge = result.unlockedBadges[0];
+      for (const badge of result.unlockedBadges) {
         emitBridgeBestEffort({
           memberHandle: auth.member.handle,
           event: 'badge_unlocked',
@@ -1002,7 +1015,8 @@ export async function routeRequest(
           tierCode: auth.member.tierCode,
           track: auth.member.track,
         });
-      } else if (result.completedNow) {
+      }
+      if (result.completedNow) {
         emitBridgeBestEffort({
           memberHandle: auth.member.handle,
           event: 'quest_completed',

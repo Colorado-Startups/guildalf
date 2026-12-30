@@ -58,6 +58,9 @@
   //   "WEBSEIDON_SSO_JWKS_URL": "https://example.org/.well-known/jwks.json"
   //   "WEBSEIDON_SSO_AUDIENCE": "guildalf"
   //   "QUEST_BADGE_BRIDGE_WEBHOOK_URL": "https://example.org/api/guild/badges/webhook"
+  // Optional Cron Trigger to invoke scheduled() cleanup of expired PQ auth records & replay JTIs
+  // (note Cloudflare Workers Free allows 5 cron triggers per account):
+  // "triggers": { "crons": ["0 4 * * *"] },
   "vars": {
     "COMMUNITY_NAME": "My Guild",
     "SITE_URL": "https://guild.example.org",
