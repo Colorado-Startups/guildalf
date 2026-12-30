@@ -92,5 +92,5 @@ NO_STRIP=true npx --yes @tauri-apps/cli@2.13.0 build --bundles appimage,deb -- -
 | `Q1` | Configure MCP endpoint and export 13-surface `Guildalf-MCP.zip` | `150` |
 | `Q2` | Sign in via GitHub Device Flow and seed `guild.config.yaml`, `product.lock`, `wrangler.jsonc`, `bump.yml` | `150` |
 | `Q3` | Connect Cloudflare PKCE (or API token), store write-only secrets, verify Wax Seal, deploy Worker + D1 | `200` |
-| `Q4` | Configure L0-L5 tiers, 30-day Sparks Karma, 8 trophies, and forum mode (`private_metric_usd` hidden) | `150` |
-| `Q5` | Enable Guild Adventures and ship your verified 13-surface MCP bundle (`L5 14er`) | `150` |
+| `Q4` | Configure Level 0 to Level 5 tiers, 30-day Sparks Karma, 8 trophies, and forum mode (`private_metric_usd` hidden) | `150` |
+| `Q5` | Enable Guild Adventures and ship your verified 13-surface MCP bundle (`Level 5 14er`) | `150` |

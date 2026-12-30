@@ -321,6 +321,7 @@ function createTestD1Env(): { sqlite: DatabaseSync; env: TestEnv & { DB: D1Datab
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0008_level_labels.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -660,6 +661,25 @@ test('0007_decision_152_regions migrates all 6 legacy slugs FK-safely and matche
     sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
     assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check;').all(), []);
 
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0008_level_labels.sql'), 'utf8'));
+    sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0008_level_labels.sql'), 'utf8'));
+    assert.deepEqual(sqlite.prepare('PRAGMA foreign_key_check;').all(), []);
+    const levelTitles = (
+      sqlite
+        .prepare("SELECT slug, title FROM halls WHERE category = 'level' ORDER BY sort_order ASC")
+        .all() as Array<{ slug: string; title: string }>
+    ).map((r) => r.title);
+    assert.deepEqual(levelTitles, [
+      'Level 0 Trailhead ($0 to $10K)',
+      'Level 1 Foothills ($10K to $200K)',
+      'Level 2 Basecamp ($200K to $1M)',
+      'Level 3 Timberline ($1M to $10M)',
+      'Level 4 Alpine ($10M to $100M)',
+      'Level 5 14er ($100M+ / Exit)',
+    ]);
+    const topic2 = sqlite.prepare('SELECT title FROM topics WHERE id = 2').get() as { title: string };
+    assert.match(topic2.title, /^Level 0 Trailhead kickoff:/);
+
     for (const [oldSlug, newSlug] of legacyPairs) {
       const handle = `founder-${oldSlug}`;
       assert.equal((sqlite.prepare('SELECT home_region FROM members WHERE handle = ?').get(handle) as { home_region: string }).home_region, newSlug);
@@ -673,6 +693,7 @@ test('0007_decision_152_regions migrates all 6 legacy slugs FK-safely and matche
     const topic1 = sqlite.prepare('SELECT body FROM topics WHERE id = 1').get() as { body: string };
     assert.match(topic1.body, /seven regional hubs/);
     assert.doesNotMatch(topic1.body, /six regional hubs/);
+    assert.match(topic1.body, /Level 0 Trailhead to Level 5 14er/);
 
     const summitRaid = sqlite.prepare("SELECT summary FROM adventures WHERE slug = 'monthly-summit-raid'").get() as { summary: string };
     assert.match(summitRaid.summary, /all seven regions/);

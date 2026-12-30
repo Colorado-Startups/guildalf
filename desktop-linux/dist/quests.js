@@ -239,7 +239,7 @@ export function validateQuestInputs(questId        , inputs         )           
       errors.push('r2Bucket must be non-empty when provided');
     }
   } else if (def.id === 'Q4') {
-    if (inputs.tiersCount !== 6) errors.push('tiersCount must be 6 (L0 through L5)');
+    if (inputs.tiersCount !== 6) errors.push('tiersCount must be 6 (Level 0 through Level 5)');
     if (
       typeof inputs.karmaWindowDays !== 'number' ||
       !Number.isInteger(inputs.karmaWindowDays) ||

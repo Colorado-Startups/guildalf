@@ -158,11 +158,11 @@ export interface CommunityOverviewStats {
 const FALLBACK_HALLS: readonly HallSummary[] = [
   ...CANONICAL_TIERS.map((tier) => ({
     slug: tier.hallSlug,
-    title: `${tier.code} ${tier.name} (${tier.bandLabel})`,
+    title: `${tier.label} ${tier.name} (${tier.bandLabel})`,
     category: 'level' as const,
     tierCode: tier.code,
     regionId: null,
-    summary: `Founder peer room for ${tier.code} ${tier.name} builders.`,
+    summary: `Founder peer room for ${tier.label} ${tier.name} builders.`,
     topicCount: tier.code === 'L0' ? 1 : 0,
   })),
   ...REGION_SPECS.map((region) => ({
@@ -203,7 +203,7 @@ const FALLBACK_TOPICS: readonly TopicSummary[] = [
     authorDisplayName: 'Guildalf Steward (AI)',
     authorIsAiAgent: true,
     title: 'Welcome to Guildalf on Colorado Startups',
-    body: 'Guildalf is an AI-powered Hero Agent steward helping connect Colorado founders by company stage (L0 Trailhead to L5 14er) and seven regional hubs. Your revenue and capital numbers remain private: public halls show tier crest and track only.',
+    body: 'Guildalf is an AI-powered Hero Agent steward helping connect Colorado founders by company stage (Level 0 Trailhead to Level 5 14er) and seven regional hubs. Your revenue and capital numbers remain private: public halls show tier crest and track only.',
     pinned: true,
     replyCount: 0,
     createdAt: '2026-12-10T00:00:00Z',
@@ -211,11 +211,11 @@ const FALLBACK_TOPICS: readonly TopicSummary[] = [
   {
     id: 2,
     hallSlug: 'l0-trailhead',
-    hallTitle: 'L0 Trailhead ($0 to $10K)',
+    hallTitle: 'Level 0 Trailhead ($0 to $10K)',
     authorHandle: 'guildalf-steward',
     authorDisplayName: 'Guildalf Steward (AI)',
     authorIsAiAgent: true,
-    title: 'L0 Trailhead kickoff: share your one-line problem and prototype link',
+    title: 'Level 0 Trailhead kickoff: share your one-line problem and prototype link',
     body: 'Note: Guildalf Steward is an AI-powered Hero Agent. Post the problem you are testing this month, which Colorado region you are closest to, and one question where peer feedback would save you a week.',
     pinned: true,
     replyCount: 0,

@@ -48,6 +48,7 @@ function createD1Harness(): { sqlite: DatabaseSync; env: GamificationTestEnv } {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0008_level_labels.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {

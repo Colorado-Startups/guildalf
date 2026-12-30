@@ -79,8 +79,12 @@ export function buildDeploySummaryText(input
   return lines.join('\n');
 }
 
+export function formatLevelLabel(code        )         {
+  return code.replace(/^L([0-5])$/i, 'Level $1');
+}
+
 export function formatRankBanner(xp        , totalXp        , code        , name        )         {
-  return `${code} ${name} (${xp} / ${totalXp} XP)`;
+  return `${formatLevelLabel(code)} ${name} (${xp} / ${totalXp} XP)`;
 }
 
 export function formatInvokeError(err         )         {
@@ -831,7 +835,7 @@ export function initApp()       {
       });
       persistState(state);
       renderProgress();
-      setStatus(`Quest 4 complete (+150 XP). L0-L5 tiers, 8 trophies, and ${forumMode} forum mode active.`);
+      setStatus(`Quest 4 complete (+150 XP). Level 0 to Level 5 tiers, 8 trophies, and ${forumMode} forum mode active.`);
     } catch (err) {
       setStatus(formatInvokeError(err));
     }
@@ -847,7 +851,7 @@ export function initApp()       {
       state = completeQuest(state, 'Q5', { enabledAdventures: adventures, mcpUrl });
       persistState(state);
       renderProgress();
-      setStatus(`Quest 5 complete (+150 XP). Rank ${summarizeProgress(state).rank.code} (${summarizeProgress(state).rank.name}) unlocked!`);
+      setStatus(`Quest 5 complete (+150 XP). Rank ${formatLevelLabel(summarizeProgress(state).rank.code)} (${summarizeProgress(state).rank.name}) unlocked!`);
     } catch (err) {
       setStatus(formatInvokeError(err));
     }
@@ -877,7 +881,7 @@ export function initApp()       {
     persistState(state);
     renderProgress();
     updateBundlePreview();
-    setStatus('Quest progress reset to 0 XP (L0 Trailhead).');
+    setStatus('Quest progress reset to 0 XP (Level 0 Trailhead).');
   });
 
   renderProgress();

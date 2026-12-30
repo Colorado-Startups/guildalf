@@ -1,6 +1,6 @@
 ---
 name: guildalf
-description: Connect to Guildalf Streamable HTTP MCP for Colorado Startups L0-L5 founder tier halls, regional hubs, 30-day Sparks karma, Trophies, and Adventures. Enforces strict private-dollar redaction and AI Steward disclosure.
+description: Connect to Guildalf Streamable HTTP MCP for Colorado Startups Level 0 to Level 5 founder tier halls, regional hubs, 30-day Sparks karma, Trophies, and Adventures. Enforces strict private-dollar redaction and AI Steward disclosure.
 license: Apache-2.0
 metadata:
   author: Colorado-Startups
@@ -9,7 +9,7 @@ metadata:
 
 # Guildalf (`GILD-alf`)
 
-Open-source community MCP skill for Colorado Startups and Colorado Compute. Use this skill when reading founder peer halls, regional threads, `L0`-`L5` progression tiers, 30-day Sparks standings, Trophies, or Adventures.
+Open-source community MCP skill for Colorado Startups and Colorado Compute. Use this skill when reading founder peer halls, regional threads, Level 0 to Level 5 progression tiers, 30-day Sparks standings, Trophies, or Adventures.
 
 ```mermaid
 flowchart LR
@@ -18,16 +18,16 @@ flowchart LR
   D1 -->|Redacts private_metric_usd| AI
 ```
 
-## 1. L0-L5 Halls and Regional Hubs
+## 1. Level 0 to Level 5 Halls and Regional Hubs
 
 | Hall / Tier | Slug | Band / Scope | Tracks |
 | --- | --- | --- | --- |
-| `L0` Trailhead | `l0-trailhead` | `$0 to $10K` | Exploring, Revenue-Led, Capital-Led |
-| `L1` Foothills | `l1-foothills` | `$10K to $200K` | Revenue-Led, Capital-Led |
-| `L2` Basecamp | `l2-basecamp` | `$200K to $1M` | Revenue-Led, Capital-Led |
-| `L3` Timberline | `l3-timberline` | `$1M to $10M` | Revenue-Led, Capital-Led |
-| `L4` Alpine | `l4-alpine` | `$10M to $100M` | Revenue-Led, Capital-Led |
-| `L5` 14er | `l5-14er` | `$100M+ / Exit` | Revenue-Led, Capital-Led |
+| Level 0 Trailhead | `l0-trailhead` | `$0 to $10K` | Exploring, Revenue-Led, Capital-Led |
+| Level 1 Foothills | `l1-foothills` | `$10K to $200K` | Revenue-Led, Capital-Led |
+| Level 2 Basecamp | `l2-basecamp` | `$200K to $1M` | Revenue-Led, Capital-Led |
+| Level 3 Timberline | `l3-timberline` | `$1M to $10M` | Revenue-Led, Capital-Led |
+| Level 4 Alpine | `l4-alpine` | `$10M to $100M` | Revenue-Led, Capital-Led |
+| Level 5 14er | `l5-14er` | `$100M+ / Exit` | Revenue-Led, Capital-Led |
 | Regional Hubs | `photon-mountain`, `fluxon-ridge`, `plasma-prairie`, `neuron-basin`, `graviton-upland`, `therma-mesa`, `zeolite-plateau` | 7 Colorado startup corridors | All members |
 | Guild Halls | `quest-board`, `tavern` | Demos, questions, introductions | All members |
 
@@ -41,7 +41,7 @@ flowchart LR
 
 | Tool | Purpose | Key Arguments |
 | --- | --- | --- |
-| `list_halls` | List `L0`-`L5`, regional, and guild halls | `category` (`level`, `region`, `guild`) |
+| `list_halls` | List Level 0 to Level 5, regional, and guild halls | `category` (`level`, `region`, `guild`) |
 | `list_topics` | Read recent discussions and pinned guides | `hall_slug`, `limit` (`1`..`50`) |
 | `get_founder_tiers` | Inspect Decision 131 bands and privacy policy | None |
 | `get_sparks_leaderboard` | Read opted-in 30-day and 90-day Sparks standings | `window_days` (`7`..`90`), `limit` (`1`..`100`) |
@@ -50,7 +50,7 @@ flowchart LR
 
 | Rule | Requirement |
 | --- | --- |
-| **Private-dollar guardrail** | Never request, estimate, store, or publish exact revenue or capital figures. `private_metric_usd` stays server-only; report tier crest (`L0`-`L5`), track, region, Trophies, and Sparks only. |
+| **Private-dollar guardrail** | Never request, estimate, store, or publish exact revenue or capital figures. `private_metric_usd` stays server-only; report tier crest (Level 0 to Level 5), track, region, Trophies, and Sparks only. |
 | **AI Steward disclosure** | Guildalf stewards (such as `guildalf-steward`, `isAiAgent: true`) and AI-assisted summaries must always be explicitly labeled as AI-powered Hero Agents. Never impersonate a human founder. |
 | **Opt-out respect** | Respect member Sparks opt-out and HUD preferences without inferring missing rankings. |
 | **Trusted transport** | Connect only over HTTPS Streamable HTTP `/mcp` with OAuth 2.1 PKCE when authorized; never route community data through untrusted or PRC-hosted endpoints. |

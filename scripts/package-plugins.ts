@@ -376,7 +376,7 @@ export function validateSkillMarkdown(markdown: string): string[] {
   }
 
   const requiredBodyChecks: ReadonlyArray<{ label: string; re: RegExp }> = [
-    { label: 'L0-L5 halls coverage', re: /\bL0\b[\s\S]*\bL5\b/ },
+    { label: 'Level 0 to Level 5 halls coverage', re: /\bLevel 0\b[\s\S]*\bLevel 5\b/ },
     { label: '30-day Sparks coverage', re: /30-day[\s\S]*Sparks|Sparks[\s\S]*30-day/i },
     { label: 'Trophies coverage', re: /\bTrophies\b/i },
     { label: 'Adventures coverage', re: /\bAdventures\b/i },
@@ -627,14 +627,14 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
               displayName: 'Guildalf',
               shortDescription: 'Founder halls, tiers, Sparks.',
               longDescription:
-                'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
+                'Open-source Colorado Startups community connector exposing Level 0 to Level 5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
               developerName: 'Colorado Startups',
               category: 'Productivity',
               capabilities: ['Read'],
               websiteURL: origin,
               defaultPrompt: [
                 'List Guildalf regional halls and summarize active Colorado founder hubs.',
-                'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+                'Explain the Level 0 to Level 5 founder progression ladder and 30-day Sparks rules.',
               ],
             },
           },
@@ -660,14 +660,14 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
               displayName: 'Guildalf',
               shortDescription: 'Founder halls, tiers, Sparks.',
               longDescription:
-                'Open-source Colorado Startups community connector exposing L0-L5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
+                'Open-source Colorado Startups community connector exposing Level 0 to Level 5 halls, regional hubs, and 30-day Sparks leaderboards with private financial metrics redacted.',
               developerName: 'Colorado Startups',
               category: 'Productivity',
               capabilities: ['Read'],
               websiteURL: origin,
               defaultPrompt: [
                 'List Guildalf regional halls and summarize active Colorado founder hubs.',
-                'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+                'Explain the Level 0 to Level 5 founder progression ladder and 30-day Sparks rules.',
               ],
             },
           },
@@ -727,7 +727,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
         },
         version: PLUGIN_VERSION,
         description: {
-          short: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
+          short: 'Founder halls, Level 0 to Level 5 tiers, and 30-day Sparks.',
           full: serverManifest.description,
         },
         icons: {
@@ -745,7 +745,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
           {
             id: 'guildalf-mcp',
             displayName: 'Guildalf',
-            description: 'Read Guildalf halls, topics, L0-L5 founder tiers, and 30-day Sparks standings.',
+            description: 'Read Guildalf halls, topics, Level 0 to Level 5 founder tiers, and 30-day Sparks standings.',
             toolSource: {
               remoteMcpServer: {
                 mcpServerUrl: mcpUrl,
@@ -774,7 +774,7 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
         logo: 'assets/logo.svg',
         suggestedPrompts: [
           'List Guildalf halls and highlight active Colorado regional hubs',
-          'Explain the Guildalf L0-L5 progression ladder and private-dollar rule',
+          'Explain the Guildalf Level 0 to Level 5 progression ladder and private-dollar rule',
           'Show the current 30-day Sparks leaderboard without financial figures',
         ],
         author: {
@@ -1183,12 +1183,12 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
           displayName: 'Guildalf',
           shortDescription: 'Founder halls, tiers, Sparks.',
           longDescription:
-            'Open-source Colorado Startups community connector exposing L0-L5 founder halls, regional hubs, 30-day Sparks leaderboards, 8 canonical Trophies, and Adventures over read-only Remote MCP with private financial figures redacted.',
+            'Open-source Colorado Startups community connector exposing Level 0 to Level 5 founder halls, regional hubs, 30-day Sparks leaderboards, 8 canonical Trophies, and Adventures over read-only Remote MCP with private financial figures redacted.',
           developerName: 'Colorado Startups',
           category: 'Productivity',
           capabilities: [
             'Read founder halls and topics',
-            'Inspect L0-L5 tiers, Sparks, Trophies, and Adventures',
+            'Inspect Level 0 to Level 5 tiers, Sparks, Trophies, and Adventures',
           ],
           websiteURL: `${origin}/`,
           supportURL: 'https://github.com/Colorado-Startups/guildalf/issues',
@@ -1196,7 +1196,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
           termsOfServiceURL: `${EXPECTED_REPO_URL}/blob/main/LICENSE`,
           defaultPrompt: [
             'List Guildalf regional halls and summarize active Colorado founder hubs.',
-            'Explain the L0-L5 founder progression ladder and 30-day Sparks rules.',
+            'Explain the Level 0 to Level 5 founder progression ladder and 30-day Sparks rules.',
             'Show the 8 Guildalf Trophies and open Summit Raid adventures.',
           ],
           brandColor: '#001970',
@@ -1211,7 +1211,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
                 description: 'List regional and founder tier community halls',
                 prompt: 'List Guildalf regional halls and summarize active Colorado founder hubs.',
                 tools_triggered: 'list_halls',
-                expected_behavior: 'Returns L0-L5 tier halls, 7 Colorado regions, and general guild halls without mutating state.',
+                expected_behavior: 'Returns Level 0 to Level 5 tier halls, 7 Colorado regions, and general guild halls without mutating state.',
               },
               {
                 description: 'Read recent founder topics in a hall',
@@ -1221,9 +1221,9 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
               },
               {
                 description: 'Explain canonical Decision 131 founder ladder and privacy rule',
-                prompt: 'Explain the L0-L5 mountain progression ladder, dual tracks, and private-dollar rule.',
+                prompt: 'Explain the Level 0 to Level 5 mountain progression ladder, dual tracks, and private-dollar rule.',
                 tools_triggered: 'get_founder_tiers',
-                expected_behavior: 'Returns L0-L5 progression tiers and confirms financial metrics remain hidden.',
+                expected_behavior: 'Returns Level 0 to Level 5 progression tiers and confirms financial metrics remain hidden.',
               },
               {
                 description: 'Inspect 30-day Sparks standings and segmented newcomer ranks',
@@ -1259,7 +1259,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
         },
         publication: {
           release_notes:
-            'Guildalf v0.3.0 read-only Remote MCP plugin with 7 annotated community tools, L0-L5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
+            'Guildalf v0.3.0 read-only Remote MCP plugin with 7 annotated community tools, Level 0 to Level 5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
         },
       },
     },

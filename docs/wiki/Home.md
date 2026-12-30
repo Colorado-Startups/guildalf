@@ -19,14 +19,14 @@ flowchart LR
 
 ## Progression, Sparks, Trophies & Shared Adventures
 
-| Tier | Name | Milestone Band | Peer Hall | Public Display |
+| Level | Name | Milestone Band | Peer Hall | Public Display |
 | --- | --- | --- | --- | --- |
-| `L0` | Trailhead | `$0 to $10K` | `l0-trailhead` | Tier crest only |
-| `L1` | Foothills | `$10K to $200K` | `l1-foothills` | Tier crest only |
-| `L2` | Basecamp | `$200K to $1M` | `l2-basecamp` | Tier crest only |
-| `L3` | Timberline | `$1M to $10M` | `l3-timberline` | Tier crest only |
-| `L4` | Alpine | `$10M to $100M` | `l4-alpine` | Tier crest only |
-| `L5` | 14er | `$100M+ / Exit` | `l5-14er` | Tier crest only |
+| Level 0 | Trailhead | `$0 to $10K` | `l0-trailhead` | Tier crest only |
+| Level 1 | Foothills | `$10K to $200K` | `l1-foothills` | Tier crest only |
+| Level 2 | Basecamp | `$200K to $1M` | `l2-basecamp` | Tier crest only |
+| Level 3 | Timberline | `$1M to $10M` | `l3-timberline` | Tier crest only |
+| Level 4 | Alpine | `$10M to $100M` | `l4-alpine` | Tier crest only |
+| Level 5 | 14er | `$100M+ / Exit` | `l5-14er` | Tier crest only |
 
 | Mechanic | Specification | Guardrails |
 | --- | --- | --- |
