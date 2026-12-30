@@ -1,6 +1,6 @@
 # Guildalf (`Colorado-Startups/guildalf`)
 
-Open-source (`Apache-2.0`) AI-powered **Hero Agent** (gamified founder community platform; [`Colorado-Startups/brand@v5.10.0`](https://github.com/Colorado-Startups/brand/releases/tag/v5.10.0), Decision 147) built inside three ecosystems (**GitHub + Cloudflare Edge + AI Desktop MCP**), with a free Linux desktop app and an isolated optional Discourse Adventure (`GPL-2.0` isolated inside `discourse/`).
+Open-source (`Apache-2.0`) AI-powered **Hero Agent** (gamified founder community platform; [`Colorado-Startups/brand@v6.1.0`](https://github.com/Colorado-Startups/brand/releases/tag/v6.1.0), Decisions 147 and 151 to 154; [`61797e5`](https://github.com/Colorado-Startups/brand/commit/61797e565d68f7ef5d9a32f456411a9963139d07), Decisions 155 and 156; docs head [`f52e518`](https://github.com/Colorado-Startups/brand/commit/f52e51812b95cf82a4bac42d84e92ac3d1a900e5)) built inside three ecosystems (**GitHub + Cloudflare Edge + AI Desktop MCP**), with a free Linux desktop app and an isolated optional Discourse Adventure (`GPL-2.0` isolated inside `discourse/`).
 
 **Live Open Demo:** [`https://guildalf-demo.coloradostartups.workers.dev`](https://guildalf-demo.coloradostartups.workers.dev) | **Colorado Dogfood Guild:** [`https://guild.coloradostartups.org`](https://guild.coloradostartups.org) | **Linux Releases:** [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) | **Board:** [Board `#30`](https://github.com/orgs/Colorado-Startups/projects/30)
 
