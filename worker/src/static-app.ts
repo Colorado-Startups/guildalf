@@ -33,6 +33,10 @@ const MCP_SNIPPET_TEMPLATES: Record<string, string> = Object.fromEntries(
 
 export const APP_JS = `'use strict';
 (function () {
+  function formatLevelLabel(code) {
+    return String(code || '').replace(/^L([0-5])$/i, 'Level $1');
+  }
+
   function readMeta(name) {
     var el = document.querySelector('meta[name="' + name + '"]');
     return el ? (el.getAttribute('content') || '') : '';
@@ -536,7 +540,7 @@ export const APP_JS = `'use strict';
       }
       tr.appendChild(nameTd);
 
-      tr.appendChild(makeEl('td', '', String(m.tierCode) + ' ' + String(m.tierName)));
+      tr.appendChild(makeEl('td', '', formatLevelLabel(m.tierCode) + ' ' + String(m.tierName)));
       tr.appendChild(makeEl('td', '', formatTrackLabel(m.track)));
       tr.appendChild(makeEl('td', '', String(m.homeRegion)));
 
@@ -875,7 +879,7 @@ export const APP_JS = `'use strict';
       if (hasRev !== hasCap) {
         setStatus(
           statusEl,
-          'To recalibrate your L0-L5 stage, enter both revenue and capital (enter 0 if none), or leave both blank.',
+          'To recalibrate your Level 0 to Level 5 stage, enter both revenue and capital (enter 0 if none), or leave both blank.',
           true
         );
         return;
@@ -910,12 +914,12 @@ export const APP_JS = `'use strict';
           var hudTier = document.getElementById('hud-tier');
           var hudTrack = document.getElementById('hud-track');
           var hudRegion = document.getElementById('hud-region');
-          if (hudTier) hudTier.textContent = m.tierCode + ' ' + m.tierName;
+          if (hudTier) hudTier.textContent = formatLevelLabel(m.tierCode) + ' ' + m.tierName;
           if (hudTrack) hudTrack.textContent = formatTrackLabel(m.track) + ' Track';
           if (hudRegion) hudRegion.textContent = 'Region: ' + formatRegionLabel(m.homeRegion);
           setStatus(
             statusEl,
-            'Saved as ' + m.tierCode + ' ' + m.tierName + ' (' + formatTrackLabel(m.track) + '). Dollar metrics stay private.',
+            'Saved as ' + formatLevelLabel(m.tierCode) + ' ' + m.tierName + ' (' + formatTrackLabel(m.track) + '). Dollar metrics stay private.',
             false
           );
         }

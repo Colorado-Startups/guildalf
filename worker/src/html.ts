@@ -9,6 +9,7 @@ import {
   KARMA_WEIGHTS,
   REGION_SPECS,
   type PublicMemberProfile,
+  formatLevelLabel,
   formatTrackLabel,
   getTierByCode,
 } from './domain.ts';
@@ -452,7 +453,7 @@ function renderLayout(options: {
       : `<aside class="hud" aria-label="Founder Character HUD">
     <div class="wrap hud__inner">
       <div class="hud__badges">
-        <span class="pill pill--gold" id="hud-tier">${esc(tier.code)} ${esc(tier.name)}</span>
+        <span class="pill pill--gold" id="hud-tier">${esc(tier.label)} ${esc(tier.name)}</span>
         <span class="pill" id="hud-track">${esc(trackLabel)} Track</span>
         <span class="pill">30d Sparks: ${sparks30d}</span>
         <span class="pill" id="hud-renown">Renown: ${viewer.totalRenown}</span>
@@ -475,7 +476,7 @@ function renderLayout(options: {
       <a class="brand" href="/">Guildalf <span>${esc(viewer.communityName)}</span></a>
       <nav class="nav__links" aria-label="Community navigation">
         <a href="/" ${options.activeNav === 'home' ? 'aria-current="page"' : ''}>Guild Halls</a>
-        <a href="/tiers" ${options.activeNav === 'tiers' ? 'aria-current="page"' : ''}>Levels (L0-L5)</a>
+        <a href="/tiers" ${options.activeNav === 'tiers' ? 'aria-current="page"' : ''}>Levels (Level 0 to Level 5)</a>
         <a href="/leaderboard" ${options.activeNav === 'leaderboard' ? 'aria-current="page"' : ''}>Leaderboard</a>
         <a href="/trophies" ${options.activeNav === 'trophies' ? 'aria-current="page"' : ''}>Trophies</a>
         <a href="/quests" ${options.activeNav === 'quests' ? 'aria-current="page"' : ''}>Quests</a>
@@ -515,7 +516,7 @@ export function renderHomePage(input: {
     .map((h) => {
       const badge =
         h.category === 'level'
-          ? `Stage Room: ${h.tierCode || 'Stage'}`
+          ? `Stage Room: ${h.tierCode ? formatLevelLabel(h.tierCode) : 'Stage'}`
           : h.category === 'region'
             ? 'Regional Hub'
             : 'Guild Hall';
@@ -550,7 +551,7 @@ export function renderHomePage(input: {
         <img class="hero__keeper" src="/assets/keeper.png" alt="Communitas Keeper" width="96" height="96" decoding="async" />
         <div class="hero__copy">
           <h1>Colorado Startups Guild Hall</h1>
-          <p>Connect with founders at your exact stage (L0 Trailhead to L5 14er) and across seven Colorado regions. Financial dollar metrics stay private; only stage crests and opt-in 30-day Sparks appear publicly.</p>
+          <p>Connect with founders at your exact stage (Level 0 Trailhead to Level 5 14er) and across seven Colorado regions. Financial dollar metrics stay private; only stage crests and opt-in 30-day Sparks appear publicly.</p>
         </div>
       </div>
       <div class="kpis">
@@ -571,7 +572,7 @@ export function renderHomePage(input: {
     <h2 class="section-head">Guild Halls</h2>
     <div class="tabs" role="navigation" aria-label="Filter halls" data-js-hall-tabs="true">
       <a class="tab" href="/?tab=all" data-hall-tab="all" aria-current="${activeTab === 'all'}">All Halls (${input.halls.length})</a>
-      <a class="tab" href="/?tab=level" data-hall-tab="level" aria-current="${activeTab === 'level'}">L0-L5 Level Rooms</a>
+      <a class="tab" href="/?tab=level" data-hall-tab="level" aria-current="${activeTab === 'level'}">Level 0 to Level 5 Rooms</a>
       <a class="tab" href="/?tab=region" data-hall-tab="region" aria-current="${activeTab === 'region'}">7 Colorado Regions</a>
       <a class="tab" href="/?tab=guild" data-hall-tab="guild" aria-current="${activeTab === 'guild'}">Tavern and Quest Board</a>
     </div>
@@ -590,7 +591,7 @@ export function renderHomePage(input: {
   return renderLayout({
     title: 'Guild Halls',
     description:
-      'Join Colorado founders across L0-L5 stages and seven Colorado regions with private financial metrics, 30-day Sparks Karma, and Streamable HTTP MCP.',
+      'Join Colorado founders across Level 0 to Level 5 stages and seven Colorado regions with private financial metrics, 30-day Sparks Karma, and Streamable HTTP MCP.',
     activeNav: 'home',
     pathWithQuery: input.pathWithQuery || (activeTab === 'all' ? '/' : `/?tab=${encodeURIComponent(activeTab)}`),
     hudHidden: input.hudHidden,
@@ -607,7 +608,7 @@ export function renderHallsIndexPage(input: {
   viewer?: ViewerContext;
 }): string {
   const groups: Array<{ category: HallSummary['category']; heading: string }> = [
-    { category: 'level', heading: 'L0 to L5 Stage Rooms' },
+    { category: 'level', heading: 'Level 0 to Level 5 Stage Rooms' },
     { category: 'region', heading: '7 Colorado Regional Hubs' },
     { category: 'guild', heading: 'Tavern and Quest Board' },
   ];
@@ -618,7 +619,7 @@ export function renderHallsIndexPage(input: {
       const cards = items
         .map(
           (h) => `<article class="card">
-          <div class="card__meta"><span class="pill pill--light">${esc(h.tierCode || h.category)}</span><span>${h.topicCount} topic(s)</span></div>
+          <div class="card__meta"><span class="pill pill--light">${esc(h.tierCode ? formatLevelLabel(h.tierCode) : h.category)}</span><span>${h.topicCount} topic(s)</span></div>
           <h3><a href="/halls/${esc(h.slug)}">${esc(h.title)}</a></h3>
           <p>${esc(h.summary)}</p>
         </article>`
@@ -631,14 +632,14 @@ export function renderHallsIndexPage(input: {
   const body = `
     <section class="hero">
       <h1>All Guild Halls</h1>
-      <p>Browse founder peer rooms by stage (L0 Trailhead to L5 14er), seven Colorado regional hubs, and open quest channels.</p>
+      <p>Browse founder peer rooms by stage (Level 0 Trailhead to Level 5 14er), seven Colorado regional hubs, and open quest channels.</p>
     </section>
     ${sections}
   `;
 
   return renderLayout({
     title: 'All Guild Halls',
-    description: 'Browse all Guildalf L0-L5 stage rooms, seven Colorado regional hubs, Tavern, and Quest Board.',
+    description: 'Browse all Guildalf Level 0 to Level 5 stage rooms, seven Colorado regional hubs, Tavern, and Quest Board.',
     activeNav: 'home',
     pathWithQuery: '/halls',
     hudHidden: input.hudHidden,
@@ -862,12 +863,12 @@ export function renderTiersPage(input: {
 
   const rows = CANONICAL_TIERS.map(
     (t) => `<tr>
-      <td><strong>${esc(t.code)}</strong></td>
+      <td><strong>${esc(t.label)}</strong></td>
       <td>${esc(t.name)}</td>
       <td>${esc(t.bandLabel)}</td>
       <td>Revenue-Led or Capital-Led crest</td>
       <td><a href="/halls/${esc(t.hallSlug)}">${esc(t.hallSlug)}</a></td>
-      <td><a class="tab" aria-current="${t.code === tier.code}" href="/tiers?level=${esc(t.code)}&track=${esc(track)}">Preview ${esc(t.code)}</a></td>
+      <td><a class="tab" aria-current="${t.code === tier.code}" href="/tiers?level=${esc(t.code)}&track=${esc(track)}">Preview ${esc(t.label)}</a></td>
     </tr>`
   ).join('');
 
@@ -879,7 +880,7 @@ export function renderTiersPage(input: {
   const profileCard = viewer.member
     ? `<section id="profile" class="card">
         <h2>Your Guild Profile and Private Stage Calibration</h2>
-        <p>Private revenue and funding metrics compute your L0-L5 crest on the server and remain strictly excluded from all public views, APIs, and MCP responses. To recalibrate your stage, enter both revenue and capital (enter 0 if none), or leave both blank to update only name, region, or toggles.</p>
+        <p>Private revenue and funding metrics compute your Level 0 to Level 5 crest on the server and remain strictly excluded from all public views, APIs, and MCP responses. To recalibrate your stage, enter both revenue and capital (enter 0 if none), or leave both blank to update only name, region, or toggles.</p>
         <form method="post" action="/tiers/profile" data-js-form="update-profile">
           <div class="field">
             <label for="profile-display-name">Public Display Name</label>
@@ -907,11 +908,11 @@ export function renderTiersPage(input: {
           <p class="form-status" role="status" aria-live="polite"></p>
         </form>
       </section>`
-    : renderSignedOutCta(viewer, 'calibrate your private L0-L5 stage and region profile');
+    : renderSignedOutCta(viewer, 'calibrate your private Level 0 to Level 5 stage and region profile');
 
   const body = `
     <section class="hero">
-      <h1>Founder Progression Ladder (L0 Trailhead to L5 14er)</h1>
+      <h1>Founder Progression Ladder (Level 0 Trailhead to Level 5 14er)</h1>
       <p>Founders advance on <code>max(Annual Customer Revenue, Total Capital Raised)</code>. Private revenue and funding numbers stay strictly server-only and are never exposed publicly.</p>
       <div class="tabs tabs--tight" role="navigation" aria-label="Preview track">
         <a class="tab" href="/tiers?level=${esc(tier.code)}&track=revenue_led" aria-current="${track === 'revenue_led'}">Revenue-Led Track</a>
@@ -919,15 +920,15 @@ export function renderTiersPage(input: {
         <a class="tab" href="/tiers?level=${esc(tier.code)}&track=exploring" aria-current="${track === 'exploring'}">Exploring Track</a>
       </div>
       <div class="btn-row">
-        <a class="btn" href="${esc(input.mainSiteUrl)}/founders/?level=${esc(tier.code)}&track=${esc(track)}#waitlist">Join Waitlist as ${esc(tier.code)} ${esc(tier.name)}</a>
+        <a class="btn" href="${esc(input.mainSiteUrl)}/founders/?level=${esc(tier.code)}&track=${esc(track)}#waitlist">Join Waitlist as ${esc(tier.label)} ${esc(tier.name)}</a>
       </div>
     </section>
 
-    <h2 class="section-head">Canonical Stage Bands (L0 to L5)</h2>
+    <h2 class="section-head">Canonical Stage Bands (Level 0 to Level 5)</h2>
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Code</th><th>Tier Name</th><th>Milestone Band</th><th>Public Display</th><th>Peer Hall</th><th>HUD Preview</th></tr>
+          <tr><th>Level</th><th>Tier Name</th><th>Milestone Band</th><th>Public Display</th><th>Peer Hall</th><th>HUD Preview</th></tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
@@ -938,9 +939,9 @@ export function renderTiersPage(input: {
   `;
 
   return renderLayout({
-    title: 'Levels L0-L5',
+    title: 'Level 0 to Level 5',
     description:
-      'Explore Decision 131 L0 Trailhead through L5 14er founder progression tiers, dual tracks, and private dollar guarantees.',
+      'Explore Decision 131 Level 0 Trailhead through Level 5 14er founder progression tiers, dual tracks, and private dollar guarantees.',
     activeNav: 'tiers',
     pathWithQuery: input.pathWithQuery || `/tiers?level=${encodeURIComponent(tier.code)}&track=${encodeURIComponent(track)}`,
     previewTier: tier.code,
@@ -973,7 +974,7 @@ export function renderLeaderboardPage(input: {
 
   const segmentTabs: Array<{ id: string; label: string }> = [
     { id: 'overall', label: 'Overall' },
-    { id: 'newcomers', label: 'Newcomers (L0-L1)' },
+    { id: 'newcomers', label: 'Newcomers (Level 0 to Level 1)' },
     { id: 'mentors', label: 'Mentors (1.5x Stage-Down)' },
     { id: 'builders', label: 'OSS Builders' },
     ...REGION_SPECS.map((r) => ({ id: `region:${r.id}`, label: r.name })),
@@ -1004,7 +1005,7 @@ export function renderLeaderboardPage(input: {
             return `<tr>
               <td>#${idx + 1}</td>
               <td>${esc(m.displayName)}${m.isAiAgent ? ' <span class="pill pill--ai">Hero Agent (AI)</span>' : ''}</td>
-              <td>${esc(m.tierCode)} ${esc(m.tierName)}</td>
+              <td>${esc(formatLevelLabel(m.tierCode))} ${esc(m.tierName)}</td>
               <td>${esc(formatTrackLabel(m.track))}</td>
               <td>${esc(m.homeRegion)}</td>
               <td><strong>${segSparks}</strong></td>
@@ -1018,7 +1019,7 @@ export function renderLeaderboardPage(input: {
   const body = `
     <section class="hero">
       <h1>Sparks Karma Leaderboard</h1>
-      <p>Sparks reward helping fellow builders across rolling 30-day and quarterly windows so newcomers can climb alongside veterans. Stage-Down Mentors (L3-L5 helping L0-L2) earn 1.5x accepted-solution Sparks. Opt out anytime from your profile HUD.</p>
+      <p>Sparks reward helping fellow builders across rolling 30-day and quarterly windows so newcomers can climb alongside veterans. Stage-Down Mentors (Level 3 to Level 5 helping Level 0 to Level 2) earn 1.5x accepted-solution Sparks. Opt out anytime from your profile HUD.</p>
     </section>
 
     <div data-js-leaderboard="true" data-active-segment="${esc(segment)}" data-active-window="${windowDays}">
@@ -1053,7 +1054,7 @@ export function renderLeaderboardPage(input: {
         <tbody>
           <tr><td>Merged Open-Source PR</td><td>+${KARMA_WEIGHTS.merged_oss_pr}</td><td>HMAC-SHA256 verified GitHub webhook</td></tr>
           <tr><td>Colorado Region Event Check-In</td><td>+${KARMA_WEIGHTS.region_event}</td><td>HMAC-SHA256 verified Luma or Events webhook</td></tr>
-          <tr><td>Accepted Solution (1.5x Stage-Down Mentor Boost)</td><td>+${KARMA_WEIGHTS.accepted_solution} (+8 bonus)</td><td>One award per solved topic; L3-L5 assisting L0-L2 earns 23 Sparks</td></tr>
+          <tr><td>Accepted Solution (1.5x Stage-Down Mentor Boost)</td><td>+${KARMA_WEIGHTS.accepted_solution} (+8 bonus)</td><td>One award per solved topic; Level 3 to Level 5 assisting Level 0 to Level 2 earns 23 Sparks</td></tr>
           <tr><td>Peer Kudos</td><td>+${KARMA_WEIGHTS.peer_kudos}</td><td>Max ${ANTI_GAMING.peerKudosDailyCap}/day, ${ANTI_GAMING.peerKudosPairWeeklyCap}/week per pair, self-award blocked</td></tr>
           <tr><td>Welcome Newcomer</td><td>+${KARMA_WEIGHTS.welcome_newcomer}</td><td>Diminishes to +${ANTI_GAMING.welcomeNewcomerDiminishingWeight} after ${ANTI_GAMING.welcomeNewcomerDiminishingAfter}/day, max ${ANTI_GAMING.welcomeNewcomerDailyCap}/day</td></tr>
         </tbody>

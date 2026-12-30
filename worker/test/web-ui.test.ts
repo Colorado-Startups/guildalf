@@ -39,6 +39,7 @@ function createFullD1Harness(overrides: Partial<WorkerEnv> = {}): {
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0005_therma_caldera_helios_mesa.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0006_hero_agent_disclosure.sql'), 'utf8'));
   sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0007_decision_152_regions.sql'), 'utf8'));
+  sqlite.exec(readFileSync(resolve(__dirname, '../migrations/0008_level_labels.sql'), 'utf8'));
 
   const db: D1DatabaseLike = {
     prepare(query: string): D1PreparedLike {
@@ -333,7 +334,9 @@ test('Authenticated SSR HUD, Trophies, Quests, Search, MCP setup, no-JS form fal
     assert.equal(authHome.headers.get('cache-control'), 'private, no-store');
     assert.match(authHome.headers.get('vary') || '', /Cookie/i);
     const authHomeHtml = await authHome.text();
-    assert.match(authHomeHtml, /L3 Timberline/);
+    assert.match(authHomeHtml, /Level 3 Timberline/);
+    assert.match(authHomeHtml, /Level 0 Trailhead \(\$0 to \$10K\)/);
+    assert.match(authHomeHtml, /Level 0 to Level 5/);
     assert.match(authHomeHtml, /Capital-Led Track/);
     assert.match(authHomeHtml, /Fluxon Ridge/);
     assert.match(authHomeHtml, /Renown: 0/);
@@ -471,7 +474,7 @@ test('Review fixes: POST /tiers/profile security, step=any, HUD tier preview, gu
     );
     const tiersHtml = await tiersRes.text();
     assertStrictHtmlSecurityAndSeo(tiersHtml, tiersRes, '/tiers?level=L5&track=revenue_led');
-    assert.match(tiersHtml, /id="hud-tier">L5 14er</);
+    assert.match(tiersHtml, /id="hud-tier">Level 5 14er</);
     assert.match(tiersHtml, /id="hud-track">Revenue-Led Track</);
     assert.match(tiersHtml, /<form method="post" action="\/tiers\/profile" data-js-form="update-profile">/);
     assert.match(tiersHtml, /step="any"/);

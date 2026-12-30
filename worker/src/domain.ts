@@ -14,6 +14,7 @@ export type KarmaEventType =
 
 export interface TierSpec {
   code: TierCode;
+  label: string;
   name: string;
   bandLabel: string;
   minUsd: number;
@@ -62,6 +63,7 @@ export const DEFAULT_SITE_URL = 'https://guild.example.org';
 export const CANONICAL_TIERS: readonly TierSpec[] = [
   {
     code: 'L0',
+    label: 'Level 0',
     name: 'Trailhead',
     bandLabel: '$0 to $10K',
     minUsd: 0,
@@ -70,6 +72,7 @@ export const CANONICAL_TIERS: readonly TierSpec[] = [
   },
   {
     code: 'L1',
+    label: 'Level 1',
     name: 'Foothills',
     bandLabel: '$10K to $200K',
     minUsd: 10_000,
@@ -78,6 +81,7 @@ export const CANONICAL_TIERS: readonly TierSpec[] = [
   },
   {
     code: 'L2',
+    label: 'Level 2',
     name: 'Basecamp',
     bandLabel: '$200K to $1M',
     minUsd: 200_000,
@@ -86,6 +90,7 @@ export const CANONICAL_TIERS: readonly TierSpec[] = [
   },
   {
     code: 'L3',
+    label: 'Level 3',
     name: 'Timberline',
     bandLabel: '$1M to $10M',
     minUsd: 1_000_000,
@@ -94,6 +99,7 @@ export const CANONICAL_TIERS: readonly TierSpec[] = [
   },
   {
     code: 'L4',
+    label: 'Level 4',
     name: 'Alpine',
     bandLabel: '$10M to $100M',
     minUsd: 10_000_000,
@@ -102,6 +108,7 @@ export const CANONICAL_TIERS: readonly TierSpec[] = [
   },
   {
     code: 'L5',
+    label: 'Level 5',
     name: '14er',
     bandLabel: '$100M+ / Exit',
     minUsd: 100_000_000,
@@ -251,6 +258,12 @@ export function formatTrackLabel(track: string | undefined): string {
   if (track === 'capital_led') return 'Capital-Led';
   if (track === 'revenue_led') return 'Revenue-Led';
   return 'Exploring';
+}
+
+export function formatLevelLabel(code: string | null | undefined): string {
+  const raw = (code || 'L0').trim();
+  const match = /^L([0-5])$/i.exec(raw);
+  return match ? `Level ${match[1]}` : raw;
 }
 
 export function getTierByCode(code: string | undefined): TierSpec {

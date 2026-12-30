@@ -287,7 +287,7 @@ function buildSkillMarkdown(communityName: string, mcpUrl: string): string {
   return [
     '---',
     'name: guildalf',
-    'description: Open-source founder community connector for L0-L5 tiers, regional halls, 30-day Sparks, Trophies, and Adventures.',
+    'description: Open-source founder community connector for Level 0 to Level 5 tiers, regional halls, 30-day Sparks, Trophies, and Adventures.',
     '---',
     '',
     `# Guildalf (${communityName})`,
@@ -295,7 +295,7 @@ function buildSkillMarkdown(communityName: string, mcpUrl: string): string {
     `Remote Streamable HTTP MCP endpoint: \`${mcpUrl}\``,
     '',
     '## Guardrails',
-    '- Expose L0-L5 tiers and 30-day Sparks standings only; never publish `private_metric_usd` or exact revenue/capital figures.',
+    '- Expose Level 0 to Level 5 tiers and 30-day Sparks standings only; never publish `private_metric_usd` or exact revenue/capital figures.',
     '- Keep Guildalf AI Steward accounts (`isAiAgent: true`) clearly labeled.',
     '- Cover Trophies, Adventures, and regional peer halls across the community.',
     '',
@@ -312,7 +312,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
 
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
   const m365Description =
-    'Open-source (Apache-2.0) founder halls, L0-L5 tiers, and 30-day Sparks via Streamable HTTP MCP.';
+    'Open-source (Apache-2.0) founder halls, Level 0 to Level 5 tiers, and 30-day Sparks via Streamable HTTP MCP.';
 
   const entries: Record<string, string | Uint8Array> = {
     'README.md': [
@@ -333,7 +333,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
         name: 'io.github.Colorado-Startups/guildalf',
         title: 'Guildalf',
-        description: 'Open-source (Apache-2.0) founder halls, L0-L5 tiers, and 30-day Sparks via Streamable HTTP MCP.',
+        description: 'Open-source (Apache-2.0) founder halls, Level 0 to Level 5 tiers, and 30-day Sparks via Streamable HTTP MCP.',
         repository: { url: EXPECTED_REPO_URL, source: 'github' },
         version: PLUGIN_VERSION,
         websiteUrl: origin,
@@ -375,7 +375,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         name: { short: 'Guildalf', full: `${communityName} Founder Community` },
         version: PLUGIN_VERSION,
         description: {
-          short: 'Founder halls, L0-L5 tiers, and 30-day Sparks.',
+          short: 'Founder halls, Level 0 to Level 5 tiers, and 30-day Sparks.',
           full: m365Description,
         },
         icons: {
@@ -393,7 +393,7 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
           {
             id: 'guildalf-mcp',
             displayName: 'Guildalf',
-            description: 'Read Guildalf halls, topics, L0-L5 founder tiers, and 30-day Sparks standings.',
+            description: 'Read Guildalf halls, topics, Level 0 to Level 5 founder tiers, and 30-day Sparks standings.',
             toolSource: {
               remoteMcpServer: {
                 mcpServerUrl: mcpUrl,

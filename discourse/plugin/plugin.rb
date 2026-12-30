@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # name: discourse-guildalf
-# about: Optional L0-L5 founder tiers, private_metric_usd protection, and 30-day resetting Sparks Karma bridge for Discourse
+# about: Optional Level 0 to Level 5 founder tiers, private_metric_usd protection, and 30-day resetting Sparks Karma bridge for Discourse
 # version: 0.2.0
 # authors: Colorado Startups
 # url: https://github.com/Colorado-Startups/guildalf

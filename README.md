@@ -43,16 +43,16 @@ flowchart LR
 
 ## Founder Tiers and Privacy
 
-Founders advance on `max(Annual Customer Revenue, Total Capital Raised)` across six mountain-climb levels (`L0` Trailhead through `L5` 14er). Self-reported financial metrics remain strictly private in `private_metric_usd`. Public halls, JSON APIs, leaderboard views, and `/mcp` tools expose tier crest and track only.
+Founders advance on `max(Annual Customer Revenue, Total Capital Raised)` across six mountain-climb levels (Level 0 Trailhead through Level 5 14er). Self-reported financial metrics remain strictly private in `private_metric_usd`. Public halls, JSON APIs, leaderboard views, and `/mcp` tools expose tier crest and track only.
 
-| Code | Tier | Band | Peer Hall | Tracks |
+| Level | Tier | Band | Peer Hall | Tracks |
 | --- | --- | --- | --- | --- |
-| `L0` | Trailhead | `$0 to $10K` | `l0-trailhead` | Exploring / Revenue-Led / Capital-Led |
-| `L1` | Foothills | `$10K to $200K` | `l1-foothills` | Revenue-Led / Capital-Led |
-| `L2` | Basecamp | `$200K to $1M` | `l2-basecamp` | Revenue-Led / Capital-Led |
-| `L3` | Timberline | `$1M to $10M` | `l3-timberline` | Revenue-Led / Capital-Led |
-| `L4` | Alpine | `$10M to $100M` | `l4-alpine` | Revenue-Led / Capital-Led |
-| `L5` | 14er | `$100M+ / Exit` | `l5-14er` | Revenue-Led / Capital-Led |
+| Level 0 | Trailhead | `$0 to $10K` | `l0-trailhead` | Exploring / Revenue-Led / Capital-Led |
+| Level 1 | Foothills | `$10K to $200K` | `l1-foothills` | Revenue-Led / Capital-Led |
+| Level 2 | Basecamp | `$200K to $1M` | `l2-basecamp` | Revenue-Led / Capital-Led |
+| Level 3 | Timberline | `$1M to $10M` | `l3-timberline` | Revenue-Led / Capital-Led |
+| Level 4 | Alpine | `$10M to $100M` | `l4-alpine` | Revenue-Led / Capital-Led |
+| Level 5 | 14er | `$100M+ / Exit` | `l5-14er` | Revenue-Led / Capital-Led |
 
 ## 30-Day Resetting Sparks Karma
 

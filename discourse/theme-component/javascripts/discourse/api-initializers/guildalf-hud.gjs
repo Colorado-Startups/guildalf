@@ -83,6 +83,10 @@ class GuildalfHud extends Component {
     };
   }
 
+  get tierLabel() {
+    return String(this.profile.tierCode).replace(/^L([0-5])$/i, "Level $1");
+  }
+
   get trackLabel() {
     return TRACK_LABELS[this.profile.track] || "Exploring";
   }
@@ -141,7 +145,7 @@ class GuildalfHud extends Component {
         >
           <div class="guildalf-hud__stats">
             <span class="guildalf-hud__pill guildalf-hud__tier">
-              {{this.profile.tierCode}} {{this.profile.tierName}}
+              {{this.tierLabel}} {{this.profile.tierName}}
             </span>
 
             {{#if this.showTrackCrest}}

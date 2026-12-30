@@ -672,7 +672,7 @@ export function validateBlueprint(blueprint: GuildalfBlueprint): true {
   }
   const levels = blueprint.tiers?.levels;
   if (!Array.isArray(levels) || levels.length !== 6) {
-    errors.push('tiers.levels must define exactly 6 tiers (L0 through L5)');
+    errors.push('tiers.levels must define exactly 6 tiers (Level 0 through Level 5)');
   }
   if (blueprint.tiers?.privacy?.expose_financial_figures !== false) {
     errors.push('tiers.privacy.expose_financial_figures must be false');
