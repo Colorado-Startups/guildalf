@@ -8,7 +8,8 @@
 
 | Work | State | Next action |
 | --- | --- | --- |
-| `GL-1` PQ encrypted logins, Webseidon SSO & Quest Badge Bridge (Board #30) | Done (`PR #94`, `a9c220f`; deployed live via `Guild` `PR #28`, `f2a0a49` on `2026-12-30` with migration `0009` applied) | Next Board #30 P1 cards: `GL-3` (`character-kit` Worker base, A2A `agent-card.json`, CSRF/session normalization) and `GL-2` (multi-platform member community app builder). |
+| `GL-1` PQ encrypted logins, Webseidon SSO & Quest Badge Bridge (Board #30) | Done (`PR #94`, `a9c220f`; deployed live via `Guild` `PR #28`, `f2a0a49` on `2026-12-30` with migration `0009` applied) | Next queued P1 work: `Board #34 P1` Founders Guild isolation & `/founders/` quest handoff; `Board #30 P1` `GL-2` (multi-platform member community app builder) once `CK-4` and `PQ-7` land. |
+| `GL-3` `character-kit` discovery cards, CSRF gate & cookie normalization (Board #30) | Done (`PR #97`, `bab3777`; deployed live via `Guild` `PR #31`, `045293a`, Worker `cfe42a6d-6acc-4291-b4ac-a12e293387a1` on `2026-12-30`) | Discovery-only A2A `agent-card.json` is live; track A2A task execution (`SendMessage`) separately if needed. |
 | OAuth activation, Issue #5 | Closed; activation evidence is in the completion comment | Do not regenerate deployed secrets. OAuth-start redirect is not proof of a completed founder login. |
 | Claude directory, closed/transferred source Issue #37 and Board #30 follow-up | External appeal CASE-CFDC29E1 remains blocked in the last recorded audit | Reconcile the next Anthropic response. Do not claim directory approval. |
 | OpenAI directory submission | Declined and permanently dropped by owner policy | No Persona verification or personal-information submission. The local ZIP emitter is separate. |
