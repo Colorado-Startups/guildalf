@@ -78,7 +78,11 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
 
     assert.equal(result.surfaces.length, 25);
     assert.deepEqual(result.surfaces, SURFACE_IDS);
-    assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
+    assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT, expectedMcpUrl: customMcpUrl }), []);
+    const registryManifest = JSON.parse(readFileSync(join(outDir, 'mcp-registry/server.json'), 'utf8')) as {
+      remotes: Array<{ type: string; url: string }>;
+    };
+    assert.equal(registryManifest.remotes[0].url, customMcpUrl);
 
     for (const surface of SURFACE_IDS) {
       for (const rel of SURFACE_REQUIRED_FILES[surface]) {
@@ -243,7 +247,7 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
 
     // 13) Official MCP Registry & Enterprise
     const registryServer = JSON.parse(readFileSync(join(outDir, 'mcp-registry/server.json'), 'utf8'));
-    assert.deepEqual(validateServerManifest(registryServer), []);
+    assert.deepEqual(validateServerManifest(registryServer, undefined, customMcpUrl), []);
     const removedPrmFile = `mcp-registry/.well-known/${['oauth', 'protected', 'resource'].join('-')}`;
     assert.equal(existsSync(join(outDir, removedPrmFile)), false);
   });
@@ -258,7 +262,7 @@ test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings ac
     withTempDir((outDir) => {
       const result = packagePlugins({ outDir, mcpUrl: testUrl, repoRoot: REPO_ROOT });
       assert.equal(result.surfaces.length, 25);
-      assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
+      assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT, expectedMcpUrl: testUrl }), []);
 
       const codexToml = readFileSync(join(outDir, 'openai/.codex/config.toml'), 'utf8');
       assert.ok(codexToml.includes(`url = ${JSON.stringify(testUrl)}`));
@@ -412,14 +416,14 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
     assert.equal(parsedEmit.status, 'ok');
     assert.equal(parsedEmit.surfaces, 25);
     assert.equal(parsedEmit.mcpUrl, 'https://guild.example.org/mcp');
-    assert.deepEqual(validateEmittedArtifacts(cliOut, { repoRoot: REPO_ROOT }), []);
+    assert.deepEqual(validateEmittedArtifacts(cliOut, { repoRoot: REPO_ROOT, expectedMcpUrl: 'https://guild.example.org/mcp' }), []);
 
     // Verify --check --out preserves pre-existing files in the supplied directory without deleting them.
     const markerPath = join(cliOut, 'openai/DEPLOY-NOTES.md');
     writeFileSync(markerPath, '# Deployment Notes\nKeep me intact during --check.\n', 'utf8');
     const stdoutCheckOut = execFileSync(
       process.execPath,
-      [join(REPO_ROOT, 'scripts/package-plugins.ts'), '--check', '--out', cliOut],
+      [join(REPO_ROOT, 'scripts/package-plugins.ts'), '--check', '--out', cliOut, '--mcp-url', 'https://guild.example.org/mcp'],
       { cwd: REPO_ROOT, encoding: 'utf8' }
     );
     const parsedCheckOut = JSON.parse(stdoutCheckOut) as { status: string };

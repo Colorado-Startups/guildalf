@@ -36,7 +36,7 @@ export const EXPECTED_SERVER_SCHEMA =
   'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
 export const EXPECTED_SERVER_NAME = 'io.github.Colorado-Startups/guildalf';
 export const EXPECTED_REPO_URL = 'https://github.com/Colorado-Startups/guildalf';
-export const PLUGIN_VERSION = '0.3.0';
+export const PLUGIN_VERSION = '0.3.1';
 
 const OPENAI_CLIENT_ID = 'openai';
 const LOCAL_LLM_CLIENT_ID = resolveClientId('ollmcp');
@@ -291,7 +291,11 @@ export function scanForbiddenContent(text: string, label: string): string[] {
   return errors;
 }
 
-export function validateServerManifest(raw: unknown, rawText?: string): string[] {
+export function validateServerManifest(
+  raw: unknown,
+  rawText?: string,
+  expectedRemoteUrl = DEFAULT_MCP_URL
+): string[] {
   const errors: string[] = [];
   if (!isPlainObject(raw)) {
     return ['server.json: root must be a JSON object'];
@@ -334,19 +338,11 @@ export function validateServerManifest(raw: unknown, rawText?: string): string[]
       if (remote.type !== 'streamable-http') {
         errors.push('server.json: remotes[0].type must be "streamable-http"');
       }
-      if (remote.url !== 'https://{mcp_host}/mcp') {
-        errors.push('server.json: remotes[0].url must equal "https://{mcp_host}/mcp"');
+      if (remote.url !== expectedRemoteUrl) {
+        errors.push(`server.json: remotes[0].url must equal "${expectedRemoteUrl}"`);
       }
-      if (!isPlainObject(remote.variables) || !isPlainObject(remote.variables.mcp_host)) {
-        errors.push('server.json: remotes[0].variables.mcp_host is required');
-      } else {
-        const mcpHost = remote.variables.mcp_host;
-        if (mcpHost.isRequired !== true) {
-          errors.push('server.json: remotes[0].variables.mcp_host.isRequired must be true');
-        }
-        if (typeof mcpHost.description !== 'string' || mcpHost.description.trim().length === 0) {
-          errors.push('server.json: remotes[0].variables.mcp_host.description must be non-empty');
-        }
+      if (isPlainObject(remote.variables) && Object.keys(remote.variables).length > 0) {
+        errors.push('server.json: remotes[0].variables must be omitted when url is fixed');
       }
     }
   }
@@ -583,7 +579,11 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
 
   for (const surface of SURFACE_IDS) {
     if (surface === 'mcp-registry') {
-      queueFile(planned, `${surface}/server.json`, `${JSON.stringify(serverManifest, null, 2)}\n`);
+      const emittedManifest = {
+        ...(serverManifest as Record<string, unknown>),
+        remotes: [{ type: 'streamable-http', url: mcpUrl }],
+      };
+      queueFile(planned, `${surface}/server.json`, `${JSON.stringify(emittedManifest, null, 2)}\n`);
       queueFile(planned, `${surface}/OAUTH-SPEC.md`, buildRegistryOAuthSpec(mcpUrl));
       continue;
     }
@@ -973,7 +973,10 @@ function collectFilesRecursively(rootDir: string, currentDir = rootDir, acc: str
   return acc;
 }
 
-export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: string } = {}): string[] {
+export function validateEmittedArtifacts(
+  outDir: string,
+  options: { repoRoot?: string; expectedMcpUrl?: string } = {}
+): string[] {
   const resolvedOut = resolve(outDir);
   const errors: string[] = [];
 
@@ -1061,7 +1064,7 @@ export function validateEmittedArtifacts(outDir: string, options: { repoRoot?: s
       try {
         const parsed = JSON.parse(text) as unknown;
         if (relPath === 'mcp-registry/server.json') {
-          errors.push(...validateServerManifest(parsed, text));
+          errors.push(...validateServerManifest(parsed, text, options.expectedMcpUrl));
         }
       } catch (err) {
         errors.push(`${relPath}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
@@ -1259,7 +1262,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
         },
         publication: {
           release_notes:
-            'Guildalf v0.3.0 read-only Remote MCP plugin with 7 annotated community tools, Level 0 to Level 5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
+            'Guildalf v0.3.1 read-only Remote MCP plugin with 7 annotated community tools, Level 0 to Level 5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
         },
       },
     },
@@ -1311,7 +1314,7 @@ export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: str
 
   if (options.outDir) {
     const resolvedOutDir = resolve(options.outDir);
-    errors.push(...validateEmittedArtifacts(resolvedOutDir, { repoRoot }));
+    errors.push(...validateEmittedArtifacts(resolvedOutDir, { repoRoot, expectedMcpUrl: options.mcpUrl || DEFAULT_MCP_URL }));
     const validatedFiles = collectFilesRecursively(resolvedOutDir);
     return {
       ok: errors.length === 0,
@@ -1333,7 +1336,7 @@ export function runCheck(options: CheckOptions = {}): { ok: boolean; errors: str
       mcpUrl: options.mcpUrl || DEFAULT_MCP_URL,
       repoRoot,
     });
-    errors.push(...validateEmittedArtifacts(tempDir, { repoRoot }));
+    errors.push(...validateEmittedArtifacts(tempDir, { repoRoot, expectedMcpUrl: options.mcpUrl || DEFAULT_MCP_URL }));
     return { ok: errors.length === 0, errors, result };
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
@@ -1429,7 +1432,7 @@ function main(): void {
     openaiZipBytes = bundle.zipBytes.byteLength;
   }
 
-  const errors = validateEmittedArtifacts(packaged.outDir);
+  const errors = validateEmittedArtifacts(packaged.outDir, { expectedMcpUrl: packaged.mcpUrl });
   if (errors.length > 0) {
     console.error('Packaged output validation failed:\n' + errors.join('\n'));
     process.exit(1);
