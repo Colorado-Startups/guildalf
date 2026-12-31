@@ -7,18 +7,12 @@
     "url": "https://github.com/Colorado-Startups/guildalf",
     "source": "github"
   },
-  "version": "0.3.0",
+  "version": "0.3.1",
   "websiteUrl": "https://guild.coloradostartups.org",
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://{mcp_host}/mcp",
-      "variables": {
-        "mcp_host": {
-          "description": "Hostname of your deployed Guildalf Cloudflare Worker",
-          "isRequired": true
-        }
-      }
+      "url": "https://guild.coloradostartups.org/mcp"
     }
   ]
 }

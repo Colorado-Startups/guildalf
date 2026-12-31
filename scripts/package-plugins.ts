@@ -36,7 +36,7 @@ export const EXPECTED_SERVER_SCHEMA =
   'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
 export const EXPECTED_SERVER_NAME = 'io.github.Colorado-Startups/guildalf';
 export const EXPECTED_REPO_URL = 'https://github.com/Colorado-Startups/guildalf';
-export const PLUGIN_VERSION = '0.3.0';
+export const PLUGIN_VERSION = '0.3.1';
 
 const OPENAI_CLIENT_ID = 'openai';
 const LOCAL_LLM_CLIENT_ID = resolveClientId('ollmcp');
@@ -334,19 +334,8 @@ export function validateServerManifest(raw: unknown, rawText?: string): string[]
       if (remote.type !== 'streamable-http') {
         errors.push('server.json: remotes[0].type must be "streamable-http"');
       }
-      if (remote.url !== 'https://{mcp_host}/mcp') {
-        errors.push('server.json: remotes[0].url must equal "https://{mcp_host}/mcp"');
-      }
-      if (!isPlainObject(remote.variables) || !isPlainObject(remote.variables.mcp_host)) {
-        errors.push('server.json: remotes[0].variables.mcp_host is required');
-      } else {
-        const mcpHost = remote.variables.mcp_host;
-        if (mcpHost.isRequired !== true) {
-          errors.push('server.json: remotes[0].variables.mcp_host.isRequired must be true');
-        }
-        if (typeof mcpHost.description !== 'string' || mcpHost.description.trim().length === 0) {
-          errors.push('server.json: remotes[0].variables.mcp_host.description must be non-empty');
-        }
+      if (remote.url !== 'https://guild.coloradostartups.org/mcp') {
+        errors.push('server.json: remotes[0].url must equal "https://guild.coloradostartups.org/mcp"');
       }
     }
   }
@@ -1259,7 +1248,7 @@ export function buildOpenAiPluginBundle(options: { mcpUrl?: string; repoRoot?: s
         },
         publication: {
           release_notes:
-            'Guildalf v0.3.0 read-only Remote MCP plugin with 7 annotated community tools, Level 0 to Level 5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
+            'Guildalf v0.3.1 read-only Remote MCP plugin with 7 annotated community tools, Level 0 to Level 5 founder tiers, 30-day Sparks, 8 Trophies, and Adventures.',
         },
       },
     },

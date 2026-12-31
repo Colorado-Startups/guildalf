@@ -78,6 +78,7 @@ function readOnlyAnnotations(title: string) {
 export const MCP_TOOLS = [
   {
     name: 'list_halls',
+    title: TOOL_TITLE_LIST.list_halls,
     description: 'List Guildalf community halls across Level 0 to Level 5 founder tiers, 7 Colorado regions, and general guild halls.',
     inputSchema: {
       type: 'object',
@@ -94,6 +95,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'list_topics',
+    title: TOOL_TITLE_LIST.list_topics,
     description: 'Read recent topics in Guildalf, optionally scoped to a specific hall slug.',
     inputSchema: {
       type: 'object',
@@ -107,12 +109,14 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_founder_tiers',
+    title: TOOL_TITLE_LIST.get_founder_tiers,
     description: 'Return the canonical Decision 131 Level 0 to Level 5 mountain progression ladder, dual tracks, and private-dollar policy.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: readOnlyAnnotations(TOOL_TITLE_LIST.get_founder_tiers),
   },
   {
     name: 'get_sparks_leaderboard',
+    title: TOOL_TITLE_LIST.get_sparks_leaderboard,
     description: 'Return rolling 30-day and quarterly Sparks Karma standings for opted-in members (zero financial figures).',
     inputSchema: {
       type: 'object',
@@ -126,6 +130,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'list_trophies',
+    title: TOOL_TITLE_LIST.list_trophies,
     description: 'List the 8 canonical Guildalf trophies with Renown values and optional member trophy and streak status.',
     inputSchema: {
       type: 'object',
@@ -141,6 +146,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'list_adventures',
+    title: TOOL_TITLE_LIST.list_adventures,
     description: 'List Summit Raids, Weekly Bounties, onboarding quests, and regional rallies with progress and bounty Sparks.',
     inputSchema: {
       type: 'object',
@@ -165,6 +171,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_segmented_leaderboard',
+    title: TOOL_TITLE_LIST.get_segmented_leaderboard,
     description: 'Return segmented Sparks Karma and Renown standings (overall, newcomers, mentors, builders, or region:<id>) with AI disclosure and zero dollar metrics.',
     inputSchema: {
       type: 'object',
