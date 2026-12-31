@@ -78,7 +78,11 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
 
     assert.equal(result.surfaces.length, 25);
     assert.deepEqual(result.surfaces, SURFACE_IDS);
-    assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT }), []);
+    assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT, expectedMcpUrl: customMcpUrl }), []);
+    const registryManifest = JSON.parse(readFileSync(join(outDir, 'mcp-registry/server.json'), 'utf8')) as {
+      remotes: Array<{ type: string; url: string }>;
+    };
+    assert.equal(registryManifest.remotes[0].url, customMcpUrl);
 
     for (const surface of SURFACE_IDS) {
       for (const rel of SURFACE_REQUIRED_FILES[surface]) {
