@@ -294,7 +294,7 @@ export function scanForbiddenContent(text: string, label: string): string[] {
 export function validateServerManifest(
   raw: unknown,
   rawText?: string,
-  expectedRemoteUrl = 'https://guild.coloradostartups.org/mcp'
+  expectedRemoteUrl = DEFAULT_MCP_URL
 ): string[] {
   const errors: string[] = [];
   if (!isPlainObject(raw)) {
