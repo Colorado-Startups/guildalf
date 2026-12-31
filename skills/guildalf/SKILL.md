@@ -4,7 +4,7 @@ description: Connect to Guildalf Streamable HTTP MCP for Colorado Startups Level
 license: Apache-2.0
 metadata:
   author: Colorado-Startups
-  version: "0.3.0"
+  version: "0.3.1"
 ---
 
 # Guildalf (`GILD-alf`)

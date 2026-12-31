@@ -40,7 +40,7 @@ flowchart LR
 
 | Surface | Status / Link |
 | --- | --- |
-| **Official MCP Registry** | Publication recorded for `io.github.Colorado-Startups/guildalf@0.3.0`; server.json and .github/workflows/mcp-registry.yml own the manifest/publication contract |
+| **Official MCP Registry** | Publication recorded for `io.github.Colorado-Startups/guildalf@0.3.1`; server.json and .github/workflows/mcp-registry.yml own the manifest/publication contract |
 | **OpenAI Agent Plugins ZIP** | `node scripts/package-plugins.ts --openai-zip` generates a local ZIP. Directory submission was declined and dropped by owner policy; no Persona verification is pending. |
 | **Claude Connectors Directory** | Appeal `CASE-CFDC29E1`; last Issue #37 audit reports Needs changes and an external response blocker, not approval |
 | **Free Linux Desktop** | Historical [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) assets: `.AppImage`, `.deb`, `SHA256SUMS`; validate downloaded names/checksums before claiming a new release |
