@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  AI["13-Surface + OpenAI ZIP MCP<br/>SKILL.md + server.json (io.github.Colorado-Startups/guildalf@0.3.0)"] <--> GH["Repo Template + Workers Builds<br/>product.lock + bump.yml"]
+  AI["13-Surface + OpenAI ZIP MCP<br/>SKILL.md + server.json (io.github.Colorado-Startups/guildalf@0.3.1)"] <--> GH["Repo Template + Workers Builds<br/>product.lock + bump.yml"]
   GH <--> CF["Cloudflare Room & /mcp<br/>Free Linux OSS (AppImage + .deb)"]
 ```
 
@@ -14,7 +14,7 @@ flowchart LR
 | --- | --- | --- |
 | **Language Stack** | `100%` Node 24 strict TypeScript (`tsc --noEmit`) + Rust Tauri Linux shell (`desktop-linux/`) | `PR #23`, `PR #29`, `56/56` worker + `7/7` packager TS tests pass |
 | **Distribution Scope** | Public `Apache-2.0`; free Linux `.AppImage` + `.deb` (`linux-v0.1.0`); isolated optional `GPL-2.0` in `discourse/` | [`linux-v0.1.0`](https://github.com/Colorado-Startups/guildalf/releases/tag/linux-v0.1.0) |
-| **Single-Build 13-Surface + OpenAI ZIP MCP** | Unified `SKILL.md` + `server.json` (`io.github.Colorado-Startups/guildalf@0.3.0`) + `scripts/package-plugins.ts` (`--openai-zip`) | `PR #24`, `PR #34`, `PR #35` (`verify-plugins-and-mcp` CI green) |
+| **Single-Build 13-Surface + OpenAI ZIP MCP** | Unified `SKILL.md` + `server.json` (`io.github.Colorado-Startups/guildalf@0.3.1`) + `scripts/package-plugins.ts` (`--openai-zip`) | `PR #24`, `PR #34`, `PR #35` (`verify-plugins-and-mcp` CI green) |
 | **All-AI Policy** | Supports ChatGPT/Codex, Claude Desktop/Cowork, M365 Copilot, Antigravity, Devin, OpenCode, Grok Build, LM Studio, AnythingLLM, Goose, Zed, GitHub Copilot CLI, Enterprise OAuth | PRC-hosted model domain ban enforced in code + tests |
 
 ## 13-Surface Unified MCP Packager
@@ -33,7 +33,7 @@ flowchart LR
 | `10` | Bonus Local | Goose Desktop | `goose/config.yaml` (`streamable_http`) |
 | `11` | Bonus Local | Zed Desktop | `extension.toml` + flat `context_servers` |
 | `12` | Bonus Local | GitHub / VS Code Copilot CLI | `mcp-config.json` (`type: "http"`) |
-| `13` | Enterprise & Registry | Official MCP Registry + Enterprise configuration | `server.json` (`io.github.Colorado-Startups/guildalf@0.3.0`); `PR #94` added D1-backed OAuth 2.1 AI connector metadata via `@colorado-startups/post-quantum-encrypted-logins` (DB-less instances still return `404` on protected-resource metadata) |
+| `13` | Enterprise & Registry | Official MCP Registry + Enterprise configuration | `server.json` (`io.github.Colorado-Startups/guildalf@0.3.1`); `PR #94` added D1-backed OAuth 2.1 AI connector metadata via `@colorado-startups/post-quantum-encrypted-logins` (DB-less instances still return `404` on protected-resource metadata) |
 
 ## Current shared architecture
 
