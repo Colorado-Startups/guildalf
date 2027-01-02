@@ -21,7 +21,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@colorado-startups/character-kit": "^1.9.0",
+    "@colorado-startups/character-kit": "^1.10.2",
     "@colorado-startups/post-quantum-encrypted-logins": "^0.2.0",
     "postal-mime": "^4.2.1"
   }
