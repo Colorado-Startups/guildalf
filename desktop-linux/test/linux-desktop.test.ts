@@ -104,7 +104,7 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
     pathToFileURL(join(LINUX_ROOT, 'dist/mcp-zip.js')).href
   );
 
-  assert.equal(SURFACE_IDS.length, 23);
+  assert.equal(SURFACE_IDS.length, 33);
   assert.throws(() => validateMcpUrl('https://api.deepseek.com/mcp'));
   assert.throws(() => validateMcpUrl('https://evil.cn/mcp'));
   assert.throws(() => validateMcpUrl('http://remote.example.org/mcp'));
