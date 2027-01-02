@@ -5,8 +5,8 @@ const __aac = (() => {
 // Zero node:* imports: safe for Node >=24, Cloudflare Workers (workerd), and WebKit/browsers.
 
 const aiClientsData = {
-  "schemaVersion": "1.1.0",
-  "checkedAt": "2026-12-27",
+  "schemaVersion": "1.3.0",
+  "checkedAt": "2026-12-31",
   "featured": {
     "open": [
       "hermes",
@@ -24,7 +24,7 @@ const aiClientsData = {
       "claude",
       "m365-copilot",
       "grok",
-      "boodlebox"
+      "codex"
     ]
   },
   "clients": [
@@ -33,6 +33,11 @@ const aiClientsData = {
       "aliases": ["hermes-agent", "hermes-desktop", "hermes-cli"],
       "name": "Hermes",
       "configPath": "~/.hermes/config.yaml",
+      "configPaths": {
+        "darwin": "~/.hermes/config.yaml",
+        "linux": "~/.hermes/config.yaml",
+        "win32": "%USERPROFILE%\\.hermes\\config.yaml"
+      },
       "configFormat": "yaml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -65,6 +70,11 @@ const aiClientsData = {
       "aliases": ["goose-desktop", "goose-cli"],
       "name": "Goose",
       "configPath": "~/.config/goose/config.yaml",
+      "configPaths": {
+        "darwin": "~/.config/goose/config.yaml",
+        "linux": "$XDG_CONFIG_HOME/goose/config.yaml",
+        "win32": "%APPDATA%\\Block\\goose\\config\\config.yaml"
+      },
       "configFormat": "yaml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -97,6 +107,11 @@ const aiClientsData = {
       "aliases": ["openclaw-desktop", "openclaw-cli"],
       "name": "OpenClaw",
       "configPath": "~/.openclaw/openclaw.json",
+      "configPaths": {
+        "darwin": "~/.openclaw/openclaw.json",
+        "linux": "~/.openclaw/openclaw.json",
+        "win32": "%USERPROFILE%\\.openclaw\\openclaw.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -129,6 +144,11 @@ const aiClientsData = {
       "aliases": ["agent-canvas", "openhands-desktop", "openhands-cli"],
       "name": "OpenHands",
       "configPath": "~/.openhands/mcp.json",
+      "configPaths": {
+        "darwin": "~/.openhands/mcp.json",
+        "linux": "~/.openhands/mcp.json",
+        "win32": "%USERPROFILE%\\.openhands\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -161,6 +181,11 @@ const aiClientsData = {
       "aliases": ["opencode-desktop", "opencode-cli"],
       "name": "OpenCode",
       "configPath": "~/.config/opencode/opencode.json",
+      "configPaths": {
+        "darwin": "~/.config/opencode/opencode.json",
+        "linux": "$XDG_CONFIG_HOME/opencode/opencode.json",
+        "win32": "%USERPROFILE%\\.config\\opencode\\opencode.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -193,6 +218,11 @@ const aiClientsData = {
       "aliases": ["vibe", "mistral", "vibe-desktop", "vibe-cli", "vibe-acp"],
       "name": "Mistral Vibe",
       "configPath": "~/.vibe/config.toml",
+      "configPaths": {
+        "darwin": "~/.vibe/config.toml",
+        "linux": "~/.vibe/config.toml",
+        "win32": "%USERPROFILE%\\.vibe\\config.toml"
+      },
       "configFormat": "toml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -224,7 +254,12 @@ const aiClientsData = {
       "id": "kilo",
       "aliases": ["kilo-code", "kilocode", "kilo-desktop", "kilo-cli"],
       "name": "Kilo Code",
-      "configPath": "~/.config/kilo/kilo.json",
+      "configPath": "~/.config/kilo/kilo.jsonc",
+      "configPaths": {
+        "darwin": "~/.config/kilo/kilo.jsonc",
+        "linux": "$XDG_CONFIG_HOME/kilo/kilo.jsonc",
+        "win32": "%USERPROFILE%\\.config\\kilo\\kilo.jsonc"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -240,14 +275,14 @@ const aiClientsData = {
       "recommendedOAuthProvider": null,
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
-      "docUrl": "https://kilo.ai/docs/features/mcp/using-mcp-in-kilo",
-      "checkedAt": "2026-12-26",
+      "docUrl": "https://kilo.ai/docs/automate/mcp/using-in-kilo-code",
+      "checkedAt": "2026-12-30",
       "remoteCliTemplate": "kilo mcp add {slug} --url {url}",
       "stdioCliTemplate": "kilo mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
       "remoteConfigKind": "opencodeMcp",
       "stepsTemplate": [
-        "Run kilo mcp add or edit mcp.{slug} in ~/.config/kilo/kilo.json.",
+        "Run kilo mcp add or edit mcp.{slug} in ~/.config/kilo/kilo.jsonc.",
         "Keep type remote with your {name} MCP URL.",
         "Approve sign-in in the {name} app window when prompted."
       ]
@@ -257,6 +292,11 @@ const aiClientsData = {
       "aliases": ["cline-desktop", "cline-cli"],
       "name": "Cline",
       "configPath": "~/.cline/data/settings/cline_mcp_settings.json",
+      "configPaths": {
+        "darwin": "~/.cline/data/settings/cline_mcp_settings.json",
+        "linux": "~/.cline/data/settings/cline_mcp_settings.json",
+        "win32": "%USERPROFILE%\\.cline\\data\\settings\\cline_mcp_settings.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -289,6 +329,11 @@ const aiClientsData = {
       "aliases": ["jan-desktop", "jan-cli"],
       "name": "Jan",
       "configPath": "~/jan/settings/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/Library/Application Support/Jan/data/mcp_config.json",
+        "linux": "$XDG_DATA_HOME/Jan/data/mcp_config.json",
+        "win32": "%APPDATA%\\Jan\\data\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -305,11 +350,11 @@ const aiClientsData = {
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
       "docUrl": "https://jan.ai/docs",
-      "checkedAt": "2026-12-26",
+      "checkedAt": "2026-12-30",
       "remoteCliTemplate": null,
       "stdioCliTemplate": null,
       "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
+      "remoteConfigKind": "mcpServersHttp",
       "stepsTemplate": [
         "Open Settings > MCP Servers in Jan Desktop.",
         "Add {slug} with your {name} MCP URL for offline-first local models.",
@@ -321,6 +366,11 @@ const aiClientsData = {
       "aliases": [],
       "name": "Zed",
       "configPath": "~/.config/zed/settings.json",
+      "configPaths": {
+        "darwin": "~/.config/zed/settings.json",
+        "linux": "$XDG_CONFIG_HOME/zed/settings.json",
+        "win32": "%APPDATA%\\Zed\\settings.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -353,6 +403,11 @@ const aiClientsData = {
       "aliases": ["anythingllm-desktop"],
       "name": "AnythingLLM",
       "configPath": "~/.config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+      "configPaths": {
+        "darwin": "~/Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+        "linux": "$XDG_CONFIG_HOME/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+        "win32": "%APPDATA%\\anythingllm-desktop\\storage\\plugins\\anythingllm_mcp_servers.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -385,6 +440,11 @@ const aiClientsData = {
       "aliases": ["ollmcp", "mcphost"],
       "name": "Ollama",
       "configPath": "~/.ollama/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/.ollama/mcp_config.json",
+        "linux": "~/.ollama/mcp_config.json",
+        "win32": "%USERPROFILE%\\.ollama\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -417,6 +477,11 @@ const aiClientsData = {
       "aliases": [],
       "name": "LM Studio",
       "configPath": "~/.lmstudio/mcp.json",
+      "configPaths": {
+        "darwin": "~/.lmstudio/mcp.json",
+        "linux": "~/.lmstudio/mcp.json",
+        "win32": "%USERPROFILE%\\.lmstudio\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -445,10 +510,143 @@ const aiClientsData = {
       ]
     },
     {
+      "id": "open-webui",
+      "aliases": ["openwebui"],
+      "name": "Open WebUI",
+      "configPath": "Admin Settings > Integrations > Connectors",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http"],
+      "storeSafe": true,
+      "tier": "oss-local",
+      "oss": true,
+      "localOpenWeight": true,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": "Open WebUI License",
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://docs.openwebui.com/features/tools/mcp/",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open Admin Settings > Integrations > Connectors in Open WebUI.",
+        "Click Add Connection, choose MCP (Streamable HTTP), and paste your {name} MCP URL.",
+        "Select OAuth 2.1 or paste a pairing token, then enable the tool in chat."
+      ]
+    },
+    {
+      "id": "continue",
+      "aliases": ["continuedev"],
+      "name": "Continue",
+      "configPath": "~/.continue/config.yaml",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "oss-team",
+      "oss": true,
+      "localOpenWeight": true,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": "Apache-2.0",
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://docs.continue.dev/customize/deep-dives/mcp",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "continueYaml",
+      "stepsTemplate": [
+        "Open ~/.continue/config.yaml in Continue.",
+        "Add {slug} under mcpServers with type streamable-http and your {name} MCP URL.",
+        "Complete OAuth 2.1 sign-in or provide a pairing token when prompted."
+      ]
+    },
+    {
+      "id": "paperclip",
+      "aliases": ["paperclipai"],
+      "name": "Paperclip",
+      "configPath": "Paperclip MCP Settings",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "oss-team",
+      "oss": true,
+      "localOpenWeight": true,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": "MIT",
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://docs.paperclip.ing",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open MCP Settings in Paperclip.",
+        "Add {slug} with your {name} Streamable HTTP MCP URL.",
+        "Complete OAuth 2.1 sign-in or configure a pairing token."
+      ]
+    },
+    {
+      "id": "librechat",
+      "aliases": ["libre-chat"],
+      "name": "LibreChat",
+      "configPath": "librechat.yaml",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "oss-team",
+      "oss": true,
+      "localOpenWeight": true,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": "MIT",
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/mcp_servers",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServersHttp",
+      "stepsTemplate": [
+        "Open librechat.yaml on your LibreChat host.",
+        "Add {slug} under mcpServers with type http (Streamable HTTP) and your {name} MCP URL.",
+        "Restart LibreChat and enable the tool in chat."
+      ]
+    },
+    {
       "id": "boodlebox",
       "aliases": [],
       "name": "BoodleBox",
       "configPath": "Banks > Connectors",
+      "configPaths": null,
       "configFormat": "portal",
       "transports": ["streamable-http"],
       "storeSafe": true,
@@ -457,15 +655,15 @@ const aiClientsData = {
       "localOpenWeight": false,
       "mcpApps": false,
       "recommended": false,
-      "featuredGroup": "closed",
-      "featuredRank": 7,
+      "featuredGroup": null,
+      "featuredRank": null,
       "licenseNote": null,
       "authModes": ["oauth21_dcr", "pairing_code"],
       "recommendedOAuthProvider": null,
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
-      "docUrl": "https://boodlebox.ai/kb/how-to-connect-an-mcp-server",
-      "checkedAt": "2026-12-26",
+      "docUrl": "https://help.boodlebox.ai/article/connect-mcp-server",
+      "checkedAt": "2026-12-29",
       "remoteCliTemplate": null,
       "stdioCliTemplate": null,
       "deeplinkTemplate": null,
@@ -481,6 +679,11 @@ const aiClientsData = {
       "aliases": ["claude-desktop", "claude-code", "cowork"],
       "name": "Claude",
       "configPath": "claude_desktop_config.json",
+      "configPaths": {
+        "darwin": "~/Library/Application Support/Claude/claude_desktop_config.json",
+        "linux": "$XDG_CONFIG_HOME/Claude/claude_desktop_config.json",
+        "win32": "%APPDATA%\\Claude\\claude_desktop_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -513,6 +716,11 @@ const aiClientsData = {
       "aliases": ["gemini-desktop", "gemini-cli"],
       "name": "Gemini",
       "configPath": "~/.gemini/settings.json",
+      "configPaths": {
+        "darwin": "~/.gemini/settings.json",
+        "linux": "~/.gemini/settings.json",
+        "win32": "%USERPROFILE%\\.gemini\\settings.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -545,6 +753,11 @@ const aiClientsData = {
       "aliases": ["windsurf", "agy", "antigravity-cli"],
       "name": "Antigravity",
       "configPath": "~/.gemini/antigravity/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/.gemini/antigravity/mcp_config.json",
+        "linux": "~/.gemini/antigravity/mcp_config.json",
+        "win32": "%USERPROFILE%\\.gemini\\antigravity\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -574,9 +787,14 @@ const aiClientsData = {
     },
     {
       "id": "openai",
-      "aliases": ["chatgpt", "codex", "codex-desktop", "codex-cli"],
+      "aliases": ["chatgpt", "chatgpt-desktop"],
       "name": "ChatGPT",
       "configPath": "~/.codex/config.toml",
+      "configPaths": {
+        "darwin": "~/.codex/config.toml",
+        "linux": "~/.codex/config.toml",
+        "win32": "%USERPROFILE%\\.codex\\config.toml"
+      },
       "configFormat": "toml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -609,6 +827,11 @@ const aiClientsData = {
       "aliases": ["cursor", "cursor-ide", "grok-build", "grok-desktop", "grok-cli"],
       "name": "Grok Build",
       "configPath": "~/.grok/config.toml",
+      "configPaths": {
+        "darwin": "~/.grok/config.toml",
+        "linux": "~/.grok/config.toml",
+        "win32": "%USERPROFILE%\\.grok\\config.toml"
+      },
       "configFormat": "toml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -641,6 +864,11 @@ const aiClientsData = {
       "aliases": ["devin-desktop", "devin-cli"],
       "name": "Devin",
       "configPath": "~/.config/devin/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/.config/devin/mcp_config.json",
+        "linux": "$XDG_CONFIG_HOME/devin/mcp_config.json",
+        "win32": "%USERPROFILE%\\.config\\devin\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -673,6 +901,11 @@ const aiClientsData = {
       "aliases": ["vscode", "copilot-vscode", "copilot-cli", "github-copilot-desktop"],
       "name": "GitHub Copilot",
       "configPath": ".vscode/mcp.json",
+      "configPaths": {
+        "darwin": ".vscode/mcp.json",
+        "linux": ".vscode/mcp.json",
+        "win32": ".vscode\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -705,6 +938,7 @@ const aiClientsData = {
       "aliases": ["copilot", "microsoft-copilot", "wiqd"],
       "name": "Microsoft Copilot",
       "configPath": "Teams Developer Portal",
+      "configPaths": null,
       "configFormat": "portal",
       "transports": ["streamable-http"],
       "storeSafe": true,
@@ -737,6 +971,11 @@ const aiClientsData = {
       "aliases": ["kiro-ide", "kiro-cli"],
       "name": "Kiro",
       "configPath": "~/.kiro/settings/mcp.json",
+      "configPaths": {
+        "darwin": "~/.kiro/settings/mcp.json",
+        "linux": "~/.kiro/settings/mcp.json",
+        "win32": "%USERPROFILE%\\.kiro\\settings\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -763,12 +1002,218 @@ const aiClientsData = {
         "Verify the {name} MCP URL uses Streamable HTTP transport.",
         "Approve sign-in in the {name} app window when Kiro connects."
       ]
+    },
+    {
+      "id": "codex",
+      "aliases": ["codex-desktop", "codex-cli"],
+      "name": "Codex",
+      "configPath": "~/.codex/config.toml",
+      "configPaths": {
+        "darwin": "~/.codex/config.toml",
+        "linux": "~/.codex/config.toml",
+        "win32": "%USERPROFILE%\\.codex\\config.toml"
+      },
+      "configFormat": "toml",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "ide",
+      "oss": false,
+      "localOpenWeight": false,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": "closed",
+      "featuredRank": 7,
+      "licenseNote": null,
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": "chatgpt",
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://developers.openai.com/codex/mcp/",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": "codex mcp add {slug} --url {url}",
+      "stdioCliTemplate": "codex mcp add {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "tomlMcpServers",
+      "stepsTemplate": [
+        "Run codex mcp add or edit ~/.codex/config.toml under [mcp_servers.{slug}].",
+        "Point url to your {name} /mcp address.",
+        "Approve OAuth sign-in in the {name} app window."
+      ]
+    },
+    {
+      "id": "grok-chat",
+      "aliases": ["grok-web"],
+      "name": "Grok",
+      "configPath": "grok.com/connectors",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http"],
+      "storeSafe": true,
+      "tier": "everyday",
+      "oss": false,
+      "localOpenWeight": false,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": null,
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": "x",
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://docs.x.ai",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open grok.com/connectors in Grok.",
+        "Choose Add custom remote MCP connector and paste your {name} MCP URL.",
+        "Complete OAuth 2.1 sign-in and enable the connector in chat."
+      ]
+    },
+    {
+      "id": "perplexity",
+      "aliases": ["perplexity-ai", "comet"],
+      "name": "Perplexity",
+      "configPath": "Plugins > Add custom > Add MCP connector",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http"],
+      "storeSafe": true,
+      "tier": "everyday",
+      "oss": false,
+      "localOpenWeight": false,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": null,
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://docs.perplexity.ai",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open Plugins > Add custom > Add MCP connector > Remote in Perplexity.",
+        "Paste your {name} Streamable HTTP MCP URL.",
+        "Complete OAuth 2.1 sign-in and toggle the connector On."
+      ]
+    },
+    {
+      "id": "jetbrains-ai",
+      "aliases": ["jetbrains", "junie", "intellij", "pycharm"],
+      "name": "JetBrains AI",
+      "configPath": "Settings > Tools > AI Assistant > MCP",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "ide",
+      "oss": false,
+      "localOpenWeight": false,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": null,
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://www.jetbrains.com/help/ai-assistant/mcp.html",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open Settings > Tools > AI Assistant > Model Context Protocol (MCP).",
+        "Choose Add HTTP server and enter your {name} MCP URL.",
+        "Complete OAuth 2.1 sign-in when JetBrains connects."
+      ]
+    },
+    {
+      "id": "raycast",
+      "aliases": ["raycast-ai"],
+      "name": "Raycast",
+      "configPath": "Manage MCP Servers (mcp-config.json)",
+      "configPaths": null,
+      "configFormat": "portal",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "everyday",
+      "oss": false,
+      "localOpenWeight": false,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": null,
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://manual.raycast.com/ai/model-context-protocol",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Run Manage MCP Servers in Raycast (or open mcp-config.json).",
+        "Add {slug} with your {name} Streamable HTTP MCP URL.",
+        "Complete OAuth 2.1 sign-in when Raycast connects."
+      ]
+    },
+    {
+      "id": "warp",
+      "aliases": ["warp-terminal"],
+      "name": "Warp",
+      "configPath": "~/.warp/.mcp.json",
+      "configPaths": {
+        "darwin": "~/.warp/.mcp.json",
+        "linux": "~/.warp/.mcp.json",
+        "win32": "%USERPROFILE%\\.warp\\.mcp.json"
+      },
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "tier": "ide",
+      "oss": false,
+      "localOpenWeight": false,
+      "mcpApps": false,
+      "recommended": false,
+      "featuredGroup": null,
+      "featuredRank": null,
+      "licenseNote": null,
+      "authModes": ["oauth21_dcr", "pairing_code"],
+      "recommendedOAuthProvider": null,
+      "fallbackOAuthProviders": ["github", "huggingface", "google"],
+      "defaultScopes": ["mcp:read", "mcp:tools"],
+      "docUrl": "https://docs.warp.dev/agents/capabilities/mcp/",
+      "checkedAt": "2026-12-31",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open Settings > Agents > MCP servers in Warp or edit ~/.warp/.mcp.json.",
+        "Add mcpServers.{slug} with your {name} Streamable HTTP MCP URL.",
+        "Approve OAuth 2.1 sign-in when Warp connects."
+      ]
     }
   ]
 };
 const oauthProvidersData = {
   "schemaVersion": "1.0.0",
-  "checkedAt": "2026-12-25",
+  "checkedAt": "2026-12-29",
   "providers": [
     {
       "id": "huggingface",
@@ -778,15 +1223,15 @@ const oauthProvidersData = {
       "authorizeUrl": "https://huggingface.co/oauth/authorize",
       "tokenUrl": "https://huggingface.co/oauth/token",
       "userinfoUrl": "https://huggingface.co/oauth/userinfo",
-      "jwksUrl": null,
-      "issuer": null,
+      "jwksUrl": "https://huggingface.co/oauth/jwks",
+      "issuer": "https://huggingface.co",
       "scope": "openid profile email",
       "pkce": true,
       "responseMode": null,
       "clientAuth": "client_secret_basic",
       "oidc": true,
       "docUrl": "https://huggingface.co/docs/hub/oauth",
-      "checkedAt": "2026-12-25"
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "apple",
@@ -868,15 +1313,15 @@ const oauthProvidersData = {
       "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
       "tokenUrl": "https://oauth2.googleapis.com/token",
       "userinfoUrl": "https://openidconnect.googleapis.com/v1/userinfo",
-      "jwksUrl": null,
-      "issuer": null,
+      "jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+      "issuer": "https://accounts.google.com",
       "scope": "openid profile email",
       "pkce": true,
       "responseMode": null,
       "clientAuth": "client_secret_post",
       "oidc": true,
       "docUrl": "https://developers.google.com/identity/openid-connect/openid-connect",
-      "checkedAt": "2026-12-25"
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "microsoft",
@@ -894,7 +1339,7 @@ const oauthProvidersData = {
       "clientAuth": "client_secret_post",
       "oidc": true,
       "docUrl": "https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc",
-      "checkedAt": "2026-12-25"
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "x",
@@ -929,8 +1374,8 @@ const oauthProvidersData = {
       "responseMode": null,
       "clientAuth": "client_secret_post",
       "oidc": false,
-      "docUrl": "https://developer.civitai.com/docs",
-      "checkedAt": "2026-12-25"
+      "docUrl": "https://developer.civitai.com/site/oauth/",
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "discord",
@@ -958,15 +1403,15 @@ const oauthProvidersData = {
       "authorizeUrl": "https://gitlab.com/oauth/authorize",
       "tokenUrl": "https://gitlab.com/oauth/token",
       "userinfoUrl": "https://gitlab.com/oauth/userinfo",
-      "jwksUrl": null,
-      "issuer": null,
+      "jwksUrl": "https://gitlab.com/oauth/discovery/keys",
+      "issuer": "https://gitlab.com",
       "scope": "openid profile email",
       "pkce": true,
       "responseMode": null,
       "clientAuth": "client_secret_post",
       "oidc": true,
       "docUrl": "https://docs.gitlab.com/integration/oauth_provider/",
-      "checkedAt": "2026-12-25"
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "kaggle",
@@ -994,15 +1439,15 @@ const oauthProvidersData = {
       "authorizeUrl": "https://www.linkedin.com/oauth/v2/authorization",
       "tokenUrl": "https://www.linkedin.com/oauth/v2/accessToken",
       "userinfoUrl": "https://api.linkedin.com/v2/userinfo",
-      "jwksUrl": null,
-      "issuer": null,
+      "jwksUrl": "https://www.linkedin.com/oauth/openid/jwks",
+      "issuer": "https://www.linkedin.com/oauth",
       "scope": "openid profile email",
       "pkce": false,
       "responseMode": null,
       "clientAuth": "client_secret_post",
       "oidc": true,
       "docUrl": "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2",
-      "checkedAt": "2026-12-25"
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "slack",
@@ -1012,15 +1457,15 @@ const oauthProvidersData = {
       "authorizeUrl": "https://slack.com/openid/connect/authorize",
       "tokenUrl": "https://slack.com/api/openid.connect.token",
       "userinfoUrl": "https://slack.com/api/openid.connect.userInfo",
-      "jwksUrl": null,
-      "issuer": null,
+      "jwksUrl": "https://slack.com/openid/connect/keys",
+      "issuer": "https://slack.com",
       "scope": "openid profile email",
       "pkce": false,
       "responseMode": null,
       "clientAuth": "client_secret_post",
       "oidc": true,
       "docUrl": "https://api.slack.com/authentication/sign-in-with-slack",
-      "checkedAt": "2026-12-25"
+      "checkedAt": "2026-12-29"
     },
     {
       "id": "orcid",
@@ -1030,15 +1475,15 @@ const oauthProvidersData = {
       "authorizeUrl": "https://orcid.org/oauth/authorize",
       "tokenUrl": "https://orcid.org/oauth/token",
       "userinfoUrl": "https://orcid.org/oauth/userinfo",
-      "jwksUrl": null,
-      "issuer": null,
+      "jwksUrl": "https://orcid.org/oauth/jwks",
+      "issuer": "https://orcid.org",
       "scope": "openid",
       "pkce": false,
       "responseMode": null,
       "clientAuth": "client_secret_post",
       "oidc": true,
-      "docUrl": "https://info.orcid.org/documentation/integration-and-api-tutorials/",
-      "checkedAt": "2026-12-25"
+      "docUrl": "https://info.orcid.org/documentation/api-tutorials/",
+      "checkedAt": "2026-12-29"
     }
   ]
 };
@@ -1093,6 +1538,7 @@ const OAUTH_PROVIDER_IDS = Object.freeze(OAUTH_PROVIDERS.map((provider) => provi
 
 const CLIENT_TIERS = Object.freeze(['oss-team', 'oss-local', 'everyday', 'ide']);
 const FEATURED_GROUPS = Object.freeze(['open', 'closed']);
+const CONFIG_PLATFORMS = Object.freeze(['darwin', 'linux', 'win32']);
 const AI_CLIENT_AUTH_MODES = Object.freeze(['oauth21_dcr', 'pairing_code']);
 const DEFAULT_AI_CONNECTOR_SCOPES = Object.freeze(['mcp:read', 'mcp:tools']);
 const OAUTH_PROVIDER_TIERS = Object.freeze(['featured', 'ai-app', 'community']);
@@ -1168,6 +1614,12 @@ const PRC_BLOCKED_DOMAINS = Object.freeze([
 ]);
 
 const VALID_CONFIG_FORMATS = new Set(['json', 'toml', 'yaml', 'portal']);
+const VALID_CONFIG_PLATFORMS = new Set(CONFIG_PLATFORMS);
+const ALLOWED_POSIX_PATH_VARS = new Set(['XDG_CONFIG_HOME', 'XDG_DATA_HOME']);
+const ALLOWED_WIN32_PATH_VARS = new Set(['APPDATA', 'LOCALAPPDATA', 'USERPROFILE']);
+const POSIX_VAR_PREFIX_RE = /^\$([A-Z0-9_]+)\//;
+const WIN32_VAR_PREFIX_RE = /^%([A-Z0-9_]+)%\\/;
+const WIN32_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const VALID_TRANSPORTS = new Set(['streamable-http', 'stdio']);
 const VALID_TIERS = new Set(CLIENT_TIERS);
 const VALID_FEATURED_GROUPS = new Set(FEATURED_GROUPS);
@@ -1182,6 +1634,7 @@ const VALID_OAUTH_CLIENT_AUTH = new Set([
 const VALID_RESPONSE_MODES = new Set(['form_post']);
 const VALID_REMOTE_KINDS = new Set([
   'mcpServers',
+  'mcpServersHttp',
   'geminiHttpUrl',
   'clineStreamableHttp',
   'anythingllmMcp',
@@ -1190,6 +1643,7 @@ const VALID_REMOTE_KINDS = new Set([
   'opencodeMcp',
   'gooseYaml',
   'hermesYaml',
+  'continueYaml',
   'tomlMcpServers',
   'vibeTomlArray',
   'vscodeServers',
@@ -1563,6 +2017,96 @@ function groupOAuthProvidersByTier(providers = OAUTH_PROVIDERS) {
   return groups;
 }
 
+function validateConfigPathTemplate(template, platform, clientId) {
+  if (template === null) return;
+  if (typeof template !== 'string' || !template.trim() || template !== template.trim() || hasControlOrLoneSurrogate(template)) {
+    throw new TypeError(`Client ${clientId} configPaths.${platform} must be null or a non-empty trimmed string without control characters`);
+  }
+  if (platform === 'darwin' || platform === 'linux') {
+    if (template.includes('\\') || template.startsWith('/') || template.includes('%')) {
+      throw new TypeError(`Client ${clientId} configPaths.${platform} must use portable relative, ~/, or XDG POSIX syntax`);
+    }
+    let remainder = template;
+    if (template.startsWith('$')) {
+      const match = POSIX_VAR_PREFIX_RE.exec(template);
+      if (!match || !ALLOWED_POSIX_PATH_VARS.has(match[1])) {
+        throw new TypeError(`Client ${clientId} configPaths.${platform} uses disallowed env placeholder: ${template}`);
+      }
+      remainder = template.slice(match[0].length);
+      if (remainder.includes('$')) {
+        throw new TypeError(`Client ${clientId} configPaths.${platform} contains extra "$" placeholder syntax`);
+      }
+    } else if (template.includes('$')) {
+      throw new TypeError(`Client ${clientId} configPaths.${platform} contains disallowed "$" placeholder syntax`);
+    } else if (template.startsWith('~')) {
+      if (!template.startsWith('~/')) {
+        throw new TypeError(`Client ${clientId} configPaths.${platform} must use "~/" prefix`);
+      }
+      remainder = template.slice(2);
+    }
+    const segments = remainder.split('/');
+    if (segments.length === 0 || segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+      throw new TypeError(`Client ${clientId} configPaths.${platform} contains invalid or traversal path segment: ${template}`);
+    }
+    return;
+  }
+
+  if (template.includes('/') || template.startsWith('\\') || WIN32_DRIVE_PREFIX_RE.test(template) || template.includes('$')) {
+    throw new TypeError(`Client ${clientId} configPaths.win32 must use portable relative, ~\\, or %VAR%\\ Windows syntax`);
+  }
+  let remainder = template;
+  if (template.startsWith('%')) {
+    const match = WIN32_VAR_PREFIX_RE.exec(template);
+    if (!match || !ALLOWED_WIN32_PATH_VARS.has(match[1])) {
+      throw new TypeError(`Client ${clientId} configPaths.win32 uses disallowed env placeholder: ${template}`);
+    }
+    remainder = template.slice(match[0].length);
+    if (remainder.includes('%')) {
+      throw new TypeError(`Client ${clientId} configPaths.win32 contains extra "%" placeholder syntax`);
+    }
+  } else if (template.includes('%')) {
+    throw new TypeError(`Client ${clientId} configPaths.win32 contains disallowed "%" placeholder syntax`);
+  } else if (template.startsWith('~')) {
+    if (!template.startsWith('~\\')) {
+      throw new TypeError(`Client ${clientId} configPaths.win32 must use "~\\" prefix`);
+    }
+    remainder = template.slice(2);
+  }
+  const segments = remainder.split('\\');
+  if (segments.length === 0 || segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    throw new TypeError(`Client ${clientId} configPaths.win32 contains invalid or traversal path segment: ${template}`);
+  }
+}
+
+function validateConfigPaths(configPaths, configFormat, clientId) {
+  if (configPaths === undefined || configPaths === null) return;
+  if (configFormat === 'portal') {
+    throw new TypeError(`Portal client ${clientId} must not define configPaths`);
+  }
+  if (!isPlainObject(configPaths)) {
+    throw new TypeError(`Client ${clientId} configPaths must be null or an object with darwin, linux, and win32 keys`);
+  }
+  for (const key of Object.keys(configPaths)) {
+    if (!VALID_CONFIG_PLATFORMS.has(key)) {
+      throw new TypeError(`Client ${clientId} configPaths contains unsupported platform key: ${key}`);
+    }
+  }
+  let nonNullCount = 0;
+  for (const platform of CONFIG_PLATFORMS) {
+    if (!Object.hasOwn(configPaths, platform)) {
+      throw new TypeError(`Client ${clientId} configPaths missing required platform key: ${platform}`);
+    }
+    const template = configPaths[platform];
+    validateConfigPathTemplate(template, platform, clientId);
+    if (template !== null) {
+      nonNullCount += 1;
+    }
+  }
+  if (nonNullCount === 0) {
+    throw new TypeError(`Client ${clientId} configPaths must specify at least one non-null platform template`);
+  }
+}
+
 function validateClientEntry(client, knownOAuthIds = DEFAULT_OAUTH_LOOKUP) {
   if (!isPlainObject(client) || typeof client.id !== 'string' || !SLUG_RE.test(client.id)) {
     throw new TypeError(`Invalid client id: ${client?.id}`);
@@ -1585,6 +2129,7 @@ function validateClientEntry(client, knownOAuthIds = DEFAULT_OAUTH_LOOKUP) {
   if (!VALID_CONFIG_FORMATS.has(client.configFormat)) {
     throw new TypeError(`Client ${client.id} has invalid configFormat: ${client.configFormat}`);
   }
+  validateConfigPaths(client.configPaths, client.configFormat, client.id);
   if (!VALID_REMOTE_KINDS.has(client.remoteConfigKind)) {
     throw new TypeError(`Client ${client.id} has invalid remoteConfigKind: ${client.remoteConfigKind}`);
   }
@@ -1672,6 +2217,8 @@ function renderRemoteConfig(client, { slug, name, url }) {
   switch (client.remoteConfigKind) {
     case 'mcpServers':
       return JSON.stringify({ mcpServers: { [slug]: { url } } }, null, 2);
+    case 'mcpServersHttp':
+      return JSON.stringify({ mcpServers: { [slug]: { type: 'http', url } } }, null, 2);
     case 'geminiHttpUrl':
       return JSON.stringify({ mcpServers: { [slug]: { httpUrl: url } } }, null, 2);
     case 'clineStreamableHttp':
@@ -1712,6 +2259,13 @@ function renderRemoteConfig(client, { slug, name, url }) {
         `    url: "${escapeYamlDoubleQuoted(url)}"`,
         '    auth: oauth',
       ].join('\n');
+    case 'continueYaml':
+      return [
+        'mcpServers:',
+        `  - name: "${escapeYamlDoubleQuoted(slug)}"`,
+        '    type: streamable-http',
+        `    url: "${escapeYamlDoubleQuoted(url)}"`,
+      ].join('\n');
     default:
       throw new TypeError(`Unsupported remoteConfigKind: ${client.remoteConfigKind}`);
   }
@@ -1721,6 +2275,7 @@ function renderStdioConfig(client, { slug, name, pkg }) {
   if (!pkg) return null;
   switch (client.remoteConfigKind) {
     case 'mcpServers':
+    case 'mcpServersHttp':
     case 'geminiHttpUrl':
     case 'clineStreamableHttp':
     case 'anythingllmMcp':
@@ -1754,6 +2309,15 @@ function renderStdioConfig(client, { slug, name, pkg }) {
       return [
         'mcp_servers:',
         `  ${slug}:`,
+        '    command: npx',
+        '    args:',
+        '      - "-y"',
+        `      - "${escapeYamlDoubleQuoted(pkg)}"`,
+      ].join('\n');
+    case 'continueYaml':
+      return [
+        'mcpServers:',
+        `  - name: "${escapeYamlDoubleQuoted(slug)}"`,
         '    command: npx',
         '    args:',
         '      - "-y"',
@@ -1808,10 +2372,16 @@ function renderClientRecipe(clientOrId, appConfig) {
 
   const supportsStdio = client.transports.includes('stdio');
 
+  const rawAlias = typeof clientOrId === 'string' ? clientOrId.trim().toLowerCase() : '';
+  const remoteClient = rawAlias === 'claude-code'
+    ? { ...client, remoteConfigKind: 'mcpServersHttp' }
+    : client;
+
   return {
     id: client.id,
     name: client.name,
     configPath: client.configPath,
+    configPaths: client.configPaths ? { ...client.configPaths } : null,
     configFormat: client.configFormat,
     docUrl: client.docUrl,
     checkedAt: client.checkedAt,
@@ -1830,7 +2400,7 @@ function renderClientRecipe(clientOrId, appConfig) {
     deeplink: fillTemplate(client.deeplinkTemplate, vars),
     remoteCli: fillTemplate(client.remoteCliTemplate, vars),
     stdioCli: supportsStdio && pkg ? fillTemplate(client.stdioCliTemplate, vars) : null,
-    remoteConfig: renderRemoteConfig(client, { slug, name, url }),
+    remoteConfig: renderRemoteConfig(remoteClient, { slug, name, url }),
     stdioConfig: supportsStdio ? renderStdioConfig(client, { slug, name, pkg }) : null,
     steps: client.stepsTemplate.map((step) => fillTemplate(step, vars)),
   };
@@ -1954,9 +2524,9 @@ function validateRegistry(registry = FROZEN_AI_CLIENTS_DATA, oauthRegistry = FRO
   };
 }
 
-return { REGISTRY_VERSION, CHECKED_AT, AI_CLIENTS, AI_CLIENT_IDS, OAUTH_PROVIDERS_VERSION, OAUTH_PROVIDERS_CHECKED_AT, OAUTH_PROVIDERS, OAUTH_PROVIDER_IDS, CLIENT_TIERS, FEATURED_GROUPS, AI_CLIENT_AUTH_MODES, DEFAULT_AI_CONNECTOR_SCOPES, OAUTH_PROVIDER_TIERS, PRC_EXCLUDED_TOKENS, PRC_BLOCKED_DOMAINS, isBlockedPrcHost, isAllowedAiClient, FEATURED_OPEN_CLIENT_IDS, FEATURED_CLOSED_CLIENT_IDS, FEATURED_CLIENT_IDS, FEATURED_OPEN_CLIENTS, FEATURED_CLOSED_CLIENTS, resolveClientId, getClient, isOAuthProviderId, getOAuthProvider, filterClientsForApp, validateOAuthProvidersRegistry, groupOAuthProvidersByTier, renderClientRecipe, groupClientsByTier, getFeaturedClients, validateRegistry };
+return { REGISTRY_VERSION, CHECKED_AT, AI_CLIENTS, AI_CLIENT_IDS, OAUTH_PROVIDERS_VERSION, OAUTH_PROVIDERS_CHECKED_AT, OAUTH_PROVIDERS, OAUTH_PROVIDER_IDS, CLIENT_TIERS, FEATURED_GROUPS, CONFIG_PLATFORMS, AI_CLIENT_AUTH_MODES, DEFAULT_AI_CONNECTOR_SCOPES, OAUTH_PROVIDER_TIERS, PRC_EXCLUDED_TOKENS, PRC_BLOCKED_DOMAINS, isBlockedPrcHost, isAllowedAiClient, FEATURED_OPEN_CLIENT_IDS, FEATURED_CLOSED_CLIENT_IDS, FEATURED_CLIENT_IDS, FEATURED_OPEN_CLIENTS, FEATURED_CLOSED_CLIENTS, resolveClientId, getClient, isOAuthProviderId, getOAuthProvider, filterClientsForApp, validateOAuthProvidersRegistry, groupOAuthProvidersByTier, renderClientRecipe, groupClientsByTier, getFeaturedClients, validateRegistry };
 })();
-export const { REGISTRY_VERSION, CHECKED_AT, AI_CLIENTS, AI_CLIENT_IDS, OAUTH_PROVIDERS_VERSION, OAUTH_PROVIDERS_CHECKED_AT, OAUTH_PROVIDERS, OAUTH_PROVIDER_IDS, CLIENT_TIERS, FEATURED_GROUPS, AI_CLIENT_AUTH_MODES, DEFAULT_AI_CONNECTOR_SCOPES, OAUTH_PROVIDER_TIERS, PRC_EXCLUDED_TOKENS, PRC_BLOCKED_DOMAINS, isBlockedPrcHost, isAllowedAiClient, FEATURED_OPEN_CLIENT_IDS, FEATURED_CLOSED_CLIENT_IDS, FEATURED_CLIENT_IDS, FEATURED_OPEN_CLIENTS, FEATURED_CLOSED_CLIENTS, resolveClientId, getClient, isOAuthProviderId, getOAuthProvider, filterClientsForApp, validateOAuthProvidersRegistry, groupOAuthProvidersByTier, renderClientRecipe, groupClientsByTier, getFeaturedClients, validateRegistry } = __aac;
+export const { REGISTRY_VERSION, CHECKED_AT, AI_CLIENTS, AI_CLIENT_IDS, OAUTH_PROVIDERS_VERSION, OAUTH_PROVIDERS_CHECKED_AT, OAUTH_PROVIDERS, OAUTH_PROVIDER_IDS, CLIENT_TIERS, FEATURED_GROUPS, CONFIG_PLATFORMS, AI_CLIENT_AUTH_MODES, DEFAULT_AI_CONNECTOR_SCOPES, OAUTH_PROVIDER_TIERS, PRC_EXCLUDED_TOKENS, PRC_BLOCKED_DOMAINS, isBlockedPrcHost, isAllowedAiClient, FEATURED_OPEN_CLIENT_IDS, FEATURED_CLOSED_CLIENT_IDS, FEATURED_CLIENT_IDS, FEATURED_OPEN_CLIENTS, FEATURED_CLOSED_CLIENTS, resolveClientId, getClient, isOAuthProviderId, getOAuthProvider, filterClientsForApp, validateOAuthProvidersRegistry, groupOAuthProvidersByTier, renderClientRecipe, groupClientsByTier, getFeaturedClients, validateRegistry } = __aac;
 // SPDX-License-Identifier: Apache-2.0
 // Pure portable ESM facade re-exporting @colorado-startups/ai-application-connectors/registry
 // alongside Hero Agent registry/oss-stack.json (Cloudflare Workers, webviews, and Node >=24).

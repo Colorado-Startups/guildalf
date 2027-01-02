@@ -76,7 +76,7 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     const customMcpUrl = 'https://guildalf-demo.coloradostartups.workers.dev/mcp';
     const result = packagePlugins({ outDir, mcpUrl: customMcpUrl, repoRoot: REPO_ROOT });
 
-    assert.equal(result.surfaces.length, 25);
+    assert.equal(result.surfaces.length, 34);
     assert.deepEqual(result.surfaces, SURFACE_IDS);
     assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT, expectedMcpUrl: customMcpUrl }), []);
     const registryManifest = JSON.parse(readFileSync(join(outDir, 'mcp-registry/server.json'), 'utf8')) as {
@@ -209,10 +209,10 @@ test('packagePlugins emits valid bundles for all 13 AI surfaces with custom --mc
     assert.ok(hermesYaml.includes(`url: "${customMcpUrl}"`));
     assert.match(hermesYaml, /auth:\s*oauth/);
 
-    // Kilo Code (kilo.json with Kilo mcp.<slug> schema, not opencode.json)
-    assert.equal(existsSync(join(outDir, 'kilo/kilo.json')), true);
+    // Kilo Code (kilo.jsonc with Kilo mcp.<slug> schema, not opencode.json)
+    assert.equal(existsSync(join(outDir, 'kilo/kilo.jsonc')), true);
     assert.equal(existsSync(join(outDir, 'kilo/opencode.json')), false);
-    const kiloCfg = JSON.parse(readFileSync(join(outDir, 'kilo/kilo.json'), 'utf8')) as {
+    const kiloCfg = JSON.parse(readFileSync(join(outDir, 'kilo/kilo.jsonc'), 'utf8')) as {
       mcp: { guildalf: { type: string; url: string }; servers?: unknown };
     };
     assert.equal(kiloCfg.mcp.guildalf.type, 'remote');
@@ -261,7 +261,7 @@ test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings ac
   ]) {
     withTempDir((outDir) => {
       const result = packagePlugins({ outDir, mcpUrl: testUrl, repoRoot: REPO_ROOT });
-      assert.equal(result.surfaces.length, 25);
+      assert.equal(result.surfaces.length, 34);
       assert.deepEqual(validateEmittedArtifacts(outDir, { repoRoot: REPO_ROOT, expectedMcpUrl: testUrl }), []);
 
       const codexToml = readFileSync(join(outDir, 'openai/.codex/config.toml'), 'utf8');
@@ -274,7 +274,7 @@ test('packagePlugins supports loopback HTTP and HTTPS URLs with query strings ac
         mcpServers: { guildalf: { url: string } };
       };
       assert.equal(lmMcp.mcpServers.guildalf.url, testUrl);
-      const kiloCfg = JSON.parse(readFileSync(join(outDir, 'kilo/kilo.json'), 'utf8')) as {
+      const kiloCfg = JSON.parse(readFileSync(join(outDir, 'kilo/kilo.jsonc'), 'utf8')) as {
         mcp: { guildalf: { type: string; url: string } };
       };
       assert.equal(kiloCfg.mcp.guildalf.type, 'remote');
@@ -398,7 +398,7 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
   });
   const parsedCheck = JSON.parse(stdoutCheck) as { status: string; surfaces: number };
   assert.equal(parsedCheck.status, 'ok');
-  assert.equal(parsedCheck.surfaces, 25);
+  assert.equal(parsedCheck.surfaces, 34);
 
   withTempDir((cliOut) => {
     const stdoutEmit = execFileSync(
@@ -414,7 +414,7 @@ test('CLI --check and --out --mcp-url execute cleanly in Node 24', () => {
     );
     const parsedEmit = JSON.parse(stdoutEmit) as { status: string; surfaces: number; mcpUrl: string };
     assert.equal(parsedEmit.status, 'ok');
-    assert.equal(parsedEmit.surfaces, 25);
+    assert.equal(parsedEmit.surfaces, 34);
     assert.equal(parsedEmit.mcpUrl, 'https://guild.example.org/mcp');
     assert.deepEqual(validateEmittedArtifacts(cliOut, { repoRoot: REPO_ROOT, expectedMcpUrl: 'https://guild.example.org/mcp' }), []);
 
