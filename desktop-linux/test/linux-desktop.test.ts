@@ -181,7 +181,7 @@ test('13-surface MCP ZIP generator emits valid CRC32 entries, M365 PNGs, and blo
       forumMode: 'cloudflare',
     })
   );
-  const escapedKilo = JSON.parse(new TextDecoder().decode(escapedZip.get('kilo/kilo.json')!.data));
+  const escapedKilo = JSON.parse(new TextDecoder().decode(escapedZip.get('kilo/kilo.jsonc')!.data));
   assert.equal(escapedKilo.mcp.guildalf.url, escapedUrl);
   const escapedHermes = new TextDecoder().decode(escapedZip.get('hermes/config.yaml')!.data);
   assert.ok(escapedHermes.includes(`url: ${JSON.stringify(escapedUrl)}`));
