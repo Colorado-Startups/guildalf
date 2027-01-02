@@ -45,13 +45,23 @@ export function compileTsToJs(tsSource) {
 export function buildBrowserRegistryModule() {
   const indexMjsPath = join(CHARACTER_KIT_REGISTRY_DIR, 'index.mjs');
   const ossJsonPath = join(CHARACTER_KIT_REGISTRY_DIR, 'oss-stack.json');
-  const aacRegDir = resolve(
+  const nestedAacRegDir = resolve(
     CHARACTER_KIT_REGISTRY_DIR,
     '..',
-    '..',
+    'node_modules',
+    '@colorado-startups',
     'ai-application-connectors',
     'registry'
   );
+  const aacRegDir = existsSync(join(nestedAacRegDir, 'ai-clients.json'))
+    ? nestedAacRegDir
+    : resolve(
+        CHARACTER_KIT_REGISTRY_DIR,
+        '..',
+        '..',
+        'ai-application-connectors',
+        'registry'
+      );
   const aacIndexPath = join(aacRegDir, 'index.mjs');
   const aacClientsPath = join(aacRegDir, 'ai-clients.json');
   const aacOAuthPath = join(aacRegDir, 'oauth-providers.json');

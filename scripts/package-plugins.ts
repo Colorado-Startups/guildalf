@@ -183,6 +183,9 @@ function requiredFilesForSurface(surfaceId: SurfaceId): readonly string[] {
     }
     return ['package.json', 'opencode.json', 'skills/guildalf/SKILL.md'];
   }
+  if (kitClient.id === 'codex') {
+    return ['config.toml', 'skills/guildalf/SKILL.md'];
+  }
   if (kitClient.remoteConfigKind === 'tomlMcpServers') {
     return ['mcp.json', 'skills/guildalf/SKILL.md'];
   }
@@ -834,7 +837,17 @@ export function packagePlugins(options: PackageOptions = {}): PackageResult {
       continue;
     }
 
-    if (kitClient.remoteConfigKind === 'tomlMcpServers') {
+    if (kitClient.id === 'codex') {
+      queueFile(
+        planned,
+        `${surface}/config.toml`,
+        `[mcp_servers.guildalf]\nurl = ${JSON.stringify(mcpUrl)}\n`,
+      );
+      queueFile(planned, `${surface}/skills/guildalf/SKILL.md`, skillMarkdown);
+      continue;
+    }
+
+  if (kitClient.remoteConfigKind === 'tomlMcpServers') {
       queueJson(planned, `${surface}/mcp.json`, {
         mcpServers: {
           guildalf: {

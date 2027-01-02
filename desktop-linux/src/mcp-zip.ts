@@ -47,6 +47,7 @@ function defaultConfigFileForSurface(surfaceId: SurfaceId, kitClient: AiClientEn
   }
   if (kitClient.remoteConfigKind === 'vscodeServers') return 'mcp-config.json';
   if (kitClient.id === OPENAI_CLIENT_ID) return 'mcp.json';
+  if (kitClient.id === 'codex') return 'config.toml';
   if (kitClient.remoteConfigKind === 'tomlMcpServers') return 'mcp.json';
   if (kitClient.id !== surfaceId && kitClient.aliases.includes(surfaceId)) {
     return kitClient.configFormat === 'json' && kitClient.remoteConfigKind === 'mcpServers'
@@ -426,6 +427,12 @@ export function buildMcpBundleEntries(input: BundleBuildInput): Record<string, s
         repository: EXPECTED_REPO_URL,
       });
       entries[`${surfaceId}/mcp.json`] = json({ mcpServers: { guildalf: { url: mcpUrl } } });
+      entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
+      continue;
+    }
+
+    if (kitClient.id === 'codex') {
+      entries[`${surfaceId}/config.toml`] = `${renderRemoteConfig()}\n`;
       entries[`${surfaceId}/skills/guildalf/SKILL.md`] = skillMd;
       continue;
     }
