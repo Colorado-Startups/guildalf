@@ -42,7 +42,7 @@ async function readJson<T>(res: Response): Promise<T> {
 test('domain exports generic template defaults alongside backwards-compatible Colorado preset constants', () => {
   assert.equal(DEFAULT_COMMUNITY_NAME, 'My Guild');
   assert.equal(DEFAULT_SITE_URL, 'https://guild.example.org');
-  assert.equal(ALLOWED_AI_CLIENTS.length, 23);
+  assert.equal(ALLOWED_AI_CLIENTS.length, 33);
 });
 
 test('computeProgressionTier aligns with Decision 131 bands and dual tracks', () => {
@@ -158,7 +158,7 @@ test('GET /mcp returns Guildalf discovery metadata with 6 Decision 131 tiers and
   );
   assert.equal(card.regions.length, 7);
   assert.equal(card.co_brand_line, CO_BRAND_LINE);
-  assert.equal(card.allowed_ai_clients.length, 23);
+  assert.equal(card.allowed_ai_clients.length, 33);
   assert.deepEqual(card.allowed_ai_clients, [...ALLOWED_AI_CLIENTS]);
   const allowedClients: readonly string[] = card.allowed_ai_clients;
   assert.ok(allowedClients.includes('chatgpt_codex'));
